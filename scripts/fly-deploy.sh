@@ -514,11 +514,31 @@ if [[ ${#MISSING_REQUIRED[@]} -gt 0 ]]; then
 fi
 
 # ------------------------------------------------------------------------------
-# Verify Fly.io Authentication
+# Verify Fly.io Authentication (supports user sessions, org tokens, deploy tokens)
 # ------------------------------------------------------------------------------
+# Note: `fly auth whoami` calls GetCurrentUser and fails for scoped CI tokens
+# (`fly tokens create org` / `fly tokens create deploy`), so fall back to
+# app-scoped and org-scoped checks before failing.
 log_info "Verifying Fly.io authentication..."
-if ! "$FLY_BIN" auth whoami >/dev/null 2>&1; then
-    die "Not authenticated with Fly.io. Run 'fly auth login' or export FLY_API_TOKEN."
+AUTH_OK="false"
+AUTH_ERR=""
+if "$FLY_BIN" auth whoami >/dev/null 2>&1; then
+    AUTH_OK="true"
+elif "$FLY_BIN" status --app "$APP_NAME" >/dev/null 2>&1; then
+    log_info "Authenticated via scoped Fly.io token (app '${APP_NAME}' accessible)."
+    AUTH_OK="true"
+elif "$FLY_BIN" apps list --org "$ORG" --quiet >/dev/null 2>&1; then
+    log_info "Authenticated via scoped Fly.io org token (org '${ORG}' accessible)."
+    AUTH_OK="true"
+else
+    AUTH_ERR="$("$FLY_BIN" apps list --org "$ORG" --quiet 2>&1 || true)"
+fi
+
+if [[ "$AUTH_OK" != "true" ]]; then
+    if [[ -n "$AUTH_ERR" ]]; then
+        log_err "Fly.io API response: ${AUTH_ERR}"
+    fi
+    die "Not authenticated with Fly.io (or token lacks access to app '${APP_NAME}' / org '${ORG}'). Run 'fly auth login' or set a valid FLY_API_TOKEN (including any 'FlyV1 ' prefix)."
 fi
 
 # ------------------------------------------------------------------------------
