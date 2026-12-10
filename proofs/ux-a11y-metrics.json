@@ -1,0 +1,1025 @@
+{
+  "generatedAt": "2026-12-10T04:06:04.632Z",
+  "views": [
+    {
+      "view": "landing-1440",
+      "ux": {
+        "view": "landing-1440",
+        "viewport": {
+          "width": 1440,
+          "height": 900
+        },
+        "overflow": {
+          "scrollWidth": 1440,
+          "clientWidth": 1440,
+          "hasHorizontalOverflow": false
+        },
+        "typography": {
+          "bodyPx": 15,
+          "h1Count": 1,
+          "maxH1Px": 40,
+          "h2Count": 1,
+          "maxH2Px": 20,
+          "h3Count": 6,
+          "bodyAtLeast14": true,
+          "hierarchyValid": true
+        },
+        "tapTargets": {
+          "totalChecked": 1,
+          "below44Count": 0,
+          "below44": []
+        },
+        "contrastSamples": [
+          {
+            "selector": "h1",
+            "ratio": 17.06,
+            "fg": "rgb(15, 23, 42)",
+            "bg": "rgb(248, 250, 252)"
+          },
+          {
+            "selector": "h2",
+            "ratio": 17.85,
+            "fg": "rgb(15, 23, 42)",
+            "bg": "rgb(255, 255, 255)"
+          },
+          {
+            "selector": ".badge-pq",
+            "ratio": 7.07,
+            "fg": "rgb(67, 56, 202)",
+            "bg": "rgb(238, 242, 255)"
+          }
+        ]
+      },
+      "axe": {
+        "view": "landing-1440",
+        "passes": 17,
+        "violationCount": 0,
+        "violations": []
+      },
+      "screenshot": "01-landing.png"
+    },
+    {
+      "view": "dashboard-assets-1440",
+      "ux": {
+        "view": "dashboard-assets-1440",
+        "viewport": {
+          "width": 1440,
+          "height": 900
+        },
+        "overflow": {
+          "scrollWidth": 1440,
+          "clientWidth": 1440,
+          "hasHorizontalOverflow": false
+        },
+        "typography": {
+          "bodyPx": 15,
+          "h1Count": 1,
+          "maxH1Px": 32,
+          "h2Count": 3,
+          "maxH2Px": 20,
+          "h3Count": 1,
+          "bodyAtLeast14": true,
+          "hierarchyValid": true
+        },
+        "tapTargets": {
+          "totalChecked": 22,
+          "below44Count": 0,
+          "below44": []
+        },
+        "contrastSamples": [
+          {
+            "selector": "h1",
+            "ratio": 17.06,
+            "fg": "rgb(15, 23, 42)",
+            "bg": "rgb(248, 250, 252)"
+          },
+          {
+            "selector": "h2",
+            "ratio": 17.06,
+            "fg": "rgb(15, 23, 42)",
+            "bg": "rgb(248, 250, 252)"
+          },
+          {
+            "selector": ".btn-primary",
+            "ratio": 6.7,
+            "fg": "rgb(255, 255, 255)",
+            "bg": "rgb(29, 78, 216)"
+          },
+          {
+            "selector": ".btn-secondary",
+            "ratio": 17.85,
+            "fg": "rgb(15, 23, 42)",
+            "bg": "rgb(255, 255, 255)"
+          },
+          {
+            "selector": ".nav-tab.active",
+            "ratio": 6.7,
+            "fg": "rgb(29, 78, 216)",
+            "bg": "rgb(255, 255, 255)"
+          },
+          {
+            "selector": ".badge-pq",
+            "ratio": 7.07,
+            "fg": "rgb(67, 56, 202)",
+            "bg": "rgb(238, 242, 255)"
+          },
+          {
+            "selector": ".badge-success",
+            "ratio": 5.21,
+            "fg": "rgb(4, 120, 87)",
+            "bg": "rgb(236, 253, 245)"
+          }
+        ]
+      },
+      "axe": {
+        "view": "dashboard-assets-1440",
+        "passes": 29,
+        "violationCount": 0,
+        "violations": []
+      },
+      "screenshot": "02-dashboard-assets.png"
+    },
+    {
+      "view": "create-share-modal-1440",
+      "ux": {
+        "view": "create-share-modal-1440",
+        "viewport": {
+          "width": 1440,
+          "height": 900
+        },
+        "overflow": {
+          "scrollWidth": 1440,
+          "clientWidth": 1440,
+          "hasHorizontalOverflow": false
+        },
+        "typography": {
+          "bodyPx": 15,
+          "h1Count": 1,
+          "maxH1Px": 32,
+          "h2Count": 4,
+          "maxH2Px": 20,
+          "h3Count": 1,
+          "bodyAtLeast14": true,
+          "hierarchyValid": true
+        },
+        "tapTargets": {
+          "totalChecked": 46,
+          "below44Count": 0,
+          "below44": []
+        },
+        "contrastSamples": [
+          {
+            "selector": "h1",
+            "ratio": 17.06,
+            "fg": "rgb(15, 23, 42)",
+            "bg": "rgb(248, 250, 252)"
+          },
+          {
+            "selector": "h2",
+            "ratio": 17.06,
+            "fg": "rgb(15, 23, 42)",
+            "bg": "rgb(248, 250, 252)"
+          },
+          {
+            "selector": ".btn-primary",
+            "ratio": 6.7,
+            "fg": "rgb(255, 255, 255)",
+            "bg": "rgb(29, 78, 216)"
+          },
+          {
+            "selector": ".btn-secondary",
+            "ratio": 17.85,
+            "fg": "rgb(15, 23, 42)",
+            "bg": "rgb(255, 255, 255)"
+          },
+          {
+            "selector": ".nav-tab.active",
+            "ratio": 6.7,
+            "fg": "rgb(29, 78, 216)",
+            "bg": "rgb(255, 255, 255)"
+          },
+          {
+            "selector": ".badge-pq",
+            "ratio": 7.07,
+            "fg": "rgb(67, 56, 202)",
+            "bg": "rgb(238, 242, 255)"
+          },
+          {
+            "selector": ".badge-success",
+            "ratio": 5.21,
+            "fg": "rgb(4, 120, 87)",
+            "bg": "rgb(236, 253, 245)"
+          }
+        ]
+      },
+      "axe": {
+        "view": "create-share-modal-1440",
+        "passes": 32,
+        "violationCount": 0,
+        "violations": []
+      },
+      "screenshot": "03-create-share-modal.png"
+    },
+    {
+      "view": "shares-and-qr-1440",
+      "ux": {
+        "view": "shares-and-qr-1440",
+        "viewport": {
+          "width": 1440,
+          "height": 900
+        },
+        "overflow": {
+          "scrollWidth": 1440,
+          "clientWidth": 1440,
+          "hasHorizontalOverflow": false
+        },
+        "typography": {
+          "bodyPx": 15,
+          "h1Count": 1,
+          "maxH1Px": 32,
+          "h2Count": 2,
+          "maxH2Px": 20,
+          "h3Count": 2,
+          "bodyAtLeast14": true,
+          "hierarchyValid": true
+        },
+        "tapTargets": {
+          "totalChecked": 28,
+          "below44Count": 0,
+          "below44": []
+        },
+        "contrastSamples": [
+          {
+            "selector": "h1",
+            "ratio": 17.06,
+            "fg": "rgb(15, 23, 42)",
+            "bg": "rgb(248, 250, 252)"
+          },
+          {
+            "selector": "h2",
+            "ratio": 17.85,
+            "fg": "rgb(15, 23, 42)",
+            "bg": "rgb(255, 255, 255)"
+          },
+          {
+            "selector": ".btn-primary",
+            "ratio": 6.7,
+            "fg": "rgb(255, 255, 255)",
+            "bg": "rgb(29, 78, 216)"
+          },
+          {
+            "selector": ".btn-secondary",
+            "ratio": 17.85,
+            "fg": "rgb(15, 23, 42)",
+            "bg": "rgb(255, 255, 255)"
+          },
+          {
+            "selector": ".nav-tab.active",
+            "ratio": 6.7,
+            "fg": "rgb(29, 78, 216)",
+            "bg": "rgb(255, 255, 255)"
+          },
+          {
+            "selector": ".badge-pq",
+            "ratio": 7.07,
+            "fg": "rgb(67, 56, 202)",
+            "bg": "rgb(238, 242, 255)"
+          },
+          {
+            "selector": ".badge-success",
+            "ratio": 5.21,
+            "fg": "rgb(4, 120, 87)",
+            "bg": "rgb(236, 253, 245)"
+          }
+        ]
+      },
+      "axe": {
+        "view": "shares-and-qr-1440",
+        "passes": 25,
+        "violationCount": 0,
+        "violations": []
+      },
+      "screenshot": "04-shares-and-qr.png"
+    },
+    {
+      "view": "shares-list-1440",
+      "ux": {
+        "view": "shares-list-1440",
+        "viewport": {
+          "width": 1440,
+          "height": 900
+        },
+        "overflow": {
+          "scrollWidth": 1440,
+          "clientWidth": 1440,
+          "hasHorizontalOverflow": false
+        },
+        "typography": {
+          "bodyPx": 15,
+          "h1Count": 1,
+          "maxH1Px": 32,
+          "h2Count": 1,
+          "maxH2Px": 20,
+          "h3Count": 2,
+          "bodyAtLeast14": true,
+          "hierarchyValid": true
+        },
+        "tapTargets": {
+          "totalChecked": 21,
+          "below44Count": 0,
+          "below44": []
+        },
+        "contrastSamples": [
+          {
+            "selector": "h1",
+            "ratio": 17.06,
+            "fg": "rgb(15, 23, 42)",
+            "bg": "rgb(248, 250, 252)"
+          },
+          {
+            "selector": "h2",
+            "ratio": 17.85,
+            "fg": "rgb(15, 23, 42)",
+            "bg": "rgb(255, 255, 255)"
+          },
+          {
+            "selector": ".btn-primary",
+            "ratio": 6.7,
+            "fg": "rgb(255, 255, 255)",
+            "bg": "rgb(29, 78, 216)"
+          },
+          {
+            "selector": ".btn-secondary",
+            "ratio": 17.85,
+            "fg": "rgb(15, 23, 42)",
+            "bg": "rgb(255, 255, 255)"
+          },
+          {
+            "selector": ".nav-tab.active",
+            "ratio": 6.7,
+            "fg": "rgb(29, 78, 216)",
+            "bg": "rgb(255, 255, 255)"
+          },
+          {
+            "selector": ".badge-pq",
+            "ratio": 7.07,
+            "fg": "rgb(67, 56, 202)",
+            "bg": "rgb(238, 242, 255)"
+          },
+          {
+            "selector": ".badge-success",
+            "ratio": 5.21,
+            "fg": "rgb(4, 120, 87)",
+            "bg": "rgb(236, 253, 245)"
+          }
+        ]
+      },
+      "axe": {
+        "view": "shares-list-1440",
+        "passes": 24,
+        "violationCount": 0,
+        "violations": []
+      },
+      "screenshot": null
+    },
+    {
+      "view": "audit-log-1440",
+      "ux": {
+        "view": "audit-log-1440",
+        "viewport": {
+          "width": 1440,
+          "height": 900
+        },
+        "overflow": {
+          "scrollWidth": 1440,
+          "clientWidth": 1440,
+          "hasHorizontalOverflow": false
+        },
+        "typography": {
+          "bodyPx": 15,
+          "h1Count": 1,
+          "maxH1Px": 32,
+          "h2Count": 2,
+          "maxH2Px": 20,
+          "h3Count": 0,
+          "bodyAtLeast14": true,
+          "hierarchyValid": true
+        },
+        "tapTargets": {
+          "totalChecked": 12,
+          "below44Count": 0,
+          "below44": []
+        },
+        "contrastSamples": [
+          {
+            "selector": "h1",
+            "ratio": 17.06,
+            "fg": "rgb(15, 23, 42)",
+            "bg": "rgb(248, 250, 252)"
+          },
+          {
+            "selector": "h2",
+            "ratio": 17.06,
+            "fg": "rgb(15, 23, 42)",
+            "bg": "rgb(248, 250, 252)"
+          },
+          {
+            "selector": ".btn-primary",
+            "ratio": 6.7,
+            "fg": "rgb(255, 255, 255)",
+            "bg": "rgb(29, 78, 216)"
+          },
+          {
+            "selector": ".btn-secondary",
+            "ratio": 17.85,
+            "fg": "rgb(15, 23, 42)",
+            "bg": "rgb(255, 255, 255)"
+          },
+          {
+            "selector": ".nav-tab.active",
+            "ratio": 6.7,
+            "fg": "rgb(29, 78, 216)",
+            "bg": "rgb(255, 255, 255)"
+          },
+          {
+            "selector": ".badge-pq",
+            "ratio": 7.07,
+            "fg": "rgb(67, 56, 202)",
+            "bg": "rgb(238, 242, 255)"
+          },
+          {
+            "selector": ".badge-success",
+            "ratio": 5.21,
+            "fg": "rgb(4, 120, 87)",
+            "bg": "rgb(236, 253, 245)"
+          }
+        ]
+      },
+      "axe": {
+        "view": "audit-log-1440",
+        "passes": 25,
+        "violationCount": 0,
+        "violations": []
+      },
+      "screenshot": "06-audit-log-verified.png"
+    },
+    {
+      "view": "quota-security-1440",
+      "ux": {
+        "view": "quota-security-1440",
+        "viewport": {
+          "width": 1440,
+          "height": 900
+        },
+        "overflow": {
+          "scrollWidth": 1440,
+          "clientWidth": 1440,
+          "hasHorizontalOverflow": false
+        },
+        "typography": {
+          "bodyPx": 15,
+          "h1Count": 1,
+          "maxH1Px": 32,
+          "h2Count": 4,
+          "maxH2Px": 20,
+          "h3Count": 0,
+          "bodyAtLeast14": true,
+          "hierarchyValid": true
+        },
+        "tapTargets": {
+          "totalChecked": 13,
+          "below44Count": 0,
+          "below44": []
+        },
+        "contrastSamples": [
+          {
+            "selector": "h1",
+            "ratio": 17.06,
+            "fg": "rgb(15, 23, 42)",
+            "bg": "rgb(248, 250, 252)"
+          },
+          {
+            "selector": "h2",
+            "ratio": 17.85,
+            "fg": "rgb(15, 23, 42)",
+            "bg": "rgb(255, 255, 255)"
+          },
+          {
+            "selector": ".btn-primary",
+            "ratio": 6.7,
+            "fg": "rgb(255, 255, 255)",
+            "bg": "rgb(29, 78, 216)"
+          },
+          {
+            "selector": ".btn-secondary",
+            "ratio": 17.85,
+            "fg": "rgb(15, 23, 42)",
+            "bg": "rgb(255, 255, 255)"
+          },
+          {
+            "selector": ".nav-tab.active",
+            "ratio": 6.7,
+            "fg": "rgb(29, 78, 216)",
+            "bg": "rgb(255, 255, 255)"
+          },
+          {
+            "selector": ".badge-pq",
+            "ratio": 7.07,
+            "fg": "rgb(67, 56, 202)",
+            "bg": "rgb(238, 242, 255)"
+          },
+          {
+            "selector": ".badge-success",
+            "ratio": 5.21,
+            "fg": "rgb(4, 120, 87)",
+            "bg": "rgb(236, 253, 245)"
+          }
+        ]
+      },
+      "axe": {
+        "view": "quota-security-1440",
+        "passes": 27,
+        "violationCount": 0,
+        "violations": []
+      },
+      "screenshot": "07-quota-security-emails.png"
+    },
+    {
+      "view": "recipient-portal-1440",
+      "ux": {
+        "view": "recipient-portal-1440",
+        "viewport": {
+          "width": 1440,
+          "height": 900
+        },
+        "overflow": {
+          "scrollWidth": 1440,
+          "clientWidth": 1440,
+          "hasHorizontalOverflow": false
+        },
+        "typography": {
+          "bodyPx": 15,
+          "h1Count": 1,
+          "maxH1Px": 32,
+          "h2Count": 0,
+          "maxH2Px": null,
+          "h3Count": 0,
+          "bodyAtLeast14": true,
+          "hierarchyValid": true
+        },
+        "tapTargets": {
+          "totalChecked": 5,
+          "below44Count": 0,
+          "below44": []
+        },
+        "contrastSamples": [
+          {
+            "selector": "h1",
+            "ratio": 17.85,
+            "fg": "rgb(15, 23, 42)",
+            "bg": "rgb(255, 255, 255)"
+          },
+          {
+            "selector": ".btn-primary",
+            "ratio": 6.7,
+            "fg": "rgb(255, 255, 255)",
+            "bg": "rgb(29, 78, 216)"
+          },
+          {
+            "selector": ".btn-secondary",
+            "ratio": 17.85,
+            "fg": "rgb(15, 23, 42)",
+            "bg": "rgb(255, 255, 255)"
+          },
+          {
+            "selector": ".badge-pq",
+            "ratio": 7.07,
+            "fg": "rgb(67, 56, 202)",
+            "bg": "rgb(238, 242, 255)"
+          },
+          {
+            "selector": ".badge-success",
+            "ratio": 5.21,
+            "fg": "rgb(4, 120, 87)",
+            "bg": "rgb(236, 253, 245)"
+          }
+        ]
+      },
+      "axe": {
+        "view": "recipient-portal-1440",
+        "passes": 19,
+        "violationCount": 0,
+        "violations": []
+      },
+      "screenshot": "05-recipient-portal.png"
+    },
+    {
+      "view": "dashboard-assets-768",
+      "ux": {
+        "view": "dashboard-assets-768",
+        "viewport": {
+          "width": 768,
+          "height": 1024
+        },
+        "overflow": {
+          "scrollWidth": 768,
+          "clientWidth": 768,
+          "hasHorizontalOverflow": false
+        },
+        "typography": {
+          "bodyPx": 15,
+          "h1Count": 1,
+          "maxH1Px": 26,
+          "h2Count": 3,
+          "maxH2Px": 20,
+          "h3Count": 1,
+          "bodyAtLeast14": true,
+          "hierarchyValid": true
+        },
+        "tapTargets": {
+          "totalChecked": 21,
+          "below44Count": 0,
+          "below44": []
+        },
+        "contrastSamples": [
+          {
+            "selector": "h1",
+            "ratio": 17.06,
+            "fg": "rgb(15, 23, 42)",
+            "bg": "rgb(248, 250, 252)"
+          },
+          {
+            "selector": "h2",
+            "ratio": 17.06,
+            "fg": "rgb(15, 23, 42)",
+            "bg": "rgb(248, 250, 252)"
+          },
+          {
+            "selector": ".btn-primary",
+            "ratio": 6.7,
+            "fg": "rgb(255, 255, 255)",
+            "bg": "rgb(29, 78, 216)"
+          },
+          {
+            "selector": ".btn-secondary",
+            "ratio": 17.85,
+            "fg": "rgb(15, 23, 42)",
+            "bg": "rgb(255, 255, 255)"
+          },
+          {
+            "selector": ".nav-tab.active",
+            "ratio": 6.7,
+            "fg": "rgb(29, 78, 216)",
+            "bg": "rgb(255, 255, 255)"
+          },
+          {
+            "selector": ".badge-success",
+            "ratio": 5.21,
+            "fg": "rgb(4, 120, 87)",
+            "bg": "rgb(236, 253, 245)"
+          }
+        ]
+      },
+      "axe": {
+        "view": "dashboard-assets-768",
+        "passes": 29,
+        "violationCount": 0,
+        "violations": []
+      },
+      "screenshot": "08-tablet-768.png"
+    },
+    {
+      "view": "landing-390",
+      "ux": {
+        "view": "landing-390",
+        "viewport": {
+          "width": 390,
+          "height": 844
+        },
+        "overflow": {
+          "scrollWidth": 390,
+          "clientWidth": 390,
+          "hasHorizontalOverflow": false
+        },
+        "typography": {
+          "bodyPx": 15,
+          "h1Count": 1,
+          "maxH1Px": 29.6,
+          "h2Count": 1,
+          "maxH2Px": 20,
+          "h3Count": 6,
+          "bodyAtLeast14": true,
+          "hierarchyValid": true
+        },
+        "tapTargets": {
+          "totalChecked": 1,
+          "below44Count": 0,
+          "below44": []
+        },
+        "contrastSamples": [
+          {
+            "selector": "h1",
+            "ratio": 17.06,
+            "fg": "rgb(15, 23, 42)",
+            "bg": "rgb(248, 250, 252)"
+          },
+          {
+            "selector": "h2",
+            "ratio": 17.85,
+            "fg": "rgb(15, 23, 42)",
+            "bg": "rgb(255, 255, 255)"
+          },
+          {
+            "selector": ".badge-pq",
+            "ratio": 7.07,
+            "fg": "rgb(67, 56, 202)",
+            "bg": "rgb(238, 242, 255)"
+          }
+        ]
+      },
+      "axe": {
+        "view": "landing-390",
+        "passes": 17,
+        "violationCount": 0,
+        "violations": []
+      },
+      "screenshot": null
+    },
+    {
+      "view": "dashboard-assets-390",
+      "ux": {
+        "view": "dashboard-assets-390",
+        "viewport": {
+          "width": 390,
+          "height": 844
+        },
+        "overflow": {
+          "scrollWidth": 390,
+          "clientWidth": 390,
+          "hasHorizontalOverflow": false
+        },
+        "typography": {
+          "bodyPx": 15,
+          "h1Count": 1,
+          "maxH1Px": 26,
+          "h2Count": 3,
+          "maxH2Px": 20,
+          "h3Count": 1,
+          "bodyAtLeast14": true,
+          "hierarchyValid": true
+        },
+        "tapTargets": {
+          "totalChecked": 21,
+          "below44Count": 0,
+          "below44": []
+        },
+        "contrastSamples": [
+          {
+            "selector": "h1",
+            "ratio": 17.06,
+            "fg": "rgb(15, 23, 42)",
+            "bg": "rgb(248, 250, 252)"
+          },
+          {
+            "selector": "h2",
+            "ratio": 17.06,
+            "fg": "rgb(15, 23, 42)",
+            "bg": "rgb(248, 250, 252)"
+          },
+          {
+            "selector": ".btn-primary",
+            "ratio": 6.7,
+            "fg": "rgb(255, 255, 255)",
+            "bg": "rgb(29, 78, 216)"
+          },
+          {
+            "selector": ".btn-secondary",
+            "ratio": 17.85,
+            "fg": "rgb(15, 23, 42)",
+            "bg": "rgb(255, 255, 255)"
+          },
+          {
+            "selector": ".nav-tab.active",
+            "ratio": 6.16,
+            "fg": "rgb(29, 78, 216)",
+            "bg": "rgb(239, 246, 255)"
+          },
+          {
+            "selector": ".badge-success",
+            "ratio": 5.21,
+            "fg": "rgb(4, 120, 87)",
+            "bg": "rgb(236, 253, 245)"
+          }
+        ]
+      },
+      "axe": {
+        "view": "dashboard-assets-390",
+        "passes": 29,
+        "violationCount": 0,
+        "violations": []
+      },
+      "screenshot": "09-mobile-390.png"
+    },
+    {
+      "view": "shares-390",
+      "ux": {
+        "view": "shares-390",
+        "viewport": {
+          "width": 390,
+          "height": 844
+        },
+        "overflow": {
+          "scrollWidth": 390,
+          "clientWidth": 390,
+          "hasHorizontalOverflow": false
+        },
+        "typography": {
+          "bodyPx": 15,
+          "h1Count": 1,
+          "maxH1Px": 26,
+          "h2Count": 1,
+          "maxH2Px": 20,
+          "h3Count": 2,
+          "bodyAtLeast14": true,
+          "hierarchyValid": true
+        },
+        "tapTargets": {
+          "totalChecked": 20,
+          "below44Count": 0,
+          "below44": []
+        },
+        "contrastSamples": [
+          {
+            "selector": "h1",
+            "ratio": 17.06,
+            "fg": "rgb(15, 23, 42)",
+            "bg": "rgb(248, 250, 252)"
+          },
+          {
+            "selector": "h2",
+            "ratio": 17.85,
+            "fg": "rgb(15, 23, 42)",
+            "bg": "rgb(255, 255, 255)"
+          },
+          {
+            "selector": ".btn-primary",
+            "ratio": 6.7,
+            "fg": "rgb(255, 255, 255)",
+            "bg": "rgb(29, 78, 216)"
+          },
+          {
+            "selector": ".btn-secondary",
+            "ratio": 17.85,
+            "fg": "rgb(15, 23, 42)",
+            "bg": "rgb(255, 255, 255)"
+          },
+          {
+            "selector": ".nav-tab.active",
+            "ratio": 6.16,
+            "fg": "rgb(29, 78, 216)",
+            "bg": "rgb(239, 246, 255)"
+          },
+          {
+            "selector": ".badge-success",
+            "ratio": 5.21,
+            "fg": "rgb(4, 120, 87)",
+            "bg": "rgb(236, 253, 245)"
+          }
+        ]
+      },
+      "axe": {
+        "view": "shares-390",
+        "passes": 24,
+        "violationCount": 0,
+        "violations": []
+      },
+      "screenshot": null
+    },
+    {
+      "view": "recipient-portal-390",
+      "ux": {
+        "view": "recipient-portal-390",
+        "viewport": {
+          "width": 390,
+          "height": 844
+        },
+        "overflow": {
+          "scrollWidth": 390,
+          "clientWidth": 390,
+          "hasHorizontalOverflow": false
+        },
+        "typography": {
+          "bodyPx": 15,
+          "h1Count": 1,
+          "maxH1Px": 26,
+          "h2Count": 0,
+          "maxH2Px": null,
+          "h3Count": 0,
+          "bodyAtLeast14": true,
+          "hierarchyValid": true
+        },
+        "tapTargets": {
+          "totalChecked": 6,
+          "below44Count": 0,
+          "below44": []
+        },
+        "contrastSamples": [
+          {
+            "selector": "h1",
+            "ratio": 17.85,
+            "fg": "rgb(15, 23, 42)",
+            "bg": "rgb(255, 255, 255)"
+          },
+          {
+            "selector": ".btn-primary",
+            "ratio": 6.7,
+            "fg": "rgb(255, 255, 255)",
+            "bg": "rgb(29, 78, 216)"
+          },
+          {
+            "selector": ".btn-secondary",
+            "ratio": 17.85,
+            "fg": "rgb(15, 23, 42)",
+            "bg": "rgb(255, 255, 255)"
+          },
+          {
+            "selector": ".badge-pq",
+            "ratio": 7.07,
+            "fg": "rgb(67, 56, 202)",
+            "bg": "rgb(238, 242, 255)"
+          },
+          {
+            "selector": ".badge-success",
+            "ratio": 5.21,
+            "fg": "rgb(4, 120, 87)",
+            "bg": "rgb(236, 253, 245)"
+          }
+        ]
+      },
+      "axe": {
+        "view": "recipient-portal-390",
+        "passes": 19,
+        "violationCount": 0,
+        "violations": []
+      },
+      "screenshot": null
+    }
+  ],
+  "keyboard": {
+    "landingFocus": [
+      {
+        "tag": "a",
+        "id": null,
+        "className": "skip-link",
+        "outlineStyle": "solid",
+        "outlineWidth": "2px",
+        "boxShadow": "none",
+        "visibleIndicator": true
+      },
+      {
+        "tag": "a",
+        "id": null,
+        "className": "btn btn-google btn-lg btn-block",
+        "outlineStyle": "solid",
+        "outlineWidth": "2px",
+        "boxShadow": "rgba(15, 23, 42, 0.05) 0px 1px 2px 0px",
+        "visibleIndicator": true
+      },
+      {
+        "tag": "a",
+        "id": null,
+        "className": "skip-link",
+        "outlineStyle": "solid",
+        "outlineWidth": "2px",
+        "boxShadow": "none",
+        "visibleIndicator": true
+      },
+      {
+        "tag": "a",
+        "id": null,
+        "className": "btn btn-google btn-lg btn-block",
+        "outlineStyle": "solid",
+        "outlineWidth": "2px",
+        "boxShadow": "rgba(15, 23, 42, 0.05) 0px 1px 2px 0px",
+        "visibleIndicator": true
+      }
+    ],
+    "escapeClosesModal": true
+  },
+  "errors": {
+    "consoleErrors": [],
+    "pageErrors": [],
+    "serverErrors": []
+  },
+  "summary": {
+    "viewsAudited": 13,
+    "totalAxeViolations": 0,
+    "overflowViews": [],
+    "typographyFailures": [],
+    "totalSmallTapTargets": 0,
+    "escapeClosesModal": true,
+    "consoleErrorCount": 0,
+    "pageErrorCount": 0,
+    "serverErrorCount": 0
+  }
+}

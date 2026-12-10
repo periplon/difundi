@@ -1,0 +1,65 @@
+use std::sync::Arc;
+use std::time::Duration;
+
+use difundi_application::{AuthUseCases, ShareUseCases};
+use tokio::sync::watch;
+use tokio::task::JoinHandle;
+
+/// Spawns the periodic background reaper task that:
+/// 1. Purges expired sessions and OAuth2 pending states.
+/// 2. Detects newly expired shares (`ExpiredByTime` / `ExpiredByInactivity`), appends
+///    `ShareExpired` audit entries, dispatches `ShareExpiredAlert` emails, and atomically
+///    marks `expiry_notified_at`.
+pub fn spawn_reaper(
+    auth: Arc<dyn AuthUseCases>,
+    shares: Arc<dyn ShareUseCases>,
+    interval_secs: u64,
+    mut shutdown_rx: watch::Receiver<bool>,
+) -> JoinHandle<()> {
+    let period = Duration::from_secs(interval_secs.max(1));
+    tokio::spawn(async move {
+        let mut ticker = tokio::time::interval(period);
+        // Skip immediate tick at t=0 so startup finishes cleanly before first sweep
+        ticker.tick().await;
+
+        loop {
+            tokio::select! {
+                _ = ticker.tick() => {
+                    run_reaper_cycle(auth.as_ref(), shares.as_ref()).await;
+                }
+                changed = shutdown_rx.changed() => {
+                    if changed.is_err() || *shutdown_rx.borrow() {
+                        tracing::info!("background reaper shutting down cleanly");
+                        break;
+                    }
+                }
+            }
+        }
+    })
+}
+
+async fn run_reaper_cycle(auth: &dyn AuthUseCases, shares: &dyn ShareUseCases) {
+    match auth.purge_expired_auth_artifacts().await {
+        Ok((sessions, states)) if sessions > 0 || states > 0 => {
+            tracing::info!(
+                purged_sessions = sessions,
+                purged_oauth_states = states,
+                "reaper purged expired auth artifacts"
+            );
+        }
+        Ok(_) => {}
+        Err(err) => {
+            tracing::warn!(error = %err, "reaper failed to purge expired auth artifacts");
+        }
+    }
+
+    match shares.reap_expired_shares().await {
+        Ok(notified) if notified > 0 => {
+            tracing::info!(notified_shares = notified, "reaper processed expired shares");
+        }
+        Ok(_) => {}
+        Err(err) => {
+            tracing::warn!(error = %err, "reaper failed to process expired shares");
+        }
+    }
+}

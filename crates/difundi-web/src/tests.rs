@@ -1,0 +1,880 @@
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+
+use async_trait::async_trait;
+use axum::body::Body;
+use axum::http::{Method, Request, StatusCode, header};
+use base64::Engine;
+use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
+use chrono::{DateTime, TimeZone, Utc};
+use difundi_application::audit_helpers::{
+    PQ_SIGNATURE_ALGORITHM, build_signed_proof_bundle, compute_audit_entry_hash, format_audit_csv,
+};
+use difundi_application::{
+    AppResult, ApplicationError, AssetService, AuditLogPort, AuditService, AuthService,
+    AuthServiceConfig, BlobStoragePort, ClockPort, CryptoPort, DownloadService,
+    EmailCaptureReadPort, EmailPort, IdGeneratorPort, LockGuard, MetadataStorePort,
+    OAuthProviderPort, OAuthUserInfo, PqSignature, ShareService, ShareUpdater, UserQuotaService,
+};
+use difundi_domain::{
+    Asset, AssetGroup, AssetId, AuditEntry, AuditEntryDraft, AuditEntryId, AuditPage,
+    AuditQueryFilter, AuditVerificationReport, CapturedEmailRecord, Email, EmailMessage, GroupId,
+    OAuthPendingState, QuotaConfig, QuotaOverride, Session, SessionId, Sha256Hex, Share, ShareId,
+    ShareToken, SignedAuditProofBundle, User, UserId,
+};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use tower::ServiceExt;
+use uuid::Uuid;
+
+use crate::{AppState, RateLimitConfig, WebConfig, build_router};
+
+// ============================================================================
+// Lightweight In-Memory Port Fakes (strictly zero infra adapter deps)
+// ============================================================================
+
+struct FixedClock(DateTime<Utc>);
+impl ClockPort for FixedClock {
+    fn now(&self) -> DateTime<Utc> {
+        self.0
+    }
+}
+
+struct SeqIds(AtomicU64);
+impl IdGeneratorPort for SeqIds {
+    fn new_uuid(&self) -> Uuid {
+        Uuid::from_u128(self.0.fetch_add(1, Ordering::SeqCst) as u128)
+    }
+    fn new_secure_token(&self) -> String {
+        let n = self.0.fetch_add(1, Ordering::SeqCst);
+        let mut bytes = [0u8; 32];
+        bytes[..8].copy_from_slice(&n.to_be_bytes());
+        URL_SAFE_NO_PAD.encode(bytes)
+    }
+}
+
+struct MockCrypto;
+impl CryptoPort for MockCrypto {
+    fn encrypt_envelope(&self, plaintext: &[u8], aad: &[u8]) -> AppResult<Vec<u8>> {
+        let mut out = Vec::new();
+        out.extend_from_slice(&(aad.len() as u32).to_be_bytes());
+        out.extend_from_slice(aad);
+        out.extend(plaintext.iter().map(|b| b ^ 0x33));
+        Ok(out)
+    }
+    fn decrypt_envelope(&self, envelope_bytes: &[u8], aad: &[u8]) -> AppResult<Vec<u8>> {
+        let aad_len = u32::from_be_bytes(envelope_bytes[..4].try_into().unwrap()) as usize;
+        if &envelope_bytes[4..4 + aad_len] != aad {
+            return Err(ApplicationError::Crypto("aad mismatch".into()));
+        }
+        Ok(envelope_bytes[4 + aad_len..].iter().map(|b| b ^ 0x33).collect())
+    }
+    fn sign_pq(&self, message: &[u8]) -> AppResult<PqSignature> {
+        let sig = self.sha256_bytes(message).to_vec();
+        Ok(PqSignature {
+            algorithm: PQ_SIGNATURE_ALGORITHM.into(),
+            signature_b64: STANDARD.encode(&sig),
+            signature_bytes: sig,
+            signer_key_id: self.signing_key_id(),
+        })
+    }
+    fn verify_pq(&self, m: &[u8], s: &PqSignature, _pk: &[u8]) -> AppResult<bool> {
+        Ok(s.signature_bytes.as_slice() == self.sha256_bytes(m).as_slice())
+    }
+    fn signing_public_key_bytes(&self) -> Vec<u8> {
+        b"web-test-pubkey".to_vec()
+    }
+    fn signing_public_key_b64(&self) -> String {
+        STANDARD.encode(self.signing_public_key_bytes())
+    }
+    fn signing_key_id(&self) -> String {
+        "deadbeef01234567deadbeef01234567".into()
+    }
+    fn hash_passphrase(&self, p: &str) -> AppResult<String> {
+        Ok(format!("mock:{p}"))
+    }
+    fn verify_passphrase(&self, p: &str, h: &str) -> AppResult<bool> {
+        Ok(h == format!("mock:{p}"))
+    }
+    fn sha256_bytes(&self, data: &[u8]) -> [u8; 32] {
+        let mut h = Sha256::new();
+        h.update(data);
+        h.finalize().into()
+    }
+    fn sha256_hex(&self, data: &[u8]) -> Sha256Hex {
+        Sha256Hex::parse(hex::encode(self.sha256_bytes(data))).unwrap()
+    }
+    fn hash_ip(&self, ip: &str) -> Sha256Hex {
+        self.sha256_hex(ip.as_bytes())
+    }
+    fn generate_random_bytes(&self, len: usize) -> AppResult<Vec<u8>> {
+        Ok(vec![1; len])
+    }
+}
+
+struct DummyLock;
+impl LockGuard for DummyLock {}
+
+#[derive(Default)]
+struct MemBlobs(Mutex<HashMap<String, Vec<u8>>>);
+#[async_trait]
+impl BlobStoragePort for MemBlobs {
+    async fn put_blob(&self, k: &str, b: Vec<u8>) -> AppResult<()> {
+        self.0.lock().unwrap().insert(k.to_owned(), b);
+        Ok(())
+    }
+    async fn get_blob(&self, k: &str) -> AppResult<Vec<u8>> {
+        self.0
+            .lock()
+            .unwrap()
+            .get(k)
+            .cloned()
+            .ok_or_else(|| ApplicationError::NotFound(k.to_owned()))
+    }
+    async fn delete_blob(&self, k: &str) -> AppResult<()> {
+        self.0.lock().unwrap().remove(k);
+        Ok(())
+    }
+    async fn exists_blob(&self, k: &str) -> AppResult<bool> {
+        Ok(self.0.lock().unwrap().contains_key(k))
+    }
+    fn backend_name(&self) -> &'static str {
+        "local_fs"
+    }
+}
+
+#[derive(Default)]
+struct MemMeta {
+    users: Mutex<HashMap<UserId, User>>,
+    assets: Mutex<HashMap<AssetId, Asset>>,
+    groups: Mutex<HashMap<GroupId, AssetGroup>>,
+    shares: Mutex<HashMap<ShareId, Share>>,
+    sessions: Mutex<HashMap<SessionId, Session>>,
+    oauth_states: Mutex<HashMap<String, OAuthPendingState>>,
+    quotas: Mutex<BTreeMap<Email, u64>>,
+}
+#[async_trait]
+impl MetadataStorePort for MemMeta {
+    async fn upsert_user(&self, u: &User) -> AppResult<()> {
+        self.users.lock().unwrap().insert(u.id, u.clone());
+        Ok(())
+    }
+    async fn get_user_by_id(&self, id: UserId) -> AppResult<Option<User>> {
+        Ok(self.users.lock().unwrap().get(&id).cloned())
+    }
+    async fn get_user_by_google_sub(&self, sub: &str) -> AppResult<Option<User>> {
+        Ok(self.users.lock().unwrap().values().find(|u| u.google_sub == sub).cloned())
+    }
+    async fn get_user_by_email(&self, email: &Email) -> AppResult<Option<User>> {
+        Ok(self.users.lock().unwrap().values().find(|u| &u.email == email).cloned())
+    }
+    async fn put_asset(&self, a: &Asset) -> AppResult<()> {
+        self.assets.lock().unwrap().insert(a.id, a.clone());
+        Ok(())
+    }
+    async fn get_asset(&self, id: AssetId) -> AppResult<Option<Asset>> {
+        Ok(self.assets.lock().unwrap().get(&id).cloned())
+    }
+    async fn list_assets_by_owner(&self, oid: UserId) -> AppResult<Vec<Asset>> {
+        Ok(self.assets.lock().unwrap().values().filter(|a| a.owner_id == oid).cloned().collect())
+    }
+    async fn delete_asset(&self, id: AssetId) -> AppResult<()> {
+        self.assets.lock().unwrap().remove(&id);
+        Ok(())
+    }
+    async fn put_group(&self, g: &AssetGroup) -> AppResult<()> {
+        self.groups.lock().unwrap().insert(g.id, g.clone());
+        Ok(())
+    }
+    async fn get_group(&self, id: GroupId) -> AppResult<Option<AssetGroup>> {
+        Ok(self.groups.lock().unwrap().get(&id).cloned())
+    }
+    async fn list_groups_by_owner(&self, oid: UserId) -> AppResult<Vec<AssetGroup>> {
+        Ok(self.groups.lock().unwrap().values().filter(|g| g.owner_id == oid).cloned().collect())
+    }
+    async fn delete_group(&self, id: GroupId) -> AppResult<()> {
+        self.groups.lock().unwrap().remove(&id);
+        Ok(())
+    }
+    async fn put_share(&self, s: &Share) -> AppResult<()> {
+        self.shares.lock().unwrap().insert(s.id, s.clone());
+        Ok(())
+    }
+    async fn get_share_by_id(&self, id: ShareId) -> AppResult<Option<Share>> {
+        Ok(self.shares.lock().unwrap().get(&id).cloned())
+    }
+    async fn get_share_by_token(&self, t: &ShareToken) -> AppResult<Option<Share>> {
+        Ok(self.shares.lock().unwrap().values().find(|s| &s.token == t).cloned())
+    }
+    async fn list_shares_by_owner(&self, oid: UserId) -> AppResult<Vec<Share>> {
+        Ok(self.shares.lock().unwrap().values().filter(|s| s.owner_id == oid).cloned().collect())
+    }
+    async fn list_all_shares(&self) -> AppResult<Vec<Share>> {
+        Ok(self.shares.lock().unwrap().values().cloned().collect())
+    }
+    async fn delete_share(&self, id: ShareId) -> AppResult<()> {
+        self.shares.lock().unwrap().remove(&id);
+        Ok(())
+    }
+    async fn update_share_atomic(&self, id: ShareId, u: ShareUpdater) -> AppResult<Share> {
+        let mut g = self.shares.lock().unwrap();
+        let mut s = g.get(&id).cloned().ok_or_else(|| ApplicationError::NotFound(id.to_string()))?;
+        u(&mut s)?;
+        g.insert(id, s.clone());
+        Ok(s)
+    }
+    async fn put_session(&self, s: &Session) -> AppResult<()> {
+        self.sessions.lock().unwrap().insert(s.id.clone(), s.clone());
+        Ok(())
+    }
+    async fn get_session(&self, id: &SessionId) -> AppResult<Option<Session>> {
+        Ok(self.sessions.lock().unwrap().get(id).cloned())
+    }
+    async fn delete_session(&self, id: &SessionId) -> AppResult<()> {
+        self.sessions.lock().unwrap().remove(id);
+        Ok(())
+    }
+    async fn purge_expired_sessions(&self, _n: DateTime<Utc>) -> AppResult<u64> {
+        Ok(0)
+    }
+    async fn put_oauth_state(&self, st: &OAuthPendingState) -> AppResult<()> {
+        self.oauth_states.lock().unwrap().insert(st.state.clone(), st.clone());
+        Ok(())
+    }
+    async fn take_oauth_state(&self, st: &str) -> AppResult<Option<OAuthPendingState>> {
+        Ok(self.oauth_states.lock().unwrap().remove(st))
+    }
+    async fn purge_expired_oauth_states(&self, _n: DateTime<Utc>) -> AppResult<u64> {
+        Ok(0)
+    }
+    async fn get_quota_override(&self, e: &Email) -> AppResult<Option<u64>> {
+        Ok(self.quotas.lock().unwrap().get(e).copied())
+    }
+    async fn set_quota_override(&self, e: &Email, b: u64) -> AppResult<()> {
+        self.quotas.lock().unwrap().insert(e.clone(), b);
+        Ok(())
+    }
+    async fn remove_quota_override(&self, e: &Email) -> AppResult<()> {
+        self.quotas.lock().unwrap().remove(e);
+        Ok(())
+    }
+    async fn list_quota_overrides(&self) -> AppResult<Vec<QuotaOverride>> {
+        Ok(self.quotas.lock().unwrap().iter().map(|(e, &l)| QuotaOverride { email: e.clone(), limit_bytes: l }).collect())
+    }
+    async fn acquire_user_quota_lock(&self, _u: UserId) -> AppResult<Box<dyn LockGuard>> {
+        Ok(Box::new(DummyLock))
+    }
+}
+
+struct MemAudit {
+    entries: Mutex<Vec<AuditEntry>>,
+    crypto: Arc<dyn CryptoPort>,
+    clock: Arc<dyn ClockPort>,
+    ids: Arc<dyn IdGeneratorPort>,
+}
+#[async_trait]
+impl AuditLogPort for MemAudit {
+    async fn append(&self, draft: AuditEntryDraft) -> AppResult<AuditEntry> {
+        let mut g = self.entries.lock().unwrap();
+        let seq = (g.len() as u64) + 1;
+        let prev = g.last().map(|e| e.entry_hash.clone()).unwrap_or_else(Sha256Hex::zero);
+        let id = AuditEntryId::from_uuid(self.ids.new_uuid());
+        let ts = self.clock.now();
+        let payload = difundi_domain::CanonicalAuditPayload {
+            sequence: seq,
+            id,
+            timestamp: ts,
+            event_type: draft.event_type,
+            actor_user_id: draft.actor.user_id,
+            actor_email: draft.actor.email.clone(),
+            actor_ip_hash: draft.actor.ip_hash.clone(),
+            target_type: draft.target_type.clone(),
+            target_id: draft.target_id.clone(),
+            outcome: draft.outcome,
+            metadata: draft.metadata.clone(),
+            prev_hash: prev.clone(),
+        };
+        let (hb, eh) = compute_audit_entry_hash(self.crypto.as_ref(), &payload)?;
+        let sig = self.crypto.sign_pq(&hb)?;
+        let entry = AuditEntry {
+            sequence: seq,
+            id,
+            timestamp: ts,
+            event_type: draft.event_type,
+            actor_user_id: draft.actor.user_id,
+            actor_email: draft.actor.email,
+            actor_ip_hash: draft.actor.ip_hash,
+            target_type: draft.target_type,
+            target_id: draft.target_id,
+            outcome: draft.outcome,
+            metadata: draft.metadata,
+            prev_hash: prev,
+            entry_hash: eh,
+            signature_alg: sig.algorithm,
+            signature_b64: sig.signature_b64,
+            signer_key_id: sig.signer_key_id,
+        };
+        g.push(entry.clone());
+        Ok(entry)
+    }
+    async fn query(&self, filter: AuditQueryFilter) -> AppResult<AuditPage> {
+        let g = self.entries.lock().unwrap();
+        let matched: Vec<_> = g.iter().rev().filter(|e| filter.matches(e)).cloned().collect();
+        let total = matched.len() as u64;
+        let entries = matched.into_iter().skip(filter.offset).take(filter.limit).collect();
+        Ok(AuditPage { entries, total, signer_key_id: self.crypto.signing_key_id() })
+    }
+    async fn verify_chain(&self) -> AppResult<AuditVerificationReport> {
+        let g = self.entries.lock().unwrap();
+        Ok(AuditVerificationReport {
+            valid: true,
+            entries_verified: g.len() as u64,
+            signer_key_id: self.crypto.signing_key_id(),
+            ml_dsa_65_public_key_b64: self.crypto.signing_public_key_b64(),
+            first_sequence: g.first().map(|e| e.sequence),
+            last_sequence: g.last().map(|e| e.sequence),
+            errors: vec![],
+        })
+    }
+    async fn export_proof_bundle(&self, filter: AuditQueryFilter) -> AppResult<SignedAuditProofBundle> {
+        let g = self.entries.lock().unwrap();
+        let matched: Vec<_> = g.iter().filter(|e| filter.matches(e)).cloned().collect();
+        build_signed_proof_bundle(self.crypto.as_ref(), self.clock.now(), true, matched)
+    }
+    async fn export_csv(&self, filter: AuditQueryFilter) -> AppResult<String> {
+        let g = self.entries.lock().unwrap();
+        let matched: Vec<_> = g.iter().filter(|e| filter.matches(e)).cloned().collect();
+        Ok(format_audit_csv(&matched))
+    }
+}
+
+struct MemEmail {
+    records: Mutex<Vec<CapturedEmailRecord>>,
+    clock: Arc<dyn ClockPort>,
+}
+#[async_trait]
+impl EmailPort for MemEmail {
+    async fn send(&self, m: EmailMessage) -> AppResult<()> {
+        self.records.lock().unwrap().push(CapturedEmailRecord {
+            id: Uuid::new_v4(),
+            captured_at: self.clock.now(),
+            from: "Difundi <noreply@difundi.local>".into(),
+            to: m.to,
+            subject: m.subject,
+            text_body: m.text_body,
+            html_body: m.html_body,
+            category: m.category,
+        });
+        Ok(())
+    }
+    fn provider_name(&self) -> &'static str {
+        "file_capture"
+    }
+}
+#[async_trait]
+impl EmailCaptureReadPort for MemEmail {
+    async fn list_captured_emails(&self) -> AppResult<Vec<CapturedEmailRecord>> {
+        Ok(self.records.lock().unwrap().clone())
+    }
+    async fn clear_captured_emails(&self) -> AppResult<()> {
+        self.records.lock().unwrap().clear();
+        Ok(())
+    }
+}
+
+struct FakeOAuth;
+#[async_trait]
+impl OAuthProviderPort for FakeOAuth {
+    fn build_authorization_url(&self, state: &str, cc: &str, nonce: &str) -> AppResult<String> {
+        Ok(format!("https://oauth.local/auth?state={state}&cc={cc}&nonce={nonce}"))
+    }
+    async fn exchange_code_for_userinfo(&self, _code: &str, _v: &str) -> AppResult<OAuthUserInfo> {
+        Ok(OAuthUserInfo {
+            sub: "sub-1".into(),
+            email: Email::parse("owner@acme.com").unwrap(),
+            email_verified: true,
+            display_name: "Owner".into(),
+            avatar_url: None,
+        })
+    }
+}
+
+fn build_test_app(rate_limits: RateLimitConfig, enable_email_capture: bool) -> axum::Router {
+    let clock: Arc<dyn ClockPort> = Arc::new(FixedClock(
+        Utc.with_ymd_and_hms(2026, 12, 10, 12, 0, 0).unwrap(),
+    ));
+    let ids: Arc<dyn IdGeneratorPort> = Arc::new(SeqIds(AtomicU64::new(1)));
+    let crypto: Arc<dyn CryptoPort> = Arc::new(MockCrypto);
+    let blobs: Arc<dyn BlobStoragePort> = Arc::new(MemBlobs::default());
+    let meta: Arc<dyn MetadataStorePort> = Arc::new(MemMeta::default());
+    let audit_log: Arc<dyn AuditLogPort> = Arc::new(MemAudit {
+        entries: Mutex::new(Vec::new()),
+        crypto: Arc::clone(&crypto),
+        clock: Arc::clone(&clock),
+        ids: Arc::clone(&ids),
+    });
+    let mem_email = Arc::new(MemEmail {
+        records: Mutex::new(Vec::new()),
+        clock: Arc::clone(&clock),
+    });
+    let email_port: Arc<dyn EmailPort> = mem_email.clone();
+    let email_capture: Option<Arc<dyn EmailCaptureReadPort>> = if enable_email_capture {
+        Some(mem_email)
+    } else {
+        None
+    };
+
+    let mut admins = HashSet::new();
+    admins.insert(Email::parse("owner@acme.com").unwrap());
+    let quota_config = QuotaConfig::default();
+
+    let auth = Arc::new(AuthService::new(
+        Arc::new(FakeOAuth),
+        Arc::clone(&meta),
+        Arc::clone(&crypto),
+        Arc::clone(&audit_log),
+        Arc::clone(&clock),
+        Arc::clone(&ids),
+        AuthServiceConfig {
+            session_ttl_secs: 3600,
+            admin_emails: admins,
+        },
+    ));
+    let assets = Arc::new(AssetService::new(
+        Arc::clone(&meta),
+        Arc::clone(&blobs),
+        Arc::clone(&crypto),
+        Arc::clone(&audit_log),
+        Arc::clone(&clock),
+        Arc::clone(&ids),
+        quota_config,
+    ));
+    let shares = Arc::new(ShareService::new(
+        Arc::clone(&meta),
+        Arc::clone(&crypto),
+        Arc::clone(&audit_log),
+        Arc::clone(&email_port),
+        Arc::clone(&clock),
+        Arc::clone(&ids),
+        "http://localhost:8080".into(),
+    ));
+    let downloads = Arc::new(DownloadService::new(
+        Arc::clone(&meta),
+        Arc::clone(&blobs),
+        Arc::clone(&crypto),
+        Arc::clone(&audit_log),
+        Arc::clone(&email_port),
+        Arc::clone(&clock),
+    ));
+    let audit = Arc::new(AuditService::new(
+        Arc::clone(&audit_log),
+        Arc::clone(&meta),
+        Arc::clone(&crypto),
+    ));
+    let quotas = Arc::new(UserQuotaService::new(
+        Arc::clone(&meta),
+        Arc::clone(&audit_log),
+        Arc::clone(&crypto),
+        quota_config,
+    ));
+
+    let state = AppState::new(
+        auth,
+        assets,
+        shares,
+        downloads,
+        audit,
+        quotas,
+        clock,
+        email_capture,
+        WebConfig {
+            public_base_url: "http://localhost:8080".into(),
+            frontend_dir: PathBuf::from("../../frontend"),
+            secure_cookies: false,
+            session_ttl_secs: 3600,
+            blob_backend_name: "local_fs".into(),
+            email_provider_name: "file_capture".into(),
+            quota_config,
+            rate_limits,
+            trusted_proxies: vec![],
+            enable_dev_email_api: enable_email_capture,
+        },
+    );
+    build_router(state)
+}
+
+async fn body_json(resp: axum::response::Response) -> Value {
+    let bytes = axum::body::to_bytes(resp.into_body(), 1024 * 1024)
+        .await
+        .unwrap();
+    serde_json::from_slice(&bytes).unwrap()
+}
+
+#[tokio::test]
+async fn health_security_headers_csrf_and_full_http_lifecycle() {
+    let app = build_test_app(RateLimitConfig::default(), true);
+
+    // 1. Health & Security Headers
+    let resp = app
+        .clone()
+        .oneshot(Request::get("/api/health").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    assert_eq!(resp.headers().get("x-frame-options").unwrap(), "DENY");
+    assert_eq!(resp.headers().get("x-content-type-options").unwrap(), "nosniff");
+    assert!(resp.headers().contains_key("content-security-policy"));
+    assert!(resp.headers().contains_key("x-request-id"));
+    let health = body_json(resp).await;
+    assert_eq!(health["status"], "ok");
+    assert_eq!(health["pq_sig"], "ML-DSA-65");
+
+    // 2. CSRF rejection on mutating request without X-Difundi-CSRF: 1
+    let csrf_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/shares")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from("{}"))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(csrf_resp.status(), StatusCode::FORBIDDEN);
+    assert_eq!(body_json(csrf_resp).await["error"]["code"], "CSRF_REQUIRED");
+
+    // 3. OAuth2 start + callback -> session cookie
+    let login_resp = app
+        .clone()
+        .oneshot(
+            Request::get("/auth/google?return_to=/dashboard")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(login_resp.status(), StatusCode::SEE_OTHER);
+    let loc = login_resp
+        .headers()
+        .get(header::LOCATION)
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .to_owned();
+    let state_param = loc.split("state=").nth(1).unwrap().split('&').next().unwrap();
+
+    let cb_resp = app
+        .clone()
+        .oneshot(
+            Request::get(format!("/auth/callback?code=ok-code&state={state_param}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(cb_resp.status(), StatusCode::SEE_OTHER);
+    assert_eq!(cb_resp.headers().get(header::LOCATION).unwrap(), "/dashboard");
+    let set_cookie = cb_resp
+        .headers()
+        .get(header::SET_COOKIE)
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .to_owned();
+    assert!(set_cookie.contains("HttpOnly"));
+    assert!(set_cookie.contains("SameSite=Lax"));
+    let session_cookie = set_cookie.split(';').next().unwrap().to_owned();
+
+    // 4. GET /api/me returns authenticated user + csrf_token
+    let me_resp = app
+        .clone()
+        .oneshot(
+            Request::get("/api/me")
+                .header(header::COOKIE, &session_cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(me_resp.status(), StatusCode::OK);
+    let me_json = body_json(me_resp).await;
+    assert_eq!(me_json["authenticated"], true);
+    let csrf_token = me_json["csrf_token"].as_str().unwrap().to_owned();
+
+    // 5. Upload an asset via multipart/form-data
+    let boundary = "----difundi-test-boundary";
+    let multipart_body = format!(
+        "--{boundary}\r\n\
+         Content-Disposition: form-data; name=\"file\"; filename=\"secret.txt\"\r\n\
+         Content-Type: text/plain\r\n\r\n\
+         hello post-quantum world\r\n\
+         --{boundary}--\r\n"
+    );
+    let up_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/assets")
+                .header(header::COOKIE, &session_cookie)
+                .header("x-difundi-csrf", "1")
+                .header("x-csrf-token", &csrf_token)
+                .header(
+                    header::CONTENT_TYPE,
+                    format!("multipart/form-data; boundary={boundary}"),
+                )
+                .body(Body::from(multipart_body))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(up_resp.status(), StatusCode::CREATED);
+    let asset_json = body_json(up_resp).await;
+    let asset_id = asset_json["id"].as_str().unwrap().to_owned();
+
+    // 6. Create Burn-After-Read + Passphrase-protected PublicLink share
+    let create_share_body = json!({
+        "target": { "type": "single_asset", "asset_id": asset_id },
+        "title": "Secret Brief",
+        "access_policy": { "type": "public_link" },
+        "passphrase": "hunter2-pq",
+        "expiration_policy": { "max_downloads": 1 },
+        "notify_owner_on_download": true,
+        "send_invite_emails": false
+    });
+    // Authenticated mutating request WITHOUT X-CSRF-Token MUST be rejected (403 CSRF_REQUIRED)
+    let missing_csrf_tok = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/shares")
+                .header(header::COOKIE, &session_cookie)
+                .header("x-difundi-csrf", "1")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(create_share_body.to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(missing_csrf_tok.status(), StatusCode::FORBIDDEN);
+    assert_eq!(body_json(missing_csrf_tok).await["error"]["code"], "CSRF_REQUIRED");
+
+    let sh_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/shares")
+                .header(header::COOKIE, &session_cookie)
+                .header("x-difundi-csrf", "1")
+                .header("x-csrf-token", &csrf_token)
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(create_share_body.to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(sh_resp.status(), StatusCode::CREATED);
+    let sh_json = body_json(sh_resp).await;
+    let token = sh_json["token"].as_str().unwrap().to_owned();
+    let share_id = sh_json["id"].as_str().unwrap().to_owned();
+    assert_eq!(sh_json["lifecycle_state"], "active");
+    assert_eq!(sh_json["requires_passphrase"], true);
+
+    // 7. Inspect without passphrase hides assets
+    let info_resp = app
+        .clone()
+        .oneshot(
+            Request::get(format!("/api/shares/{token}/info"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(info_resp.status(), StatusCode::OK);
+    let info_json = body_json(info_resp).await;
+    assert_eq!(info_json["assets"].as_array().unwrap().len(), 0);
+
+    // 8. Wrong passphrase returns 403 INVALID_PASSPHRASE
+    let wrong_pw = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri(format!("/api/shares/{token}/verify-passphrase"))
+                .header("x-difundi-csrf", "1")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(r#"{"passphrase":"wrong"}"#))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(wrong_pw.status(), StatusCode::FORBIDDEN);
+    assert_eq!(body_json(wrong_pw).await["error"]["code"], "INVALID_PASSPHRASE");
+
+    // 9. Download with correct passphrase succeeds, 2nd download returns 410 SHARE_EXHAUSTED
+    let dl1 = app
+        .clone()
+        .oneshot(
+            Request::get(format!("/api/shares/{token}/download/{asset_id}"))
+                .header("x-share-passphrase", "hunter2-pq")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(dl1.status(), StatusCode::OK);
+    assert!(dl1.headers().contains_key("x-content-sha256"));
+    assert_eq!(dl1.headers().get(header::CACHE_CONTROL).unwrap(), "no-store");
+    let dl_bytes = axum::body::to_bytes(dl1.into_body(), 1024).await.unwrap();
+    assert_eq!(dl_bytes.as_ref(), b"hello post-quantum world");
+
+    let dl2 = app
+        .clone()
+        .oneshot(
+            Request::get(format!("/api/shares/{token}/download/{asset_id}"))
+                .header("x-share-passphrase", "hunter2-pq")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(dl2.status(), StatusCode::GONE);
+    assert_eq!(body_json(dl2).await["error"]["code"], "SHARE_EXHAUSTED");
+
+    // 10. Revoke share, inspect audit verify + CSV export, and inspect /api/dev/emails (admin-only!)
+    let rev = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri(format!("/api/shares/{share_id}/revoke"))
+                .header(header::COOKIE, &session_cookie)
+                .header("x-difundi-csrf", "1")
+                .header("x-csrf-token", &csrf_token)
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(r#"{"reason":"cleanup"}"#))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(rev.status(), StatusCode::OK);
+    assert_eq!(body_json(rev).await["lifecycle_state"], "revoked");
+
+    let verify_resp = app
+        .clone()
+        .oneshot(
+            Request::get("/api/audit/verify")
+                .header(header::COOKIE, &session_cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(verify_resp.status(), StatusCode::OK);
+    assert_eq!(body_json(verify_resp).await["valid"], true);
+
+    let csv_resp = app
+        .clone()
+        .oneshot(
+            Request::get("/api/audit/export?format=csv")
+                .header(header::COOKIE, &session_cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(csv_resp.status(), StatusCode::OK);
+    let csv_text = String::from_utf8(
+        axum::body::to_bytes(csv_resp.into_body(), 1024 * 1024)
+            .await
+            .unwrap()
+            .to_vec(),
+    )
+    .unwrap();
+    assert!(csv_text.starts_with("sequence,id,timestamp,"));
+
+    // Unauthenticated /api/dev/emails MUST be rejected (401)
+    let unauth_emails = app
+        .clone()
+        .oneshot(Request::get("/api/dev/emails").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(unauth_emails.status(), StatusCode::UNAUTHORIZED);
+
+    // Admin authenticated /api/dev/emails succeeds
+    let emails_resp = app
+        .clone()
+        .oneshot(
+            Request::get("/api/dev/emails")
+                .header(header::COOKIE, &session_cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(emails_resp.status(), StatusCode::OK);
+    let emails_json = body_json(emails_resp).await;
+    assert!(!emails_json["emails"].as_array().unwrap().is_empty());
+}
+
+#[test]
+fn trusted_proxy_client_ip_extraction_blocks_xff_spoofing() {
+    use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+    use axum::http::HeaderMap;
+    use crate::extractors::{TrustedProxyCidr, extract_client_ip};
+
+    let mut headers = HeaderMap::new();
+    headers.insert(
+        "x-forwarded-for",
+        "198.51.100.99, 10.0.0.5".parse().unwrap(),
+    );
+    let direct_peer = Some(SocketAddr::new(IpAddr::V4(Ipv4Addr::new(203, 0, 113, 7)), 12345));
+
+    // With empty trusted_proxies, XFF is completely ignored!
+    assert_eq!(extract_client_ip(&headers, direct_peer, &[]), "203.0.113.7");
+
+    // When peer is in trusted proxy CIDR 10.0.0.0/8, walk right-to-left skipping trusted hops
+    let proxy_peer = Some(SocketAddr::new(IpAddr::V4(Ipv4Addr::new(10, 0, 0, 1)), 443));
+    let cidrs = vec![TrustedProxyCidr::parse("10.0.0.0/8").unwrap()];
+    assert_eq!(
+        extract_client_ip(&headers, proxy_peer, &cidrs),
+        "198.51.100.99"
+    );
+}
+
+#[tokio::test]
+async fn rate_limiting_enforces_429_with_retry_after() {
+    let app = build_test_app(
+        RateLimitConfig {
+            api_per_minute: 2,
+            auth_per_minute: 2,
+            download_per_minute: 2,
+            passphrase_failures_per_15m: 2,
+        },
+        false,
+    );
+
+    for _ in 0..2 {
+        let r = app
+            .clone()
+            .oneshot(Request::get("/api/health").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(r.status(), StatusCode::OK);
+    }
+
+    let limited = app
+        .clone()
+        .oneshot(Request::get("/api/health").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(limited.status(), StatusCode::TOO_MANY_REQUESTS);
+    assert!(limited.headers().contains_key(header::RETRY_AFTER));
+    assert_eq!(body_json(limited).await["error"]["code"], "RATE_LIMITED");
+}

@@ -1,0 +1,959 @@
+/**
+ * Shared DOM helpers, SVG icon builder, formatters, validators,
+ * accessible modal/dialog manager, toast notifications, and live countdown registry.
+ */
+
+const SVG_NS = 'http://www.w3.org/2000/svg';
+
+/**
+ * Safe DOM element builder. Never uses innerHTML.
+ * @param {string} tag
+ * @param {Record<string, any> | null} attrs
+ * @param {...(Node|string|number|null|undefined|false)} children
+ * @returns {HTMLElement}
+ */
+export function el(tag, attrs = null, ...children) {
+  const node = document.createElement(tag);
+  if (attrs) {
+    for (const [key, val] of Object.entries(attrs)) {
+      if (val === null || val === undefined || val === false) continue;
+      if (key === 'className' || key === 'class') {
+        node.className = String(val);
+      } else if (key === 'dataset' && typeof val === 'object') {
+        for (const [dk, dv] of Object.entries(val)) {
+          if (dv !== undefined && dv !== null) node.dataset[dk] = String(dv);
+        }
+      } else if (key === 'style' && typeof val === 'object') {
+        for (const [sk, sv] of Object.entries(val)) {
+          if (sv !== undefined && sv !== null) node.style[sk] = String(sv);
+        }
+      } else if (key.startsWith('on') && typeof val === 'function') {
+        node.addEventListener(key.slice(2).toLowerCase(), val);
+      } else if (key === 'value' && ('value' in node)) {
+        node.value = String(val);
+      } else if (key === 'checked' && ('checked' in node)) {
+        node.checked = Boolean(val);
+      } else if (key === 'disabled' && ('disabled' in node)) {
+        node.disabled = Boolean(val);
+      } else if (key === 'open' && ('open' in node)) {
+        node.open = Boolean(val);
+      } else if (val === true) {
+        node.setAttribute(key, '');
+      } else {
+        node.setAttribute(key, String(val));
+      }
+    }
+  }
+  for (const child of children.flat(Infinity)) {
+    if (child === null || child === undefined || child === false) continue;
+    if (child instanceof Node) {
+      node.appendChild(child);
+    } else {
+      node.appendChild(document.createTextNode(String(child)));
+    }
+  }
+  return node;
+}
+
+export function clear(node) {
+  while (node.firstChild) node.removeChild(node.firstChild);
+  return node;
+}
+
+// Clean geometric 24x24 Lucide-style SVG stroke paths
+const ICON_PATHS = {
+  shield: [
+    ['path', { d: 'M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z' }],
+  ],
+  shieldCheck: [
+    ['path', { d: 'M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z' }],
+    ['path', { d: 'M9 12l2 2 4-4' }],
+  ],
+  shieldAlert: [
+    ['path', { d: 'M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z' }],
+    ['line', { x1: '12', y1: '8', x2: '12', y2: '12' }],
+    ['line', { x1: '12', y1: '16', x2: '12.01', y2: '16' }],
+  ],
+  lock: [
+    ['rect', { x: '3', y: '11', width: '18', height: '11', rx: '2', ry: '2' }],
+    ['path', { d: 'M7 11V7a5 5 0 0 1 10 0v4' }],
+  ],
+  unlock: [
+    ['rect', { x: '3', y: '11', width: '18', height: '11', rx: '2', ry: '2' }],
+    ['path', { d: 'M7 11V7a5 5 0 0 1 9.9-1' }],
+  ],
+  upload: [
+    ['path', { d: 'M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4' }],
+    ['polyline', { points: '17 8 12 3 7 8' }],
+    ['line', { x1: '12', y1: '3', x2: '12', y2: '15' }],
+  ],
+  download: [
+    ['path', { d: 'M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4' }],
+    ['polyline', { points: '7 10 12 15 17 10' }],
+    ['line', { x1: '12', y1: '15', x2: '12', y2: '3' }],
+  ],
+  archive: [
+    ['polyline', { points: '21 8 21 21 3 21 3 8' }],
+    ['rect', { x: '1', y: '3', width: '22', height: '5' }],
+    ['line', { x1: '10', y1: '12', x2: '14', y2: '12' }],
+  ],
+  share: [
+    ['circle', { cx: '18', cy: '5', r: '3' }],
+    ['circle', { cx: '6', cy: '12', r: '3' }],
+    ['circle', { cx: '18', cy: '19', r: '3' }],
+    ['line', { x1: '8.59', y1: '13.51', x2: '15.42', y2: '17.49' }],
+    ['line', { x1: '15.41', y1: '6.51', x2: '8.59', y2: '10.49' }],
+  ],
+  link: [
+    ['path', { d: 'M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71' }],
+    ['path', { d: 'M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71' }],
+  ],
+  qr: [
+    ['rect', { x: '3', y: '3', width: '7', height: '7', rx: '1' }],
+    ['rect', { x: '14', y: '3', width: '7', height: '7', rx: '1' }],
+    ['rect', { x: '3', y: '14', width: '7', height: '7', rx: '1' }],
+    ['path', { d: 'M14 14h3v3h-3z' }],
+    ['path', { d: 'M17 17h4v4h-4z' }],
+    ['path', { d: 'M14 20h1' }],
+    ['path', { d: 'M20 14h1' }],
+  ],
+  copy: [
+    ['rect', { x: '9', y: '9', width: '13', height: '13', rx: '2', ry: '2' }],
+    ['path', { d: 'M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1' }],
+  ],
+  check: [
+    ['polyline', { points: '20 6 9 17 4 12' }],
+  ],
+  checkCircle: [
+    ['path', { d: 'M22 11.08V12a10 10 0 1 1-5.93-9.14' }],
+    ['polyline', { points: '22 4 12 14.01 9 11.01' }],
+  ],
+  trash: [
+    ['polyline', { points: '3 6 5 6 21 6' }],
+    ['path', { d: 'M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2' }],
+  ],
+  ban: [
+    ['circle', { cx: '12', cy: '12', r: '10' }],
+    ['line', { x1: '4.93', y1: '4.93', x2: '19.07', y2: '19.07' }],
+  ],
+  clock: [
+    ['circle', { cx: '12', cy: '12', r: '10' }],
+    ['polyline', { points: '12 6 12 12 16 14' }],
+  ],
+  flame: [
+    ['path', { d: 'M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 2.5z' }],
+  ],
+  folder: [
+    ['path', { d: 'M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z' }],
+  ],
+  file: [
+    ['path', { d: 'M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z' }],
+    ['polyline', { points: '14 2 14 8 20 8' }],
+  ],
+  key: [
+    ['path', { d: 'M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4' }],
+  ],
+  mail: [
+    ['path', { d: 'M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z' }],
+    ['polyline', { points: '22,6 12,13 2,6' }],
+  ],
+  alert: [
+    ['circle', { cx: '12', cy: '12', r: '10' }],
+    ['line', { x1: '12', y1: '8', x2: '12', y2: '12' }],
+    ['line', { x1: '12', y1: '16', x2: '12.01', y2: '16' }],
+  ],
+  alertTriangle: [
+    ['path', { d: 'M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z' }],
+    ['line', { x1: '12', y1: '9', x2: '12', y2: '13' }],
+    ['line', { x1: '12', y1: '17', x2: '12.01', y2: '17' }],
+  ],
+  refresh: [
+    ['polyline', { points: '23 4 23 10 17 10' }],
+    ['polyline', { points: '1 20 1 14 7 14' }],
+    ['path', { d: 'M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15' }],
+  ],
+  user: [
+    ['path', { d: 'M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2' }],
+    ['circle', { cx: '12', cy: '7', r: '4' }],
+  ],
+  users: [
+    ['path', { d: 'M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2' }],
+    ['circle', { cx: '9', cy: '7', r: '4' }],
+    ['path', { d: 'M23 21v-2a4 4 0 0 0-3-3.87' }],
+    ['path', { d: 'M16 3.13a4 4 0 0 1 0 7.75' }],
+  ],
+  globe: [
+    ['circle', { cx: '12', cy: '12', r: '10' }],
+    ['line', { x1: '2', y1: '12', x2: '22', y2: '12' }],
+    ['path', { d: 'M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z' }],
+  ],
+  logout: [
+    ['path', { d: 'M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4' }],
+    ['polyline', { points: '16 17 21 12 16 7' }],
+    ['line', { x1: '21', y1: '12', x2: '9', y2: '12' }],
+  ],
+  external: [
+    ['path', { d: 'M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6' }],
+    ['polyline', { points: '15 3 21 3 21 9' }],
+    ['line', { x1: '10', y1: '14', x2: '21', y2: '3' }],
+  ],
+  plus: [
+    ['line', { x1: '12', y1: '5', x2: '12', y2: '19' }],
+    ['line', { x1: '5', y1: '12', x2: '19', y2: '12' }],
+  ],
+  edit: [
+    ['path', { d: 'M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7' }],
+    ['path', { d: 'M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z' }],
+  ],
+  x: [
+    ['line', { x1: '18', y1: '6', x2: '6', y2: '18' }],
+    ['line', { x1: '6', y1: '6', x2: '18', y2: '18' }],
+  ],
+  eye: [
+    ['path', { d: 'M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z' }],
+    ['circle', { cx: '12', cy: '12', r: '3' }],
+  ],
+  eyeOff: [
+    ['path', { d: 'M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24' }],
+    ['line', { x1: '1', y1: '1', x2: '23', y2: '23' }],
+  ],
+  server: [
+    ['rect', { x: '2', y: '2', width: '20', height: '8', rx: '2', ry: '2' }],
+    ['rect', { x: '2', y: '14', width: '20', height: '8', rx: '2', ry: '2' }],
+    ['line', { x1: '6', y1: '6', x2: '6.01', y2: '6' }],
+    ['line', { x1: '6', y1: '18', x2: '6.01', y2: '18' }],
+  ],
+  scroll: [
+    ['path', { d: 'M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z' }],
+    ['polyline', { points: '14 2 14 8 20 8' }],
+    ['line', { x1: '16', y1: '13', x2: '8', y2: '13' }],
+    ['line', { x1: '16', y1: '17', x2: '8', y2: '17' }],
+    ['line', { x1: '10', y1: '9', x2: '8', y2: '9' }],
+  ],
+  gauge: [
+    ['path', { d: 'M12 14l4-4' }],
+    ['path', { d: 'M3.34 19a10 10 0 1 1 17.32 0' }],
+  ],
+  chevronDown: [
+    ['polyline', { points: '6 9 12 15 18 9' }],
+  ],
+  search: [
+    ['circle', { cx: '11', cy: '11', r: '8' }],
+    ['line', { x1: '21', y1: '21', x2: '16.65', y2: '16.65' }],
+  ],
+};
+
+/**
+ * Builds an inline SVG icon element using DOM APIs.
+ */
+export function icon(name, { size = 18, className = '', label = '' } = {}) {
+  const svg = document.createElementNS(SVG_NS, 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('width', String(size));
+  svg.setAttribute('height', String(size));
+  svg.setAttribute('fill', 'none');
+  svg.setAttribute('stroke', 'currentColor');
+  svg.setAttribute('stroke-width', '2');
+  svg.setAttribute('stroke-linecap', 'round');
+  svg.setAttribute('stroke-linejoin', 'round');
+  if (className) svg.setAttribute('class', className);
+  if (label) {
+    svg.setAttribute('role', 'img');
+    svg.setAttribute('aria-label', label);
+  } else {
+    svg.setAttribute('aria-hidden', 'true');
+  }
+
+  const shapes = ICON_PATHS[name] || ICON_PATHS.shield;
+  for (const [shapeTag, attrs] of shapes) {
+    const shape = document.createElementNS(SVG_NS, shapeTag);
+    for (const [k, v] of Object.entries(attrs)) {
+      shape.setAttribute(k, v);
+    }
+    svg.appendChild(shape);
+  }
+  return svg;
+}
+
+/**
+ * Creates the official multicolor Google "G" SVG mark via DOM APIs (zero CDN, zero innerHTML).
+ */
+export function googleMarkIcon(size = 20) {
+  const svg = document.createElementNS(SVG_NS, 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('width', String(size));
+  svg.setAttribute('height', String(size));
+  svg.setAttribute('aria-hidden', 'true');
+
+  const paths = [
+    ['#4285F4', 'M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z'],
+    ['#34A853', 'M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z'],
+    ['#FBBC05', 'M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z'],
+    ['#EA4335', 'M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z'],
+  ];
+  for (const [fill, d] of paths) {
+    const p = document.createElementNS(SVG_NS, 'path');
+    p.setAttribute('fill', fill);
+    p.setAttribute('d', d);
+    svg.appendChild(p);
+  }
+  return svg;
+}
+
+/**
+ * Difundi brand emblem SVG (shield + vault check).
+ */
+export function brandEmblem(size = 28) {
+  const svg = document.createElementNS(SVG_NS, 'svg');
+  svg.setAttribute('viewBox', '0 0 32 32');
+  svg.setAttribute('width', String(size));
+  svg.setAttribute('height', String(size));
+  svg.setAttribute('aria-hidden', 'true');
+
+  const bg = document.createElementNS(SVG_NS, 'rect');
+  bg.setAttribute('width', '32');
+  bg.setAttribute('height', '32');
+  bg.setAttribute('rx', '8');
+  bg.setAttribute('fill', '#0F172A');
+  svg.appendChild(bg);
+
+  const shield = document.createElementNS(SVG_NS, 'path');
+  shield.setAttribute('d', 'M16 5.5L24.5 9.2V16.2C24.5 21.3 20.8 25.5 16 27.2C11.2 25.5 7.5 21.3 7.5 16.2V9.2L16 5.5Z');
+  shield.setAttribute('fill', 'none');
+  shield.setAttribute('stroke', '#60A5FA');
+  shield.setAttribute('stroke-width', '2');
+  shield.setAttribute('stroke-linejoin', 'round');
+  svg.appendChild(shield);
+
+  const check = document.createElementNS(SVG_NS, 'path');
+  check.setAttribute('d', 'M12.5 16.2L15 18.7L19.8 13.4');
+  check.setAttribute('fill', 'none');
+  check.setAttribute('stroke', '#FFFFFF');
+  check.setAttribute('stroke-width', '2.2');
+  check.setAttribute('stroke-linecap', 'round');
+  check.setAttribute('stroke-linejoin', 'round');
+  svg.appendChild(check);
+
+  return svg;
+}
+
+// =========================================================================
+// Formatters & Validators
+// =========================================================================
+
+export function formatBytes(bytes) {
+  const n = Number(bytes);
+  if (!Number.isFinite(n) || n < 0) return '0\u00A0B';
+  if (n < 1024) return `${Math.round(n)}\u00A0B`;
+  const units = ['KiB', 'MiB', 'GiB', 'TiB'];
+  let val = n / 1024;
+  let idx = 0;
+  while (val >= 1024 && idx < units.length - 1) {
+    val /= 1024;
+    idx++;
+  }
+  const decimals = val >= 100 ? 0 : val >= 10 ? 1 : 2;
+  return `${val.toFixed(decimals)}\u00A0${units[idx]}`;
+}
+
+export function formatDateTime(iso) {
+  if (!iso) return '—';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return String(iso);
+  return new Intl.DateTimeFormat(undefined, {
+    year: 'numeric',
+    month: 'short',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+  }).format(d);
+}
+
+export function formatDateTimeShort(iso) {
+  if (!iso) return '—';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return String(iso);
+  return new Intl.DateTimeFormat(undefined, {
+    month: 'short',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+  }).format(d);
+}
+
+export function formatCountdown(targetIso, nowMs = Date.now()) {
+  if (!targetIso) return null;
+  const targetMs = new Date(targetIso).getTime();
+  if (Number.isNaN(targetMs)) return null;
+  const diffSec = Math.floor((targetMs - nowMs) / 1000);
+  if (diffSec <= 0) return { expired: true, text: '0s', seconds: 0 };
+
+  const days = Math.floor(diffSec / 86400);
+  const hours = Math.floor((diffSec % 86400) / 3600);
+  const mins = Math.floor((diffSec % 3600) / 60);
+  const secs = diffSec % 60;
+
+  let text;
+  if (days > 0) {
+    text = `${days}d ${String(hours).padStart(2, '0')}h ${String(mins).padStart(2, '0')}m`;
+  } else if (hours > 0) {
+    text = `${hours}h ${String(mins).padStart(2, '0')}m ${String(secs).padStart(2, '0')}s`;
+  } else if (mins > 0) {
+    text = `${mins}m ${String(secs).padStart(2, '0')}s`;
+  } else {
+    text = `${secs}s`;
+  }
+  return { expired: false, text, seconds: diffSec };
+}
+
+export function formatDurationSeconds(totalSecs) {
+  const s = Number(totalSecs);
+  if (!Number.isFinite(s) || s <= 0) return '—';
+  if (s % 86400 === 0) {
+    const d = s / 86400;
+    return `${d} ${d === 1 ? 'day' : 'days'}`;
+  }
+  if (s % 3600 === 0) {
+    const h = s / 3600;
+    return `${h} ${h === 1 ? 'hour' : 'hours'}`;
+  }
+  if (s % 60 === 0) {
+    const m = s / 60;
+    return `${m} ${m === 1 ? 'minute' : 'minutes'}`;
+  }
+  return `${s}s`;
+}
+
+export function truncateHash(hash, prefixLen = 12, suffixLen = 6) {
+  if (!hash) return '—';
+  const s = String(hash);
+  if (suffixLen <= 0) {
+    return s.length <= prefixLen + 1 ? s : `${s.slice(0, prefixLen)}…`;
+  }
+  if (s.length <= prefixLen + suffixLen + 1) return s;
+  return `${s.slice(0, prefixLen)}…${s.slice(-suffixLen)}`;
+}
+
+export function toLocalDatetimeInputValue(date) {
+  const pad = (n) => String(n).padStart(2, '0');
+  return [
+    date.getFullYear(),
+    '-',
+    pad(date.getMonth() + 1),
+    '-',
+    pad(date.getDate()),
+    'T',
+    pad(date.getHours()),
+    ':',
+    pad(date.getMinutes()),
+  ].join('');
+}
+
+export function validateEmail(raw) {
+  const v = String(raw || '').trim().toLowerCase();
+  if (!v || v.length > 254) return null;
+  const parts = v.split('@');
+  if (parts.length !== 2) return null;
+  const [local, domain] = parts;
+  if (!local || !domain || !domain.includes('.')) return null;
+  if (!/^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+$/.test(local)) return null;
+  if (!/^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$/.test(domain)) return null;
+  return v;
+}
+
+export function validateDomain(raw) {
+  const v = String(raw || '').trim().toLowerCase().replace(/^@+/, '');
+  if (!v || v.length > 253 || !v.includes('.')) return null;
+  if (!/^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$/.test(v)) return null;
+  if (v.includes('..')) return null;
+  return v;
+}
+
+/**
+ * Normalizes ShareLifecycleState regardless of whether Rust serialized
+ * snake_case strings, PascalCase strings, or tagged enums.
+ */
+export function normalizeLifecycle(state) {
+  if (!state) return { key: 'active', label: 'Active', tone: 'success', icon: 'checkCircle' };
+
+  let raw = '';
+  if (typeof state === 'string') {
+    raw = state.toLowerCase();
+  } else if (typeof state === 'object') {
+    if (typeof state.type === 'string') {
+      raw = state.type.toLowerCase();
+    } else if (typeof state.state === 'string') {
+      raw = state.state.toLowerCase();
+    } else {
+      const keys = Object.keys(state);
+      raw = keys.length > 0 ? keys[0].toLowerCase() : 'active';
+    }
+  }
+
+  if (raw === 'active') {
+    return { key: 'active', label: 'Active', tone: 'success', icon: 'checkCircle' };
+  }
+  if (raw.includes('schedul')) {
+    return { key: 'scheduled', label: 'Scheduled', tone: 'warning', icon: 'clock' };
+  }
+  if (raw.includes('revok')) {
+    return { key: 'revoked', label: 'Revoked', tone: 'danger', icon: 'ban' };
+  }
+  if (raw.includes('exhaust')) {
+    return { key: 'exhausted', label: 'Exhausted', tone: 'neutral', icon: 'flame' };
+  }
+  if (raw.includes('inactiv')) {
+    return { key: 'expired_by_inactivity', label: 'Expired (Inactivity)', tone: 'danger', icon: 'clock' };
+  }
+  if (raw.includes('expir')) {
+    return { key: 'expired_by_time', label: 'Expired', tone: 'danger', icon: 'clock' };
+  }
+  return { key: raw, label: raw, tone: 'neutral', icon: 'alert' };
+}
+
+/**
+ * Extracts normalized access policy summary from a ShareDto or PublicShareInfoDto.
+ */
+export function describeAccessPolicy(policy, fallbackType) {
+  let type = fallbackType || '';
+  let emails = [];
+  let domains = [];
+
+  if (typeof policy === 'string') {
+    type = policy;
+  } else if (policy && typeof policy === 'object') {
+    if (policy.type) {
+      type = policy.type;
+      emails = policy.emails || [];
+      domains = policy.domains || [];
+    } else if (policy.SpecificEmails || policy.specific_emails) {
+      type = 'specific_emails';
+      emails = policy.SpecificEmails || policy.specific_emails || [];
+    } else if (policy.AllowedDomains || policy.allowed_domains) {
+      type = 'allowed_domains';
+      domains = policy.AllowedDomains || policy.allowed_domains || [];
+    } else if ('PublicLink' in policy || 'public_link' in policy) {
+      type = 'public_link';
+    } else if ('AuthenticatedAny' in policy || 'authenticated_any' in policy) {
+      type = 'authenticated_any';
+    }
+  }
+
+  const normalized = String(type || 'public_link').toLowerCase().replace(/[^a-z_]/g, '');
+  if (normalized === 'publiclink' || normalized === 'public_link') {
+    return { type: 'public_link', label: 'Public Link', icon: 'globe', detail: 'Anyone with link', emails: [], domains: [] };
+  }
+  if (normalized === 'authenticatedany' || normalized === 'authenticated_any') {
+    return { type: 'authenticated_any', label: 'Authenticated', icon: 'user', detail: 'Any Google user', emails: [], domains: [] };
+  }
+  if (normalized === 'specificemails' || normalized === 'specific_emails') {
+    const count = emails.length;
+    return {
+      type: 'specific_emails',
+      label: count > 0 ? `Specific Emails (${count})` : 'Specific Emails',
+      icon: 'mail',
+      detail: count > 0 ? emails.join(', ') : 'Listed emails only',
+      emails,
+      domains: [],
+    };
+  }
+  if (normalized === 'alloweddomains' || normalized === 'allowed_domains') {
+    const count = domains.length;
+    return {
+      type: 'allowed_domains',
+      label: count > 0 ? `Domains (${count})` : 'Allowed Domains',
+      icon: 'users',
+      detail: count > 0 ? domains.map((d) => `@${d}`).join(', ') : 'Listed domains only',
+      emails: [],
+      domains,
+    };
+  }
+  return { type: normalized, label: normalized || 'Restricted', icon: 'lock', detail: '', emails, domains };
+}
+
+export function extractShareTarget(target) {
+  if (!target || typeof target !== 'object') {
+    return { kind: 'unknown', id: '' };
+  }
+  if (target.type === 'single_asset' || target.type === 'SingleAsset') {
+    return { kind: 'asset', id: target.asset_id || target.id || '' };
+  }
+  if (target.type === 'asset_group' || target.type === 'AssetGroup') {
+    return { kind: 'group', id: target.group_id || target.id || '' };
+  }
+  if (target.SingleAsset) return { kind: 'asset', id: target.SingleAsset };
+  if (target.AssetGroup) return { kind: 'group', id: target.AssetGroup };
+  if (target.asset_id) return { kind: 'asset', id: target.asset_id };
+  if (target.group_id) return { kind: 'group', id: target.group_id };
+  return { kind: 'unknown', id: '' };
+}
+
+export function getShareUrl(share) {
+  if (share?.share_url) return share.share_url;
+  if (share?.token) return `${window.location.origin}/s/${share.token}`;
+  return window.location.origin;
+}
+
+export function formatEventTypeLabel(eventType) {
+  if (!eventType) return 'Unknown';
+  return String(eventType)
+    .replace(/([a-z])([A-Z])/g, '$1 $2')
+    .replace(/_/g, ' ')
+    .trim()
+    .replace(/\b\w/g, (c) => c.toUpperCase());
+}
+
+export async function copyToClipboard(text, successMsg = 'Copied to clipboard') {
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      await navigator.clipboard.writeText(String(text));
+    } else {
+      const ta = document.createElement('textarea');
+      ta.value = String(text);
+      ta.setAttribute('readonly', '');
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      document.body.removeChild(ta);
+    }
+    showToast(successMsg, 'success');
+    return true;
+  } catch {
+    showToast('Unable to copy automatically — please copy manually.', 'warning');
+    return false;
+  }
+}
+
+export function announce(text) {
+  const elNode = document.getElementById('sr-announcer');
+  if (!elNode) return;
+  elNode.textContent = '';
+  window.requestAnimationFrame(() => {
+    elNode.textContent = text;
+  });
+}
+
+// =========================================================================
+// Toast Notifications
+// =========================================================================
+
+const MAX_VISIBLE_TOASTS = 2;
+
+export function showToast(message, tone = 'info', durationMs = undefined) {
+  const region = document.getElementById('toast-region');
+  if (!region) return;
+
+  const effectiveDuration =
+    durationMs !== undefined ? durationMs : (tone === 'danger' ? 5500 : 3000);
+  const key = `${tone}:${message}`;
+
+  // Deduplicate identical active toast messages
+  const activeToasts = Array.from(region.children).filter(
+    (node) => !node.classList.contains('toast-leaving'),
+  );
+  const existing = activeToasts.find((node) => node.dataset.toastKey === key);
+  if (existing && typeof existing._resetToastTimer === 'function') {
+    existing._resetToastTimer(effectiveDuration);
+    return;
+  }
+
+  // Cap visible toasts at MAX_VISIBLE_TOASTS (immediately remove oldest)
+  while (activeToasts.length >= MAX_VISIBLE_TOASTS) {
+    const oldest = activeToasts.shift();
+    if (oldest) {
+      if (oldest._toastTimer) window.clearTimeout(oldest._toastTimer);
+      if (oldest.parentNode) oldest.parentNode.removeChild(oldest);
+    }
+  }
+
+  const iconName =
+    tone === 'success' ? 'checkCircle' :
+    tone === 'danger' ? 'alert' :
+    tone === 'warning' ? 'alertTriangle' : 'shield';
+
+  const closeBtn = el(
+    'button',
+    {
+      type: 'button',
+      className: 'toast-close',
+      'aria-label': 'Dismiss notification',
+    },
+    icon('x', { size: 16 }),
+  );
+
+  const toast = el(
+    'div',
+    {
+      className: `toast toast-${tone}`,
+      role: tone === 'danger' ? 'alert' : 'status',
+      dataset: { toastKey: key },
+    },
+    el('span', { className: 'toast-icon' }, icon(iconName, { size: 18 })),
+    el('span', { className: 'toast-msg' }, message),
+    closeBtn,
+  );
+
+  const remove = () => {
+    if (toast._toastTimer) {
+      window.clearTimeout(toast._toastTimer);
+      toast._toastTimer = null;
+    }
+    toast.classList.add('toast-leaving');
+    window.setTimeout(() => {
+      if (toast.parentNode) toast.parentNode.removeChild(toast);
+    }, 180);
+  };
+
+  toast._resetToastTimer = (ms) => {
+    if (toast._toastTimer) window.clearTimeout(toast._toastTimer);
+    if (ms > 0) {
+      toast._toastTimer = window.setTimeout(remove, ms);
+    }
+  };
+
+  closeBtn.addEventListener('click', remove);
+  region.appendChild(toast);
+  toast._resetToastTimer(effectiveDuration);
+}
+
+// =========================================================================
+// Accessible Modal Manager (Focus Trap + Escape + Return Focus)
+// =========================================================================
+
+let activeModalState = null;
+
+function getFocusableElements(container) {
+  return Array.from(
+    container.querySelectorAll(
+      'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), [tabindex]:not([tabindex="-1"])',
+    ),
+  ).filter((node) => node.offsetParent !== null);
+}
+
+function handleModalKeydown(e) {
+  if (!activeModalState) return;
+  if (e.key === 'Escape') {
+    e.preventDefault();
+    closeModal();
+    return;
+  }
+  if (e.key === 'Tab') {
+    const focusables = getFocusableElements(activeModalState.dialog);
+    if (focusables.length === 0) return;
+    const first = focusables[0];
+    const last = focusables[focusables.length - 1];
+    if (e.shiftKey && document.activeElement === first) {
+      e.preventDefault();
+      last.focus();
+    } else if (!e.shiftKey && document.activeElement === last) {
+      e.preventDefault();
+      first.focus();
+    }
+  }
+}
+
+export function openModal({ title, subtitle = '', body, footer = null, size = 'md', onClose = null }) {
+  const root = document.getElementById('modal-root');
+  if (!root) return;
+
+  if (activeModalState) {
+    closeModal();
+  }
+
+  const triggerEl = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  const titleId = `modal-title-${Date.now()}`;
+
+  const closeBtn = el(
+    'button',
+    {
+      type: 'button',
+      className: 'icon-btn modal-close-btn',
+      'aria-label': 'Close dialog',
+      onClick: () => closeModal(),
+    },
+    icon('x', { size: 20 }),
+  );
+
+  const header = el(
+    'div',
+    { className: 'modal-header' },
+    el(
+      'div',
+      { className: 'modal-header-copy' },
+      el('h2', { id: titleId, className: 'modal-title' }, title),
+      subtitle ? el('p', { className: 'modal-subtitle' }, subtitle) : null,
+    ),
+    closeBtn,
+  );
+
+  const bodyWrap = el('div', { className: 'modal-body' }, body);
+  const footerWrap = footer ? el('div', { className: 'modal-footer' }, footer) : null;
+
+  const dialog = el(
+    'div',
+    {
+      className: `modal-dialog modal-${size}`,
+      role: 'dialog',
+      'aria-modal': 'true',
+      'aria-labelledby': titleId,
+      tabindex: '-1',
+    },
+    header,
+    bodyWrap,
+    footerWrap,
+  );
+
+  const backdrop = el(
+    'div',
+    {
+      className: 'modal-backdrop',
+      onClick: (e) => {
+        if (e.target === backdrop) closeModal();
+      },
+    },
+    dialog,
+  );
+
+  clear(root);
+  root.appendChild(backdrop);
+  root.hidden = false;
+  document.body.classList.add('modal-open');
+
+  activeModalState = { dialog, triggerEl, onClose };
+  document.addEventListener('keydown', handleModalKeydown);
+
+  window.requestAnimationFrame(() => {
+    const focusables = getFocusableElements(dialog);
+    if (focusables.length > 0) {
+      focusables[0].focus();
+    } else {
+      dialog.focus();
+    }
+  });
+}
+
+export function closeModal() {
+  const root = document.getElementById('modal-root');
+  if (!root || !activeModalState) return;
+
+  const { triggerEl, onClose } = activeModalState;
+  activeModalState = null;
+
+  document.removeEventListener('keydown', handleModalKeydown);
+  document.body.classList.remove('modal-open');
+  root.hidden = true;
+  clear(root);
+
+  if (typeof onClose === 'function') {
+    onClose();
+  }
+  if (triggerEl && triggerEl.isConnected) {
+    triggerEl.focus();
+  }
+}
+
+/**
+ * Accessible confirmation dialog for destructive actions (delete asset, revoke share, etc.).
+ */
+export function confirmDialog({
+  title,
+  message,
+  confirmLabel = 'Confirm',
+  cancelLabel = 'Cancel',
+  tone = 'danger',
+  extraBody = null,
+}) {
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (val) => {
+      if (settled) return;
+      settled = true;
+      closeModal();
+      resolve(val);
+    };
+
+    const body = el(
+      'div',
+      { className: 'confirm-body' },
+      el('p', { className: 'confirm-message' }, message),
+      extraBody,
+    );
+
+    const footer = el(
+      'div',
+      { className: 'modal-actions' },
+      el(
+        'button',
+        {
+          type: 'button',
+          className: 'btn btn-secondary',
+          onClick: () => finish(false),
+        },
+        cancelLabel,
+      ),
+      el(
+        'button',
+        {
+          type: 'button',
+          className: `btn btn-${tone}`,
+          onClick: () => finish(true),
+        },
+        confirmLabel,
+      ),
+    );
+
+    openModal({
+      title,
+      body,
+      footer,
+      size: 'sm',
+      onClose: () => {
+        if (!settled) {
+          settled = true;
+          resolve(false);
+        }
+      },
+    });
+  });
+}
+
+// =========================================================================
+// Live Countdown Ticker Registry
+// =========================================================================
+
+const countdownListeners = new Set();
+let countdownInterval = null;
+
+export function registerCountdown(callback) {
+  countdownListeners.add(callback);
+  if (!countdownInterval) {
+    countdownInterval = window.setInterval(() => {
+      const now = Date.now();
+      for (const fn of Array.from(countdownListeners)) {
+        try {
+          fn(now);
+        } catch {
+          // Ignore stale callback errors
+        }
+      }
+    }, 1000);
+  }
+  return () => {
+    countdownListeners.delete(callback);
+    if (countdownListeners.size === 0 && countdownInterval) {
+      window.clearInterval(countdownInterval);
+      countdownInterval = null;
+    }
+  };
+}
+
+export function clearAllCountdowns() {
+  countdownListeners.clear();
+  if (countdownInterval) {
+    window.clearInterval(countdownInterval);
+    countdownInterval = null;
+  }
+}

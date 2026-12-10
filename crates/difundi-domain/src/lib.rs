@@ -1,0 +1,36 @@
+//! Pure domain layer for Difundi.
+//!
+//! Contains business entities, validated value objects, deterministic share expiration and
+//! access control state machines, overflow-safe quota invariants, and tamper-evident audit
+//! models. This crate has ZERO IO, async, HTTP, crypto-implementation, or database dependencies.
+
+pub mod audit;
+pub mod email;
+pub mod entities;
+pub mod error;
+pub mod policy;
+pub mod quota;
+pub mod value_objects;
+
+pub use audit::{
+    AuditActor, AuditEntry, AuditEntryDraft, AuditEventType, AuditOutcome, AuditPage,
+    AuditQueryFilter, AuditVerificationError, AuditVerificationReport, CanonicalAuditPayload,
+    CanonicalAuditProofBundlePayload, SignedAuditProofBundle,
+};
+pub use email::{CapturedEmailRecord, EmailCategory, EmailMessage};
+pub use entities::{
+    Asset, AssetGroup, AuthenticatedPrincipal, OAuthPendingState, Session, Share, ShareTarget, User,
+};
+pub use error::DomainError;
+pub use policy::{AccessPolicy, ExpirationPolicy, ShareLifecycleState};
+pub use quota::{
+    DEFAULT_MAX_GROUP_BYTES, DEFAULT_MAX_SINGLE_ASSET_BYTES, DEFAULT_USER_QUOTA_BYTES, QuotaConfig,
+    QuotaOverride, QuotaPolicy, UserQuotaStatus,
+};
+pub use value_objects::{
+    AssetId, AuditEntryId, ByteSize, Domain, Email, GroupId, SafeFilename, SessionId, Sha256Hex,
+    ShareId, ShareToken, UserId,
+};
+
+#[cfg(test)]
+mod tests;

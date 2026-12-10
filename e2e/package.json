@@ -1,0 +1,17 @@
+{
+  "name": "difundi-e2e",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "End-to-end Playwright test suite, accessibility auditor, and visual proof generator for Difundi",
+  "scripts": {
+    "test": "playwright test",
+    "test:headed": "playwright test --headed",
+    "test:report": "playwright show-report"
+  },
+  "devDependencies": {
+    "@axe-core/playwright": "^4.10.2",
+    "@playwright/test": "^1.51.1",
+    "adm-zip": "^0.5.16"
+  }
+}

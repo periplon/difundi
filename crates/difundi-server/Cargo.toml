@@ -1,0 +1,31 @@
+[package]
+name = "difundi-server"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+difundi-domain = { workspace = true }
+difundi-application = { workspace = true }
+difundi-crypto = { workspace = true }
+difundi-storage = { workspace = true }
+difundi-email = { workspace = true }
+difundi-auth = { workspace = true }
+difundi-web = { workspace = true }
+async-trait = { workspace = true }
+axum = { workspace = true }
+serde = { workspace = true }
+tokio = { workspace = true }
+toml = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+
+[dev-dependencies]
+reqwest = { workspace = true }
+serde_json = { workspace = true }
+tower = { workspace = true }
+uuid = { workspace = true, features = ["v4"] }
+
+[lints]
+workspace = true

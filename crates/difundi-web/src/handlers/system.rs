@@ -1,0 +1,73 @@
+use axum::Json;
+use axum::extract::State;
+use axum::http::{HeaderValue, StatusCode, header};
+use axum::response::{IntoResponse, Response};
+use serde::Serialize;
+
+use crate::dto::PublicConfigResponse;
+use crate::error::ApiError;
+use crate::state::AppState;
+
+#[derive(Serialize)]
+pub struct HealthPayload {
+    pub status: &'static str,
+    pub version: &'static str,
+    pub blob_backend: String,
+    pub email_provider: String,
+    pub pq_kem: &'static str,
+    pub pq_sig: &'static str,
+}
+
+/// `GET /api/health`
+pub async fn health(State(state): State<AppState>) -> Json<HealthPayload> {
+    Json(HealthPayload {
+        status: "ok",
+        version: env!("CARGO_PKG_VERSION"),
+        blob_backend: state.config.blob_backend_name.clone(),
+        email_provider: state.config.email_provider_name.clone(),
+        pq_kem: "ML-KEM-1024+X25519",
+        pq_sig: "ML-DSA-65",
+    })
+}
+
+/// `GET /api/config/public`
+pub async fn public_config(State(state): State<AppState>) -> Json<PublicConfigResponse> {
+    Json(PublicConfigResponse {
+        max_single_asset_bytes: state.config.quota_config.max_single_asset_bytes,
+        max_group_bytes: state.config.quota_config.max_group_bytes,
+        default_user_quota_bytes: state.config.quota_config.default_user_quota_bytes,
+        email_capture_enabled: state.is_dev_email_api_enabled(),
+    })
+}
+
+/// `GET /` — serves `frontend/index.html`.
+pub async fn serve_index(State(state): State<AppState>) -> Result<Response, ApiError> {
+    serve_html_index(&state, false).await
+}
+
+/// `GET /s/{share_token}` — serves `frontend/index.html` with `Cache-Control: no-store`.
+pub async fn serve_share_portal(State(state): State<AppState>) -> Result<Response, ApiError> {
+    serve_html_index(&state, true).await
+}
+
+async fn serve_html_index(state: &AppState, no_store: bool) -> Result<Response, ApiError> {
+    let index_path = state.config.frontend_dir.join("index.html");
+    let html = tokio::fs::read_to_string(&index_path).await.map_err(|_| {
+        ApiError::new(
+            StatusCode::NOT_FOUND,
+            "NOT_FOUND",
+            "Frontend index.html not found.",
+        )
+    })?;
+    let mut resp = (
+        StatusCode::OK,
+        [(header::CONTENT_TYPE, HeaderValue::from_static("text/html; charset=utf-8"))],
+        html,
+    )
+        .into_response();
+    if no_store {
+        resp.headers_mut()
+            .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    }
+    Ok(resp)
+}

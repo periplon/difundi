@@ -1,0 +1,49 @@
+# Rust / Cargo
+/target/
+**/target/
+**/*.rs.bk
+*.pdb
+Cargo.lock.bak
+
+# Local toolchains & Verus installation
+.tools/
+verus/target/
+*.vir
+*.smt2
+
+# Runtime data, encrypted stores, keys & local configs
+/data/
+data/
+*.enc
+*.blob.enc
+*.key
+*.key.json
+*.lock
+difundi.local.toml
+.env
+.env.*
+!.env.example
+
+# Playwright & Node (E2E tests)
+e2e/node_modules/
+node_modules/
+e2e/playwright-report/
+e2e/test-results/
+e2e/.cache/
+playwright-report/
+test-results/
+blob-report/
+
+# Logs & temporary files
+*.log
+tmp/
+.tmp/
+
+# OS & Editor artifacts
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+*.swo
+*~

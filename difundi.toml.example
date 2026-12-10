@@ -1,0 +1,75 @@
+# Difundi Configuration Example
+# Copy to `difundi.toml` (or point DIFUNDI_CONFIG to your config file).
+# Every option can be overridden by its corresponding DIFUNDI_* environment variable.
+
+[server]
+bind_addr = "127.0.0.1:8080"                # DIFUNDI_BIND_ADDR
+public_base_url = "http://localhost:8080"   # DIFUNDI_PUBLIC_BASE_URL
+frontend_dir = "frontend"                   # DIFUNDI_FRONTEND_DIR
+secure_cookies = false                      # DIFUNDI_SECURE_COOKIES (auto-true if public_base_url is https://)
+reaper_interval_secs = 60                   # DIFUNDI_REAPER_INTERVAL_SECS
+trusted_proxies = []                        # DIFUNDI_TRUSTED_PROXIES (comma-separated IPs/CIDRs allowed to set X-Forwarded-For)
+enable_dev_email_api = false                # DIFUNDI_ENABLE_DEV_EMAIL_API (opt-in admin-only /api/dev/emails when provider="file_capture")
+
+[storage]
+data_dir = "./data"                         # DIFUNDI_DATA_DIR
+blob_backend = "local_fs"                   # DIFUNDI_BLOB_BACKEND ("local_fs" | "s3")
+
+[storage.s3]
+bucket = ""                                 # DIFUNDI_S3_BUCKET
+region = "us-east-1"                        # DIFUNDI_S3_REGION
+endpoint_url = ""                           # DIFUNDI_S3_ENDPOINT_URL (optional custom S3-compatible URL)
+prefix = "difundi/"                         # DIFUNDI_S3_PREFIX
+force_path_style = false                    # DIFUNDI_S3_FORCE_PATH_STYLE
+access_key_id = ""                          # DIFUNDI_S3_ACCESS_KEY_ID
+secret_access_key = ""                      # DIFUNDI_S3_SECRET_ACCESS_KEY
+session_token = ""                          # DIFUNDI_S3_SESSION_TOKEN
+
+[auth]
+session_ttl_secs = 86400                    # DIFUNDI_SESSION_TTL_SECS
+admin_emails = []                           # DIFUNDI_ADMIN_EMAILS (comma-separated)
+
+[auth.google]
+client_id = ""                              # DIFUNDI_GOOGLE_CLIENT_ID
+client_secret = ""                          # DIFUNDI_GOOGLE_CLIENT_SECRET
+auth_url = "https://accounts.google.com/o/oauth2/v2/auth"         # DIFUNDI_OAUTH_AUTH_URL
+token_url = "https://oauth2.googleapis.com/token"                 # DIFUNDI_OAUTH_TOKEN_URL
+userinfo_url = "https://openidconnect.googleapis.com/v1/userinfo" # DIFUNDI_OAUTH_USERINFO_URL
+
+[quotas]
+max_single_asset_bytes = 52428800           # DIFUNDI_MAX_SINGLE_ASSET_BYTES (50 MiB)
+max_group_bytes = 209715200                 # DIFUNDI_MAX_GROUP_BYTES (200 MiB)
+default_user_quota_bytes = 1073741824       # DIFUNDI_DEFAULT_USER_QUOTA_BYTES (1 GiB)
+
+[quotas.overrides]
+# "vip@example.com" = 10737418240
+
+[email]
+provider = "noop"                           # DIFUNDI_EMAIL_PROVIDER ("smtp"|"resend"|"sendgrid"|"mailgun"|"file_capture"|"noop")
+from_address = "Difundi <noreply@difundi.local>" # DIFUNDI_EMAIL_FROM
+
+[email.smtp]
+host = "localhost"                          # DIFUNDI_SMTP_HOST
+port = 587                                  # DIFUNDI_SMTP_PORT
+username = ""                               # DIFUNDI_SMTP_USERNAME
+password = ""                               # DIFUNDI_SMTP_PASSWORD
+tls_mode = "starttls"                       # DIFUNDI_SMTP_TLS_MODE ("starttls"|"smtps"|"plain")
+
+[email.resend]
+api_key = ""                                # DIFUNDI_RESEND_API_KEY
+api_base = "https://api.resend.com"         # DIFUNDI_RESEND_API_BASE
+
+[email.sendgrid]
+api_key = ""                                # DIFUNDI_SENDGRID_API_KEY
+api_base = "https://api.sendgrid.com"       # DIFUNDI_SENDGRID_API_BASE
+
+[email.mailgun]
+api_key = ""                                # DIFUNDI_MAILGUN_API_KEY
+domain = ""                                 # DIFUNDI_MAILGUN_DOMAIN
+api_base = "https://api.mailgun.net"        # DIFUNDI_MAILGUN_API_BASE
+
+[rate_limits]
+api_per_minute = 120                        # DIFUNDI_RATE_LIMIT_API_PER_MIN
+auth_per_minute = 30                        # DIFUNDI_RATE_LIMIT_AUTH_PER_MIN
+download_per_minute = 30                    # DIFUNDI_RATE_LIMIT_DOWNLOAD_PER_MIN
+passphrase_failures_per_15m = 10            # DIFUNDI_RATE_LIMIT_PASSPHRASE_FAIL_15M
