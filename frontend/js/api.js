@@ -1,10 +1,10 @@
 /**
- * Difundi REST API Client.
+ * Distribuk REST API Client.
  * Wired strictly to the endpoints defined in docs/ARCHITECTURE.md §9.3
  * and docs/COMPLIANCE_AND_I18N.md §5.
  *
  * Security invariants:
- * - Every mutating request (POST, PUT, PATCH, DELETE) includes X-Difundi-CSRF: 1
+ * - Every mutating request (POST, PUT, PATCH, DELETE) includes X-Distribuk-CSRF: 1
  *   and X-CSRF-Token (when authenticated).
  * - Share passphrases are sent exclusively via X-Share-Passphrase header or JSON body
  *   on /verify-passphrase — NEVER in URL query parameters.
@@ -93,7 +93,7 @@ async function parseErrorResponse(res) {
 
 function buildMutatingHeaders(extra = {}) {
   const headers = {
-    'X-Difundi-CSRF': '1',
+    'X-Distribuk-CSRF': '1',
     ...extra,
   };
   if (csrfToken) {
@@ -241,7 +241,7 @@ export function uploadAssetWithProgress(file, { groupId = null, onProgress = nul
   const promise = new Promise((resolve, reject) => {
     xhr.open('POST', '/api/assets', true);
     xhr.withCredentials = true;
-    xhr.setRequestHeader('X-Difundi-CSRF', '1');
+    xhr.setRequestHeader('X-Distribuk-CSRF', '1');
     if (csrfToken) {
       xhr.setRequestHeader('X-CSRF-Token', csrfToken);
     }
@@ -369,7 +369,7 @@ export function downloadSharedAsset(token, assetId, { passphrase = null, filenam
   );
 }
 
-export function downloadSharedZip(token, { passphrase = null, filename = 'difundi-bundle.zip' } = {}) {
+export function downloadSharedZip(token, { passphrase = null, filename = 'distribuk-bundle.zip' } = {}) {
   const headers = {};
   if (passphrase) {
     headers['X-Share-Passphrase'] = passphrase;
@@ -402,7 +402,7 @@ export function exportAudit(format = 'json', { event_type = '', target_id = '' }
   params.set('format', format);
   if (event_type) params.set('event_type', event_type);
   if (target_id) params.set('target_id', target_id);
-  const fallback = format === 'csv' ? 'difundi-audit.csv' : 'difundi-audit-proof.json';
+  const fallback = format === 'csv' ? 'distribuk-audit.csv' : 'distribuk-audit-proof.json';
   return fetchAndDownload(`/api/audit/export?${params.toString()}`, {
     fallbackFilename: fallback,
   });
@@ -488,7 +488,7 @@ export function submitAbuseReport({ target_url_or_token, category, description, 
 
 export function exportPersonalData() {
   return fetchAndDownload('/api/privacy/export', {
-    fallbackFilename: 'difundi-personal-data-export.json',
+    fallbackFilename: 'distribuk-personal-data-export.json',
   });
 }
 

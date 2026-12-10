@@ -1,4 +1,4 @@
-//! Formal Verification of Difundi Quota Enforcement Invariants
+//! Formal Verification of Distribuk Quota Enforcement Invariants
 //!
 //! Verifies with Verus (zero `assume`, zero `admit`, zero `external_body`):
 //! - Single asset size limits (`0 < asset_size <= max_single_asset_bytes`)
@@ -15,7 +15,7 @@ use vstd::prelude::*;
 
 verus! {
 
-/// Platform-level upload size policy for Difundi.
+/// Platform-level upload size policy for Distribuk.
 #[derive(PartialEq, Eq, Copy, Clone)]
 pub struct QuotaPolicy {
     pub max_single_asset_bytes: u64,

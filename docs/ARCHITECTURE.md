@@ -1,16 +1,16 @@
-# Difundi — Architecture & Technical Specification
+# Distribuk — Architecture & Technical Specification
 
-> **Difundi** is a security-first Rust web application for sharing digital assets and asset groups with fine-grained access control, multi-mode expiration, post-quantum encryption at rest, tamper-evident post-quantum-signed audit trails, and zero database dependencies.
+> **Distribuk** is a security-first Rust web application for sharing digital assets and asset groups with fine-grained access control, multi-mode expiration, post-quantum encryption at rest, tamper-evident post-quantum-signed audit trails, and zero database dependencies.
 
 ---
 
 ## 1. Architectural Principles & Non-Negotiable Invariants
 
 1. **Strict Hexagonal Architecture (Ports & Adapters)**
-   - **Domain (`difundi-domain`)**: Pure business entities, value objects, state machines, policy evaluators, and domain errors. **Zero** IO, HTTP, async runtime, filesystem, S3, email, or cryptographic-implementation dependencies.
-   - **Application (`difundi-application`)**: Defines all **inbound use-case traits** (driving ports) and **outbound port traits** (driven ports), plus pure application services that orchestrate domain logic through ports. Depends **only** on `difundi-domain`.
-   - **Adapters (`difundi-crypto`, `difundi-storage`, `difundi-email`, `difundi-auth`, `difundi-web`)**: Implement outbound or inbound ports. Every adapter depends inward on `difundi-application` and `difundi-domain` only — adapters never depend on each other.
-   - **Composition Root (`difundi-server`)**: The sole crate that knows all concrete adapter implementations, loads configuration, wires dependency injection, and runs the HTTP server and background reaper.
+   - **Domain (`distribuk-domain`)**: Pure business entities, value objects, state machines, policy evaluators, and domain errors. **Zero** IO, HTTP, async runtime, filesystem, S3, email, or cryptographic-implementation dependencies.
+   - **Application (`distribuk-application`)**: Defines all **inbound use-case traits** (driving ports) and **outbound port traits** (driven ports), plus pure application services that orchestrate domain logic through ports. Depends **only** on `distribuk-domain`.
+   - **Adapters (`distribuk-crypto`, `distribuk-storage`, `distribuk-email`, `distribuk-auth`, `distribuk-web`)**: Implement outbound or inbound ports. Every adapter depends inward on `distribuk-application` and `distribuk-domain` only — adapters never depend on each other.
+   - **Composition Root (`distribuk-server`)**: The sole crate that knows all concrete adapter implementations, loads configuration, wires dependency injection, and runs the HTTP server and background reaper.
 2. **SOLID & Clean Architecture**
    - Single-responsibility crates and segregated port traits (`BlobStoragePort`, `MetadataStorePort`, `AuditLogPort`, `CryptoPort`, `EmailPort`, `OAuthProviderPort`, `ClockPort`, `IdGeneratorPort`).
    - Open for new storage/email/auth providers via port implementations without touching domain or application code.
@@ -33,20 +33,20 @@
 ### 2.1 Workspace Layout
 
 ```text
-difundi/
+distribuk/
 ├── Cargo.toml                      # Workspace manifest (edition = "2024", rust-version = "1.88")
-├── difundi.toml.example            # Fully documented sample configuration
+├── distribuk.toml.example            # Fully documented sample configuration
 ├── docs/
 │   └── ARCHITECTURE.md             # This specification
 ├── crates/
-│   ├── difundi-domain/             # Pure domain layer (zero IO/infra deps)
-│   ├── difundi-application/        # Inbound use cases + outbound port traits
-│   ├── difundi-crypto/             # PQ CryptoPort adapter (FIPS 203/204 + X25519 + AES-GCM + Argon2id)
-│   ├── difundi-storage/            # Plain-file encrypted MetadataStore, AuditLog, LocalFs & S3 BlobStorage
-│   ├── difundi-email/              # EmailPort adapters (SMTP, Resend, SendGrid, Mailgun, FileCapture, Noop)
-│   ├── difundi-auth/               # Google OAuth2 PKCE OAuthProviderPort + session cookie utilities
-│   ├── difundi-web/                # Axum HTTP inbound adapter, middleware, REST API, static UI
-│   └── difundi-server/             # Composition root binary (config, key init, wiring, reaper)
+│   ├── distribuk-domain/             # Pure domain layer (zero IO/infra deps)
+│   ├── distribuk-application/        # Inbound use cases + outbound port traits
+│   ├── distribuk-crypto/             # PQ CryptoPort adapter (FIPS 203/204 + X25519 + AES-GCM + Argon2id)
+│   ├── distribuk-storage/            # Plain-file encrypted MetadataStore, AuditLog, LocalFs & S3 BlobStorage
+│   ├── distribuk-email/              # EmailPort adapters (SMTP, Resend, SendGrid, Mailgun, FileCapture, Noop)
+│   ├── distribuk-auth/               # Google OAuth2 PKCE OAuthProviderPort + session cookie utilities
+│   ├── distribuk-web/                # Axum HTTP inbound adapter, middleware, REST API, static UI
+│   └── distribuk-server/             # Composition root binary (config, key init, wiring, reaper)
 ├── frontend/                       # Static web UI (HTML/CSS/JS SPA + share download portal)
 ├── verus/                          # Verus formal verification specs mirroring pure domain invariants
 └── e2e/                            # Playwright E2E test suite + local OAuth2/S3 mocks
@@ -56,14 +56,14 @@ difundi/
 
 ```mermaid
 flowchart TD
-    Server["difundi-server (Composition Root)"]
-    Web["difundi-web (Inbound HTTP Adapter)"]
-    Auth["difundi-auth (Outbound OAuth2 Adapter)"]
-    Email["difundi-email (Outbound Email Adapter)"]
-    Storage["difundi-storage (Outbound Storage & Audit Adapter)"]
-    Crypto["difundi-crypto (Outbound PQ Crypto Adapter)"]
-    App["difundi-application (Use Cases & Ports)"]
-    Domain["difundi-domain (Pure Domain)"]
+    Server["distribuk-server (Composition Root)"]
+    Web["distribuk-web (Inbound HTTP Adapter)"]
+    Auth["distribuk-auth (Outbound OAuth2 Adapter)"]
+    Email["distribuk-email (Outbound Email Adapter)"]
+    Storage["distribuk-storage (Outbound Storage & Audit Adapter)"]
+    Crypto["distribuk-crypto (Outbound PQ Crypto Adapter)"]
+    App["distribuk-application (Use Cases & Ports)"]
+    Domain["distribuk-domain (Pure Domain)"]
 
     Server --> Web
     Server --> Auth
@@ -86,7 +86,7 @@ flowchart TD
     App --> Domain
 ```
 
-> **Strict rule:** `difundi-web` NEVER imports `difundi-storage`, `difundi-crypto`, `difundi-email`, or `difundi-auth`. Even the dev/E2E email-capture inspection endpoint in `difundi-web` depends solely on an optional `Arc<dyn EmailCaptureReadPort>` defined in `difundi-application`.
+> **Strict rule:** `distribuk-web` NEVER imports `distribuk-storage`, `distribuk-crypto`, `distribuk-email`, or `distribuk-auth`. Even the dev/E2E email-capture inspection endpoint in `distribuk-web` depends solely on an optional `Arc<dyn EmailCaptureReadPort>` defined in `distribuk-application`.
 
 ### 2.3 Verified Crate Versions (Targeted for `rustc 1.100.1`)
 
@@ -121,7 +121,7 @@ flowchart TD
 | | `axum-extra` | `0.10` | `["cookie"]` |
 | | `tower` | `0.5` | Middleware traits |
 | | `tower-http` | `0.7` | `["fs", "trace", "limit", "set-header", "cors"]` |
-| **Server** | `toml` | `0.8` | `difundi.toml` parsing |
+| **Server** | `toml` | `0.8` | `distribuk.toml` parsing |
 | | `tracing`, `tracing-subscriber` | `0.1`, `0.3` | Structured JSON/pretty observability |
 
 > **Why lightweight AWS SigV4 over `reqwest` instead of `aws-sdk-s3`?**
@@ -129,9 +129,9 @@ flowchart TD
 
 ---
 
-## 3. Domain Layer (`difundi-domain`)
+## 3. Domain Layer (`distribuk-domain`)
 
-All types in `difundi-domain` are pure Rust structs/enums with validated constructors and deterministic pure methods. No `Utc::now()`, no `Uuid::new_v4()`, no IO.
+All types in `distribuk-domain` are pure Rust structs/enums with validated constructors and deterministic pure methods. No `Utc::now()`, no `Uuid::new_v4()`, no IO.
 
 ### 3.1 Value Objects
 
@@ -407,7 +407,7 @@ pub struct AuditEntry {
 
 ---
 
-## 4. Application Layer (`difundi-application`)
+## 4. Application Layer (`distribuk-application`)
 
 ### 4.1 Outbound Port Traits (Driven Ports)
 
@@ -485,7 +485,7 @@ To prevent race conditions on `MaxDownloads(1)` (Burn-After-Read) or `MaxDownloa
 ```mermaid
 sequenceDiagram
     participant Client
-    participant Web as difundi-web
+    participant Web as distribuk-web
     participant App as DownloadService
     participant Meta as MetadataStorePort (fs2 lock)
     participant Blob as BlobStoragePort
@@ -521,11 +521,11 @@ sequenceDiagram
 
 ---
 
-## 5. Post-Quantum Cryptography Specification (`difundi-crypto`)
+## 5. Post-Quantum Cryptography Specification (`distribuk-crypto`)
 
 ### 5.1 Master Key Material & Bootstrapping
 
-On first boot, if `data_dir/keys/master.key.json` does not exist, `difundi-server` generates:
+On first boot, if `data_dir/keys/master.key.json` does not exist, `distribuk-server` generates:
 1. **ML-KEM-1024** keypair (`fips203::ml_kem_1024::{EncapsKey, DecapsKey}`) — 1,568-byte EK, 3,168-byte DK.
 2. **X25519** static keypair (`x25519_dalek::{StaticSecret, PublicKey}`) — 32-byte secret, 32-byte public.
 3. **ML-DSA-65** signing keypair (`fips204::ml_dsa_65::{PublicKey, PrivateKey}`) — 1,952-byte VK, 4,032-byte SK.
@@ -533,7 +533,7 @@ On first boot, if `data_dir/keys/master.key.json` does not exist, `difundi-serve
 
 **Protection & Permissions:**
 - Written atomically to `data_dir/keys/master.key.json` with strict POSIX mode `0600` (and `keys/` directory `0700`).
-- Optionally encrypted at rest with a KEK derived from `DIFUNDI_MASTER_KEY_PASSPHRASE` (Argon2id + AES-256-GCM) when that environment variable is configured.
+- Optionally encrypted at rest with a KEK derived from `DISTRIBUK_MASTER_KEY_PASSPHRASE` (Argon2id + AES-256-GCM) when that environment variable is configured.
 - All in-memory secret buffers implement `ZeroizeOnDrop`.
 - `key_id` = first 16 bytes (32 hex chars) of `SHA-256(ml_kem_ek || x25519_pk)`.
 - `signing_key_id` = first 16 bytes (32 hex chars) of `SHA-256(ml_dsa_vk)`.
@@ -544,7 +544,7 @@ Every encrypted file on disk and every blob in LocalFS or S3 uses the exact self
 
 ```text
 +-------------------------------------------------------------------+
-| Magic (4 bytes):        b"DFPQ"                                   |
+| Magic (4 bytes):        b"DSTB"                                   |
 | Version (1 byte):       0x01                                      |
 | Suite ID (1 byte):      0x01 = ML-KEM-1024 + X25519 + AES-256-GCM |
 | Key ID (16 bytes):      SHA-256(ml_kem_ek || x25519_pk)[..16]     |
@@ -567,7 +567,7 @@ Fixed Header Overhead = 4 + 1 + 1 + 16 + 1568 + 32 + 32 + 12 + 48 + 12 = 1,726 b
 4. Derive 256-bit `KEK` via **HKDF-SHA256**:
    - `IKM = ss_pq || ss_ecdh` (64 bytes)
    - `salt = hkdf_salt`
-   - `info = b"difundi-pq-envelope-v1-kek" || key_id || eph_pk || ct_pq` (binds both public/ciphertext transcripts!)
+   - `info = b"distribuk-pq-envelope-v1-kek" || key_id || eph_pk || ct_pq` (binds both public/ciphertext transcripts!)
 5. Generate random 256-bit ephemeral `DEK` and 96-bit `wrap_nonce`.
 6. Wrap `DEK` with `AES-256-GCM(KEK, wrap_nonce, plaintext = DEK, aad = envelope_prefix_bytes)`.
 7. Generate random 96-bit `data_nonce`.
@@ -590,8 +590,8 @@ Fixed Header Overhead = 4 + 1 + 1 + 16 + 1568 + 32 + 32 + 12 + 48 + 12 = 1,726 b
 
 For each `AuditEntry`:
 1. Construct `CanonicalAuditPayload` (all fields except `entry_hash`, `signature_alg`, `signature_b64`, `signer_key_id`) serialized deterministically via `serde_json::to_vec` (with `BTreeMap` guaranteeing deterministic key ordering).
-2. `entry_hash = SHA-256(b"difundi-audit-v1|" || canonical_payload_bytes)` encoded as 64 lowercase hex chars.
-3. `signature = ML-DSA-65::try_sign(signing_key, hex::decode(entry_hash), context = b"difundi-audit-v1")`.
+2. `entry_hash = SHA-256(b"distribuk-audit-v1|" || canonical_payload_bytes)` encoded as 64 lowercase hex chars.
+3. `signature = ML-DSA-65::try_sign(signing_key, hex::decode(entry_hash), context = b"distribuk-audit-v1")`.
 4. Store `signature_b64 = base64_standard(signature)` (ML-DSA-65 signature is 3,309 bytes).
 
 For `SignedAuditProofBundle` (exported via `GET /api/audit/export?format=json`):
@@ -603,7 +603,7 @@ For `SignedAuditProofBundle` (exported via `GET /api/audit/export?format=json`):
 
 ---
 
-## 6. Plain-File Encrypted Persistence & Blob Storage (`difundi-storage`)
+## 6. Plain-File Encrypted Persistence & Blob Storage (`distribuk-storage`)
 
 ### 6.1 Exact Directory Tree Under `data_dir`
 
@@ -676,13 +676,13 @@ Every data file is a `PqEnvelopeV1`-encrypted plain file. **Zero database files 
    - Validates keys strictly against path traversal (only `[a-zA-Z0-9/_.-]`, no `..`, no leading `/`).
 2. **`S3BlobStorage`**:
    - Stores pre-encrypted `PqEnvelopeV1` bytes in AWS S3 or any S3-compatible object store (MinIO, Cloudflare R2, LocalStack, E2E mock S3).
-   - Configuration: `bucket`, `region`, `endpoint_url` (optional; defaults to `https://s3.{region}.amazonaws.com`), `prefix` (optional, e.g. `"difundi/"`), `force_path_style: bool`, `access_key_id`, `secret_access_key`, `session_token` (optional).
+   - Configuration: `bucket`, `region`, `endpoint_url` (optional; defaults to `https://s3.{region}.amazonaws.com`), `prefix` (optional, e.g. `"distribuk/"`), `force_path_style: bool`, `access_key_id`, `secret_access_key`, `session_token` (optional).
    - Signs every HTTP request (`PUT`, `GET`, `DELETE`, `HEAD`) using standard **AWS Signature Version 4 (`AWS4-HMAC-SHA256`)** with `x-amz-content-sha256` payload digest and `x-amz-date` UTC timestamp.
-   - Because `difundi-application` encrypts payloads with `CryptoPort::encrypt_envelope` *before* calling `BlobStoragePort::put_blob`, S3 **never** sees plaintext data (zero-trust client-side PQ encryption).
+   - Because `distribuk-application` encrypts payloads with `CryptoPort::encrypt_envelope` *before* calling `BlobStoragePort::put_blob`, S3 **never** sees plaintext data (zero-trust client-side PQ encryption).
 
 ---
 
-## 7. Email Notification Adapters (`difundi-email`)
+## 7. Email Notification Adapters (`distribuk-email`)
 
 ### 7.1 Supported `EmailPort` Providers
 
@@ -706,7 +706,7 @@ All emails include both clean HTML and plain-text bodies, with strict HTML escap
 
 ---
 
-## 8. Authentication & Session Architecture (`difundi-auth`)
+## 8. Authentication & Session Architecture (`distribuk-auth`)
 
 ### 8.1 Google OAuth2 Authorization Code Flow + PKCE (S256)
 
@@ -720,12 +720,12 @@ All emails include both clean HTML and plain-text bodies, with strict HTML escap
    - Fetches verified user profile from `{oauth.userinfo_url}` (`GET`, `Authorization: Bearer {access_token}`). Requires `email_verified == true`.
    - Upserts encrypted `User` via `MetadataStorePort`, setting `is_admin = config.auth.admin_emails.contains(&email)`.
    - Generates 256-bit `SessionId` + 256-bit `csrf_token`, stores encrypted `Session` (configurable TTL, default 24h).
-   - Sets cookie `difundi_session={session_id}; HttpOnly; SameSite=Lax; Path=/; Max-Age=86400` (+ `; Secure` when `public_base_url` starts with `https://` or `secure_cookies = true`).
+   - Sets cookie `distribuk_session={session_id}; HttpOnly; SameSite=Lax; Path=/; Max-Age=86400` (+ `; Secure` when `public_base_url` starts with `https://` or `secure_cookies = true`).
    - Appends `UserLoggedIn` audit entry.
    - Redirects (`302 Found`) to validated `return_to` (defaults to `/`).
 3. **`POST /auth/logout`**:
-   - Requires valid CSRF header (`X-Difundi-CSRF: 1`).
-   - Deletes server-side session file, clears `difundi_session` cookie (`Max-Age=0`), appends `UserLoggedOut` audit entry.
+   - Requires valid CSRF header (`X-Distribuk-CSRF: 1`).
+   - Deletes server-side session file, clears `distribuk_session` cookie (`Max-Age=0`), appends `UserLoggedOut` audit entry.
 
 ### 8.2 Configurable OAuth2 Endpoints (Real Google + Local E2E Mock)
 
@@ -734,11 +734,11 @@ Defaults point to real Google OAuth2 endpoints:
 - `token_url = "https://oauth2.googleapis.com/token"`
 - `userinfo_url = "https://openidconnect.googleapis.com/v1/userinfo"`
 
-For E2E tests or private deployments, all three URLs can be overridden in `difundi.toml` or via `DIFUNDI_OAUTH_AUTH_URL`, `DIFUNDI_OAUTH_TOKEN_URL`, `DIFUNDI_OAUTH_USERINFO_URL` to point at a local OAuth2 mock server without changing a single line of application code.
+For E2E tests or private deployments, all three URLs can be overridden in `distribuk.toml` or via `DISTRIBUK_OAUTH_AUTH_URL`, `DISTRIBUK_OAUTH_TOKEN_URL`, `DISTRIBUK_OAUTH_USERINFO_URL` to point at a local OAuth2 mock server without changing a single line of application code.
 
 ---
 
-## 9. HTTP Inbound Adapter & REST API Contract (`difundi-web`)
+## 9. HTTP Inbound Adapter & REST API Contract (`distribuk-web`)
 
 ### 9.1 Security Middleware Stack
 
@@ -756,7 +756,7 @@ Applied in outer-to-inner order on the Axum `Router`:
    - Auth endpoints (`/auth/*`): `30 req/min` per IP
    - Share download & passphrase endpoints (`/api/shares/*`): `30 req/min` per IP; passphrase failures capped at `10 failures / 15 min` per `(IP, share_token)` returning `429 Too Many Requests` with `Retry-After` header.
 4. **CSRF Protection**:
-   - All mutating requests (`POST`, `PUT`, `PATCH`, `DELETE`) under `/api/*` and `/auth/logout` MUST include the custom header `X-Difundi-CSRF: 1` (and when authenticated, optional `X-CSRF-Token` matching `/api/me`). Cross-origin browsers cannot set custom headers without explicit CORS opt-in, neutralizing CSRF attacks.
+   - All mutating requests (`POST`, `PUT`, `PATCH`, `DELETE`) under `/api/*` and `/auth/logout` MUST include the custom header `X-Distribuk-CSRF: 1` (and when authenticated, optional `X-CSRF-Token` matching `/api/me`). Cross-origin browsers cannot set custom headers without explicit CORS opt-in, neutralizing CSRF attacks.
 5. **Body Size Limits**:
    - Standard JSON routes: `1 MiB` (`DefaultBodyLimit`).
    - Upload route (`POST /api/assets`): `max_single_asset_bytes + 1 MiB` multipart overhead (enforced both at Axum `DefaultBodyLimit` and inside `AssetUseCases`).
@@ -873,7 +873,7 @@ Every non-2xx API error returns `application/json`:
 |---|---|---|
 | `GET /api/audit` | Session | Query `?limit=50&offset=0&event_type=...&target_id=...`. Owners see entries related to their actions/assets/shares; admins see all. Returns `200 OK` `{ "entries": [AuditEntryDto], "total": 123, "signer_key_id": "..." }`. |
 | `GET /api/audit/verify` | Session | Re-reads encrypted audit log, verifies every sequence number, SHA-256 hash chain, and ML-DSA-65 signature. Returns `200 OK` `{ "valid": true, "entries_verified": 123, "signer_key_id": "...", "ml_dsa_65_public_key_b64": "...", "first_sequence": 1, "last_sequence": 123, "errors": [] }`. |
-| `GET /api/audit/export` | Session | Query `?format=json|csv` (+ optional filters). `json` returns signed `SignedAuditProofBundle` (`Content-Disposition: attachment; filename="difundi-audit-proof.json"`); `csv` returns RFC 4180 CSV (`Content-Disposition: attachment; filename="difundi-audit.csv"`). |
+| `GET /api/audit/export` | Session | Query `?format=json|csv` (+ optional filters). `json` returns signed `SignedAuditProofBundle` (`Content-Disposition: attachment; filename="distribuk-audit-proof.json"`); `csv` returns RFC 4180 CSV (`Content-Disposition: attachment; filename="distribuk-audit.csv"`). |
 
 #### Quotas & Admin Overrides
 
@@ -892,106 +892,106 @@ Mounted **only** when `email.provider == "file_capture"`:
 
 ---
 
-## 10. Composition Root, Configuration & Background Reaper (`difundi-server`)
+## 10. Composition Root, Configuration & Background Reaper (`distribuk-server`)
 
 ### 10.1 Configuration Precedence
 1. Built-in safe defaults.
-2. TOML file at path given by `DIFUNDI_CONFIG` (defaults to `./difundi.toml` if present).
-3. `DIFUNDI_*` environment variable overrides (highest precedence).
+2. TOML file at path given by `DISTRIBUK_CONFIG` (defaults to `./distribuk.toml` if present).
+3. `DISTRIBUK_*` environment variable overrides (highest precedence).
 
-### 10.2 `difundi.toml` Schema & Environment Mapping
+### 10.2 `distribuk.toml` Schema & Environment Mapping
 
 ```toml
 [server]
-bind_addr = "127.0.0.1:8080"                # DIFUNDI_BIND_ADDR
-public_base_url = "http://localhost:8080"   # DIFUNDI_PUBLIC_BASE_URL
-frontend_dir = "frontend"                   # DIFUNDI_FRONTEND_DIR
-secure_cookies = false                      # DIFUNDI_SECURE_COOKIES (auto-true if public_base_url is https://)
-reaper_interval_secs = 60                   # DIFUNDI_REAPER_INTERVAL_SECS
+bind_addr = "127.0.0.1:8080"                # DISTRIBUK_BIND_ADDR
+public_base_url = "http://localhost:8080"   # DISTRIBUK_PUBLIC_BASE_URL
+frontend_dir = "frontend"                   # DISTRIBUK_FRONTEND_DIR
+secure_cookies = false                      # DISTRIBUK_SECURE_COOKIES (auto-true if public_base_url is https://)
+reaper_interval_secs = 60                   # DISTRIBUK_REAPER_INTERVAL_SECS
 
 [storage]
-data_dir = "./data"                         # DIFUNDI_DATA_DIR
-blob_backend = "local_fs"                   # DIFUNDI_BLOB_BACKEND ("local_fs" | "s3")
+data_dir = "./data"                         # DISTRIBUK_DATA_DIR
+blob_backend = "local_fs"                   # DISTRIBUK_BLOB_BACKEND ("local_fs" | "s3")
 
 [storage.s3]
-bucket = ""                                 # DIFUNDI_S3_BUCKET
-region = "us-east-1"                        # DIFUNDI_S3_REGION
-endpoint_url = ""                           # DIFUNDI_S3_ENDPOINT_URL (optional custom S3-compatible URL)
-prefix = "difundi/"                         # DIFUNDI_S3_PREFIX
-force_path_style = false                    # DIFUNDI_S3_FORCE_PATH_STYLE
-access_key_id = ""                          # DIFUNDI_S3_ACCESS_KEY_ID
-secret_access_key = ""                      # DIFUNDI_S3_SECRET_ACCESS_KEY
-session_token = ""                          # DIFUNDI_S3_SESSION_TOKEN
+bucket = ""                                 # DISTRIBUK_S3_BUCKET
+region = "us-east-1"                        # DISTRIBUK_S3_REGION
+endpoint_url = ""                           # DISTRIBUK_S3_ENDPOINT_URL (optional custom S3-compatible URL)
+prefix = "distribuk/"                         # DISTRIBUK_S3_PREFIX
+force_path_style = false                    # DISTRIBUK_S3_FORCE_PATH_STYLE
+access_key_id = ""                          # DISTRIBUK_S3_ACCESS_KEY_ID
+secret_access_key = ""                      # DISTRIBUK_S3_SECRET_ACCESS_KEY
+session_token = ""                          # DISTRIBUK_S3_SESSION_TOKEN
 
 [auth]
-session_ttl_secs = 86400                    # DIFUNDI_SESSION_TTL_SECS
-admin_emails = []                           # DIFUNDI_ADMIN_EMAILS (comma-separated)
+session_ttl_secs = 86400                    # DISTRIBUK_SESSION_TTL_SECS
+admin_emails = []                           # DISTRIBUK_ADMIN_EMAILS (comma-separated)
 
 [auth.google]
-client_id = ""                              # DIFUNDI_GOOGLE_CLIENT_ID
-client_secret = ""                          # DIFUNDI_GOOGLE_CLIENT_SECRET
-auth_url = "https://accounts.google.com/o/oauth2/v2/auth"         # DIFUNDI_OAUTH_AUTH_URL
-token_url = "https://oauth2.googleapis.com/token"                 # DIFUNDI_OAUTH_TOKEN_URL
-userinfo_url = "https://openidconnect.googleapis.com/v1/userinfo" # DIFUNDI_OAUTH_USERINFO_URL
+client_id = ""                              # DISTRIBUK_GOOGLE_CLIENT_ID
+client_secret = ""                          # DISTRIBUK_GOOGLE_CLIENT_SECRET
+auth_url = "https://accounts.google.com/o/oauth2/v2/auth"         # DISTRIBUK_OAUTH_AUTH_URL
+token_url = "https://oauth2.googleapis.com/token"                 # DISTRIBUK_OAUTH_TOKEN_URL
+userinfo_url = "https://openidconnect.googleapis.com/v1/userinfo" # DISTRIBUK_OAUTH_USERINFO_URL
 
 [quotas]
-max_single_asset_bytes = 52428800           # DIFUNDI_MAX_SINGLE_ASSET_BYTES (50 MiB)
-max_group_bytes = 209715200                 # DIFUNDI_MAX_GROUP_BYTES (200 MiB)
-default_user_quota_bytes = 1073741824       # DIFUNDI_DEFAULT_USER_QUOTA_BYTES (1 GiB)
+max_single_asset_bytes = 52428800           # DISTRIBUK_MAX_SINGLE_ASSET_BYTES (50 MiB)
+max_group_bytes = 209715200                 # DISTRIBUK_MAX_GROUP_BYTES (200 MiB)
+default_user_quota_bytes = 1073741824       # DISTRIBUK_DEFAULT_USER_QUOTA_BYTES (1 GiB)
 
 [quotas.overrides]
 # "vip@example.com" = 10737418240
 
 [email]
-provider = "file_capture"                   # DIFUNDI_EMAIL_PROVIDER ("smtp"|"resend"|"sendgrid"|"mailgun"|"file_capture"|"noop")
-from_address = "Difundi <noreply@difundi.local>" # DIFUNDI_EMAIL_FROM
+provider = "file_capture"                   # DISTRIBUK_EMAIL_PROVIDER ("smtp"|"resend"|"sendgrid"|"mailgun"|"file_capture"|"noop")
+from_address = "Distribuk <noreply@distribuk.local>" # DISTRIBUK_EMAIL_FROM
 
 [email.smtp]
-host = "localhost"                          # DIFUNDI_SMTP_HOST
-port = 587                                  # DIFUNDI_SMTP_PORT
-username = ""                               # DIFUNDI_SMTP_USERNAME
-password = ""                               # DIFUNDI_SMTP_PASSWORD
-tls_mode = "starttls"                       # DIFUNDI_SMTP_TLS_MODE ("starttls"|"smtps"|"plain")
+host = "localhost"                          # DISTRIBUK_SMTP_HOST
+port = 587                                  # DISTRIBUK_SMTP_PORT
+username = ""                               # DISTRIBUK_SMTP_USERNAME
+password = ""                               # DISTRIBUK_SMTP_PASSWORD
+tls_mode = "starttls"                       # DISTRIBUK_SMTP_TLS_MODE ("starttls"|"smtps"|"plain")
 
 [email.resend]
-api_key = ""                                # DIFUNDI_RESEND_API_KEY
-api_base = "https://api.resend.com"         # DIFUNDI_RESEND_API_BASE
+api_key = ""                                # DISTRIBUK_RESEND_API_KEY
+api_base = "https://api.resend.com"         # DISTRIBUK_RESEND_API_BASE
 
 [email.sendgrid]
-api_key = ""                                # DIFUNDI_SENDGRID_API_KEY
-api_base = "https://api.sendgrid.com"       # DIFUNDI_SENDGRID_API_BASE
+api_key = ""                                # DISTRIBUK_SENDGRID_API_KEY
+api_base = "https://api.sendgrid.com"       # DISTRIBUK_SENDGRID_API_BASE
 
 [email.mailgun]
-api_key = ""                                # DIFUNDI_MAILGUN_API_KEY
-domain = ""                                 # DIFUNDI_MAILGUN_DOMAIN
-api_base = "https://api.mailgun.net"        # DIFUNDI_MAILGUN_API_BASE
+api_key = ""                                # DISTRIBUK_MAILGUN_API_KEY
+domain = ""                                 # DISTRIBUK_MAILGUN_DOMAIN
+api_base = "https://api.mailgun.net"        # DISTRIBUK_MAILGUN_API_BASE
 
 [rate_limits]
-api_per_minute = 120                        # DIFUNDI_RATE_LIMIT_API_PER_MIN
-auth_per_minute = 30                        # DIFUNDI_RATE_LIMIT_AUTH_PER_MIN
-download_per_minute = 30                    # DIFUNDI_RATE_LIMIT_DOWNLOAD_PER_MIN
-passphrase_failures_per_15m = 10            # DIFUNDI_RATE_LIMIT_PASSPHRASE_FAIL_15M
+api_per_minute = 120                        # DISTRIBUK_RATE_LIMIT_API_PER_MIN
+auth_per_minute = 30                        # DISTRIBUK_RATE_LIMIT_AUTH_PER_MIN
+download_per_minute = 30                    # DISTRIBUK_RATE_LIMIT_DOWNLOAD_PER_MIN
+passphrase_failures_per_15m = 10            # DISTRIBUK_RATE_LIMIT_PASSPHRASE_FAIL_15M
 ```
 
 ### 10.3 Startup Sequence & Background Reaper
 
-1. Load config (`difundi.toml` + `DIFUNDI_*` overrides) and initialize structured `tracing`.
+1. Load config (`distribuk.toml` + `DISTRIBUK_*` overrides) and initialize structured `tracing`.
 2. Ensure `data_dir` subdirectories exist (`keys/` mode `0700`, `locks/`, `users/`, `assets/`, `groups/`, `shares/`, `sessions/`, `oauth_states/`, `quotas/`, `audit/entries/`, and `blobs/` or `mail_capture/` as configured).
-3. Load or bootstrap `MasterKeyMaterial` in `difundi-crypto` (`0600`).
+3. Load or bootstrap `MasterKeyMaterial` in `distribuk-crypto` (`0600`).
 4. Instantiate outbound adapters (`PqCryptoAdapter`, `EncryptedFileMetadataStore`, `EncryptedFileAuditLog`, `LocalFsBlobStorage` or `S3BlobStorage`, configured `EmailPort` adapter, `GoogleOAuth2Adapter`, `SystemClock`, `RandomIdGenerator`).
 5. Apply static `[quotas.overrides]` from config if not already overridden in encrypted `overrides.quotas.enc`.
 6. Wire application use-case services (`AuthService`, `AssetService`, `ShareService`, `DownloadService`, `AuditService`, `UserQuotaService`).
 7. Spawn background Tokio reaper task (interval `reaper_interval_secs`) that:
    - Purges expired `sessions/*.session.enc` and `oauth_states/*.oauth.enc`.
    - Scans shares for newly expired (`ExpiredByTime` / `ExpiredByInactivity`) shares where `expiry_notified_at.is_none()`, appends `ShareExpired` audit entry, dispatches `ShareExpiredAlert` email, and atomically records `expiry_notified_at`.
-8. Bind Axum HTTP listener (`difundi-web`) with graceful shutdown on `SIGINT`/`SIGTERM`.
+8. Bind Axum HTTP listener (`distribuk-web`) with graceful shutdown on `SIGINT`/`SIGTERM`.
 
 ---
 
 ## 11. Verification & Assurance Strategy
 
-1. **Pure Domain Unit Tests (`difundi-domain`)**: Exhaustive tests for all 6 expiration modes, combined AND-policy edge cases, scheduled + inactivity anchor rules, all 4 `AccessPolicy` modes, quota overflow checks, and filename/email/domain sanitization.
+1. **Pure Domain Unit Tests (`distribuk-domain`)**: Exhaustive tests for all 6 expiration modes, combined AND-policy edge cases, scheduled + inactivity anchor rules, all 4 `AccessPolicy` modes, quota overflow checks, and filename/email/domain sanitization.
 2. **Formal Verification (`verus/`)**: Verus proof specifications verifying critical pure invariants — expiration policy monotonicity & AND-completeness, access-control soundness (unauthorized principal never granted access), quota overflow-freedom & conservation, and audit hash-chain sequence monotonicity.
-3. **Cryptographic & Storage Tests (`difundi-crypto`, `difundi-storage`)**: Round-trip ML-KEM-1024 + X25519 + AES-256-GCM envelope tests, AAD tamper rejection, ciphertext bit-flip rejection, ML-DSA-65 signature verification & tamper detection, concurrent `fs2` locking stress tests, atomic write crash safety, and SigV4 S3 tests against a local mock S3 server.
-4. **Application & HTTP Integration Tests (`difundi-application`, `difundi-web`)**: Full use-case tests with deterministic `FakeClock` and in-memory/temp-dir adapters; HTTP contract tests covering CSRF, security headers, rate limiting, and all status codes.
-5. **End-to-End Playwright Suite (`e2e/`)**: Runs the real compiled `difundi-server` binary with local OAuth2 mock + `file_capture` email provider + local S3 mock, testing real browser OAuth2 login, asset & group uploads, quota enforcement, all expiration & access control modes, passphrase protection, email capture inspection, and audit log verification/export.
+3. **Cryptographic & Storage Tests (`distribuk-crypto`, `distribuk-storage`)**: Round-trip ML-KEM-1024 + X25519 + AES-256-GCM envelope tests, AAD tamper rejection, ciphertext bit-flip rejection, ML-DSA-65 signature verification & tamper detection, concurrent `fs2` locking stress tests, atomic write crash safety, and SigV4 S3 tests against a local mock S3 server.
+4. **Application & HTTP Integration Tests (`distribuk-application`, `distribuk-web`)**: Full use-case tests with deterministic `FakeClock` and in-memory/temp-dir adapters; HTTP contract tests covering CSRF, security headers, rate limiting, and all status codes.
+5. **End-to-End Playwright Suite (`e2e/`)**: Runs the real compiled `distribuk-server` binary with local OAuth2 mock + `file_capture` email provider + local S3 mock, testing real browser OAuth2 login, asset & group uploads, quota enforcement, all expiration & access control modes, passphrase protection, email capture inspection, and audit log verification/export.

@@ -1,0 +1,29 @@
+[package]
+name = "distribuk-crypto"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+distribuk-domain = { workspace = true }
+distribuk-application = { workspace = true }
+
+fips203 = { workspace = true }
+fips204 = { workspace = true }
+x25519-dalek = { workspace = true }
+aes-gcm = { workspace = true }
+hkdf = { workspace = true }
+sha2 = { workspace = true }
+hmac = { workspace = true }
+argon2 = { workspace = true }
+zeroize = { workspace = true }
+subtle = { workspace = true }
+base64 = { workspace = true }
+hex = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+
+[lints]
+workspace = true

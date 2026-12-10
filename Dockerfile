@@ -5,7 +5,7 @@
 # ==============================================================================
 FROM rust:1-bookworm AS builder
 
-WORKDIR /usr/src/difundi
+WORKDIR /usr/src/distribuk
 
 # Copy Cargo workspace manifests and crate sources first so frontend-only edits
 # do not invalidate the Rust compilation layer.
@@ -16,8 +16,8 @@ COPY crates ./crates
 # (supported by Fly.io remote BuildKit builders and Docker BuildKit).
 RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
     --mount=type=cache,target=/usr/local/cargo/git,sharing=locked \
-    cargo build --release --locked --bin difundi-server && \
-    strip /usr/src/difundi/target/release/difundi-server
+    cargo build --release --locked --bin distribuk-server && \
+    strip /usr/src/distribuk/target/release/distribuk-server
 
 # ==============================================================================
 # Stage 2: Minimal Hardened Debian Bookworm Runtime
@@ -31,10 +31,10 @@ RUN apt-get update && \
     apt-get install -y --no-install-recommends ca-certificates && \
     rm -rf /var/lib/apt/lists/*
 
-# Create unprivileged system account `difundi` (UID 10001, GID 10001)
+# Create unprivileged system account `distribuk` (UID 10001, GID 10001)
 # and strict 0700 encrypted data mountpoint.
-RUN groupadd --gid 10001 --system difundi && \
-    useradd --uid 10001 --gid 10001 --system --home-dir /app --shell /usr/sbin/nologin difundi && \
+RUN groupadd --gid 10001 --system distribuk && \
+    useradd --uid 10001 --gid 10001 --system --home-dir /app --shell /usr/sbin/nologin distribuk && \
     mkdir -p /app /data && \
     chown 10001:10001 /data && \
     chmod 0700 /data
@@ -44,16 +44,16 @@ WORKDIR /app
 # Copy immutable application binary (0555) and static frontend assets (read-only
 # for UID 10001) plus the privilege-dropping entrypoint.
 COPY --from=builder --chown=root:root --chmod=0555 \
-    /usr/src/difundi/target/release/difundi-server /app/difundi-server
+    /usr/src/distribuk/target/release/distribuk-server /app/distribuk-server
 COPY --chown=root:root frontend /app/frontend
-COPY --chown=root:root --chmod=0555 scripts/docker-entrypoint.sh /usr/local/bin/difundi-entrypoint.sh
+COPY --chown=root:root --chmod=0555 scripts/docker-entrypoint.sh /usr/local/bin/distribuk-entrypoint.sh
 
 RUN chmod -R a+rX,a-w /app/frontend
 
-ENV DIFUNDI_BIND_ADDR="0.0.0.0:8080" \
-    DIFUNDI_DATA_DIR="/data" \
-    DIFUNDI_FRONTEND_DIR="/app/frontend" \
-    RUST_LOG="info,difundi=info"
+ENV DISTRIBUK_BIND_ADDR="0.0.0.0:8080" \
+    DISTRIBUK_DATA_DIR="/data" \
+    DISTRIBUK_FRONTEND_DIR="/app/frontend" \
+    RUST_LOG="info,distribuk=info"
 
 EXPOSE 8080
 
@@ -62,9 +62,9 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
     CMD ["/bin/bash", "-c", "exec 3<>\"/dev/tcp/127.0.0.1/${PORT:-8080}\" && printf 'GET /api/health HTTP/1.0\\r\\nHost: localhost\\r\\n\\r\\n' >&3 && grep -q '\"status\":\"ok\"' <&3"]
 
 # Note on Fly.io Volumes & non-root execution:
-# Fresh Fly Volumes mount at /data owned by root:root. `difundi-entrypoint.sh`
-# enforces `chown -R 10001:10001 /data && chmod 0700 /data` on startup and
+# Fresh Fly Volumes mount at /data owned by root:root. `distribuk-entrypoint.sh`
+# enforces `chown -hR 10001:10001 /data && chmod 0700 /data` on startup and
 # immediately drops all privileges via `exec setpriv --reuid=10001 --regid=10001
-# --clear-groups --no-new-privs /app/difundi-server`. If started with
+# --clear-groups --no-new-privs /app/distribuk-server`. If started with
 # `--user 10001:10001` (pre-chowned volume), the entrypoint execs directly as 10001.
-ENTRYPOINT ["/usr/local/bin/difundi-entrypoint.sh"]
+ENTRYPOINT ["/usr/local/bin/distribuk-entrypoint.sh"]

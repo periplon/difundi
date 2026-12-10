@@ -356,7 +356,7 @@ export function googleMarkIcon(size = 20) {
 }
 
 /**
- * Difundi brand emblem SVG (shield + vault check).
+ * Distribuk brand emblem SVG (shield + vault check).
  */
 export function brandEmblem(size = 28) {
   const svg = document.createElementNS(SVG_NS, 'svg');

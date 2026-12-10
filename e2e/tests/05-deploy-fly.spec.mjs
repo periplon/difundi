@@ -11,7 +11,7 @@ import {
   PROOFS_VIDEOS_DIR,
   TMP_RUNS_DIR,
   ensureProofDirs,
-  startDifundiInstance,
+  startDistribukInstance,
   signInWithGoogle,
   pace,
   dismissConsentBannerIfVisible,
@@ -48,8 +48,10 @@ function validateFlyTomlWithCli(tomlContent, tmpDir, label) {
 }
 
 function validateExistingFlyToml(cfgPath, label) {
+  const relCfg = path.relative(REPO_ROOT, cfgPath) || cfgPath;
   try {
-    const stdout = execFileSync(FLY_BIN, ['config', 'validate', '--config', cfgPath], {
+    const stdout = execFileSync(FLY_BIN, ['config', 'validate', '--config', relCfg], {
+      cwd: REPO_ROOT,
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'pipe'],
       timeout: 20_000,
@@ -81,12 +83,12 @@ function runGeneratedDeployScriptDryRun(renderedCmd, label, extraEnv = {}) {
       env: {
         ...process.env,
         PATH: `/opt/homebrew/bin:${process.env.PATH || ''}`,
-        DIFUNDI_GOOGLE_CLIENT_ID: 'e2e-dryrun-google-client-id',
-        DIFUNDI_GOOGLE_CLIENT_SECRET: 'e2e-dryrun-google-client-secret',
-        DIFUNDI_EMAIL_FROM: 'Difundi <noreply@difundi.test>',
-        DIFUNDI_RESEND_API_KEY: 're_e2e_dryrun_key',
-        DIFUNDI_S3_ACCESS_KEY_ID: 'AKIAE2EDRYRUNKEY',
-        DIFUNDI_S3_SECRET_ACCESS_KEY: 'e2e-dryrun-s3-secret',
+        DISTRIBUK_GOOGLE_CLIENT_ID: 'e2e-dryrun-google-client-id',
+        DISTRIBUK_GOOGLE_CLIENT_SECRET: 'e2e-dryrun-google-client-secret',
+        DISTRIBUK_EMAIL_FROM: 'Distribuk <noreply@distribuk.test>',
+        DISTRIBUK_RESEND_API_KEY: 're_e2e_dryrun_key',
+        DISTRIBUK_S3_ACCESS_KEY_ID: 'AKIAE2EDRYRUNKEY',
+        DISTRIBUK_S3_SECRET_ACCESS_KEY: 'e2e-dryrun-s3-secret',
         ...extraEnv,
       },
     });
@@ -188,8 +190,8 @@ async function auditDeployModal(page, viewName) {
           below44Count: below44.length,
           below44,
         },
-        missingI18nKeys: Array.isArray(window.__difundiMissingI18nKeys)
-          ? [...window.__difundiMissingI18nKeys]
+        missingI18nKeys: Array.isArray(window.__distribukMissingI18nKeys)
+          ? [...window.__distribukMissingI18nKeys]
           : [],
       };
     }),
@@ -223,7 +225,7 @@ test.describe('05 · Deploy to Fly.io Wizard + S3 (Local, Tigris, AWS S3) & fly 
   test.beforeAll(async () => {
     ensureProofDirs();
     oauth = await startMockOAuthServer();
-    instance = await startDifundiInstance({
+    instance = await startDistribukInstance({
       name: 'deploy-fly',
       oauth,
       adminEmails: ['alice@acme.test'],
@@ -284,10 +286,10 @@ test.describe('05 · Deploy to Fly.io Wizard + S3 (Local, Tigris, AWS S3) & fly 
 
     // 2. Verify initial plan auto-generates cleanly
     await expect(page.locator('#fly-toml-preview')).toBeVisible();
-    await expect(page.locator('#fly-toml-preview')).toContainText('app = "difundi-vault"');
-    await expect(page.locator('#fly-oauth-redirect-uri')).toHaveValue('https://difundi-vault.fly.dev/auth/callback');
-    await expect(page.locator('.deploy-secrets-table')).toContainText('DIFUNDI_GOOGLE_CLIENT_ID');
-    await expect(page.locator('.deploy-secrets-table')).toContainText('DIFUNDI_GOOGLE_CLIENT_SECRET');
+    await expect(page.locator('#fly-toml-preview')).toContainText('app = "distribuk-vault"');
+    await expect(page.locator('#fly-oauth-redirect-uri')).toHaveValue('https://distribuk-vault.fly.dev/auth/callback');
+    await expect(page.locator('.deploy-secrets-table')).toContainText('DISTRIBUK_GOOGLE_CLIENT_ID');
+    await expect(page.locator('.deploy-secrets-table')).toContainText('DISTRIBUK_GOOGLE_CLIENT_SECRET');
     await pace(page, 600);
 
     // 3. Validation & Shell Injection Rejection
@@ -304,8 +306,8 @@ test.describe('05 · Deploy to Fly.io Wizard + S3 (Local, Tigris, AWS S3) & fly 
     metrics.injectionRejectionVerified = true;
     await pace(page, 650);
 
-    // 4. Local Volume Plan (difundi-vault, ams, 10 GB, 512 MB, local_fs, resend) + fly config validate
-    await page.fill('#fly-app-name', 'difundi-vault');
+    // 4. Local Volume Plan (distribuk-vault, ams, 10 GB, 512 MB, local_fs, resend) + fly config validate
+    await page.fill('#fly-app-name', 'distribuk-vault');
     await page.selectOption('#fly-region', 'ams');
     await page.fill('#fly-volume-gb', '10');
     await page.selectOption('#fly-memory-mb', '512');
@@ -320,8 +322,8 @@ test.describe('05 · Deploy to Fly.io Wizard + S3 (Local, Tigris, AWS S3) & fly 
     expect((await localRespPromise).status()).toBe(200);
     await expect(page.locator('#fly-plan-error')).toBeHidden();
     await expect(page.locator('#fly-toml-preview')).toContainText('primary_region = "ams"');
-    await expect(page.locator('#fly-toml-preview')).toContainText('DIFUNDI_EMAIL_PROVIDER = "resend"');
-    await expect(page.locator('#fly-toml-preview')).toContainText('DIFUNDI_BLOB_BACKEND = "local_fs"');
+    await expect(page.locator('#fly-toml-preview')).toContainText('DISTRIBUK_EMAIL_PROVIDER = "resend"');
+    await expect(page.locator('#fly-toml-preview')).toContainText('DISTRIBUK_BLOB_BACKEND = "local_fs"');
 
     const localToml = await page.locator('#fly-toml-preview').innerText();
     metrics.flyConfigValidations.push(validateFlyTomlWithCli(localToml, tmpTomlDir, 'local-fs'));
@@ -338,8 +340,8 @@ test.describe('05 · Deploy to Fly.io Wizard + S3 (Local, Tigris, AWS S3) & fly 
     );
     await page.locator('#btn-generate-fly-plan').click();
     expect((await tigrisRespPromise).status()).toBe(200);
-    await expect(page.locator('#fly-toml-preview')).toContainText('DIFUNDI_BLOB_BACKEND = "s3"');
-    await expect(page.locator('#cli-tigris')).toContainText('fly storage create --app difundi-vault');
+    await expect(page.locator('#fly-toml-preview')).toContainText('DISTRIBUK_BLOB_BACKEND = "s3"');
+    await expect(page.locator('#cli-tigris')).toContainText('fly storage create --app distribuk-vault');
     await expect(page.locator('.deploy-secrets-table')).toContainText('BUCKET_NAME');
     await expect(page.locator('.deploy-secrets-table')).toContainText('AWS_ENDPOINT_URL_S3');
     await expect(page.locator('.deploy-secrets-table')).toContainText('AWS_ACCESS_KEY_ID');
@@ -368,7 +370,7 @@ test.describe('05 · Deploy to Fly.io Wizard + S3 (Local, Tigris, AWS S3) & fly 
     await scrollModalTo(page, '#fly-s3-panel', { offsetPx: 14, smooth: true });
     await pace(page, 350);
     await page.selectOption('#fly-s3-provider', 'aws_s3');
-    await page.fill('#fly-s3-bucket', 'difundi-prod-blobs');
+    await page.fill('#fly-s3-bucket', 'distribuk-prod-blobs');
     await page.fill('#fly-s3-region', 'eu-central-1');
     await page.fill('#fly-s3-prefix', 'vault/');
     await pace(page, 350);
@@ -378,11 +380,11 @@ test.describe('05 · Deploy to Fly.io Wizard + S3 (Local, Tigris, AWS S3) & fly 
     );
     await page.locator('#btn-generate-fly-plan').click();
     expect((await awsRespPromise).status()).toBe(200);
-    await expect(page.locator('#fly-toml-preview')).toContainText('DIFUNDI_S3_REGION = "eu-central-1"');
-    await expect(page.locator('#fly-toml-preview')).toContainText('DIFUNDI_S3_PREFIX = "vault/"');
-    await expect(page.locator('.deploy-secrets-table')).toContainText('DIFUNDI_S3_BUCKET');
-    await expect(page.locator('.deploy-secrets-table')).toContainText('DIFUNDI_S3_ACCESS_KEY_ID');
-    await expect(page.locator('.deploy-secrets-table')).toContainText('DIFUNDI_S3_SECRET_ACCESS_KEY');
+    await expect(page.locator('#fly-toml-preview')).toContainText('DISTRIBUK_S3_REGION = "eu-central-1"');
+    await expect(page.locator('#fly-toml-preview')).toContainText('DISTRIBUK_S3_PREFIX = "vault/"');
+    await expect(page.locator('.deploy-secrets-table')).toContainText('DISTRIBUK_S3_BUCKET');
+    await expect(page.locator('.deploy-secrets-table')).toContainText('DISTRIBUK_S3_ACCESS_KEY_ID');
+    await expect(page.locator('.deploy-secrets-table')).toContainText('DISTRIBUK_S3_SECRET_ACCESS_KEY');
 
     const awsToml = await page.locator('#fly-toml-preview').innerText();
     metrics.flyConfigValidations.push(validateFlyTomlWithCli(awsToml, tmpTomlDir, 'aws-s3'));

@@ -10,7 +10,7 @@ const __dirname = path.dirname(__filename);
 
 export const E2E_DIR = path.resolve(__dirname, '..');
 export const REPO_ROOT = path.resolve(E2E_DIR, '..');
-export const SERVER_BIN = path.join(REPO_ROOT, 'target', 'debug', 'difundi-server');
+export const SERVER_BIN = path.join(REPO_ROOT, 'target', 'debug', 'distribuk-server');
 export const FRONTEND_DIR = path.join(REPO_ROOT, 'frontend');
 export const PROOFS_DIR = path.join(REPO_ROOT, 'proofs');
 export const PROOFS_VIDEOS_DIR = path.join(PROOFS_DIR, 'videos');
@@ -48,10 +48,10 @@ async function waitForHealth(baseUrl, timeoutMs = 15000, getLogs = () => '') {
     }
     await new Promise((r) => setTimeout(r, 150));
   }
-  throw new Error(`difundi-server did not become healthy at ${baseUrl} within ${timeoutMs}ms.\nLogs:\n${getLogs()}`);
+  throw new Error(`distribuk-server did not become healthy at ${baseUrl} within ${timeoutMs}ms.\nLogs:\n${getLogs()}`);
 }
 
-export async function startDifundiInstance({
+export async function startDistribukInstance({
   name = 'run',
   oauth,
   s3 = null,
@@ -73,38 +73,38 @@ export async function startDifundiInstance({
   const env = {
     ...process.env,
     RUST_LOG: 'info',
-    DIFUNDI_BIND_ADDR: `127.0.0.1:${port}`,
-    DIFUNDI_PUBLIC_BASE_URL: baseUrl,
-    DIFUNDI_FRONTEND_DIR: FRONTEND_DIR,
-    DIFUNDI_SECURE_COOKIES: 'false',
-    DIFUNDI_DATA_DIR: dataDir,
-    DIFUNDI_BLOB_BACKEND: s3 ? 's3' : 'local_fs',
-    DIFUNDI_EMAIL_PROVIDER: 'file_capture',
-    DIFUNDI_ENABLE_DEV_EMAIL_API: 'true',
-    DIFUNDI_EMAIL_FROM: 'Difundi Security <noreply@difundi.test>',
-    DIFUNDI_ADMIN_EMAILS: adminEmails.join(','),
-    DIFUNDI_GOOGLE_CLIENT_ID: oauth.clientId,
-    DIFUNDI_GOOGLE_CLIENT_SECRET: oauth.clientSecret,
-    DIFUNDI_OAUTH_AUTH_URL: oauth.authUrl,
-    DIFUNDI_OAUTH_TOKEN_URL: oauth.tokenUrl,
-    DIFUNDI_OAUTH_USERINFO_URL: oauth.userinfoUrl,
-    DIFUNDI_MAX_SINGLE_ASSET_BYTES: String(quotas.maxSingleAssetBytes ?? 262144),
-    DIFUNDI_MAX_GROUP_BYTES: String(quotas.maxGroupBytes ?? 393216),
-    DIFUNDI_DEFAULT_USER_QUOTA_BYTES: String(quotas.defaultUserQuotaBytes ?? 524288),
-    DIFUNDI_RATE_LIMIT_API_PER_MIN: String(rateLimits.apiPerMin ?? 600),
-    DIFUNDI_RATE_LIMIT_AUTH_PER_MIN: String(rateLimits.authPerMin ?? 120),
-    DIFUNDI_RATE_LIMIT_DOWNLOAD_PER_MIN: String(rateLimits.downloadPerMin ?? 120),
-    DIFUNDI_RATE_LIMIT_PASSPHRASE_FAIL_15M: String(rateLimits.passphraseFail15m ?? 20),
+    DISTRIBUK_BIND_ADDR: `127.0.0.1:${port}`,
+    DISTRIBUK_PUBLIC_BASE_URL: baseUrl,
+    DISTRIBUK_FRONTEND_DIR: FRONTEND_DIR,
+    DISTRIBUK_SECURE_COOKIES: 'false',
+    DISTRIBUK_DATA_DIR: dataDir,
+    DISTRIBUK_BLOB_BACKEND: s3 ? 's3' : 'local_fs',
+    DISTRIBUK_EMAIL_PROVIDER: 'file_capture',
+    DISTRIBUK_ENABLE_DEV_EMAIL_API: 'true',
+    DISTRIBUK_EMAIL_FROM: 'Distribuk Security <noreply@distribuk.test>',
+    DISTRIBUK_ADMIN_EMAILS: adminEmails.join(','),
+    DISTRIBUK_GOOGLE_CLIENT_ID: oauth.clientId,
+    DISTRIBUK_GOOGLE_CLIENT_SECRET: oauth.clientSecret,
+    DISTRIBUK_OAUTH_AUTH_URL: oauth.authUrl,
+    DISTRIBUK_OAUTH_TOKEN_URL: oauth.tokenUrl,
+    DISTRIBUK_OAUTH_USERINFO_URL: oauth.userinfoUrl,
+    DISTRIBUK_MAX_SINGLE_ASSET_BYTES: String(quotas.maxSingleAssetBytes ?? 262144),
+    DISTRIBUK_MAX_GROUP_BYTES: String(quotas.maxGroupBytes ?? 393216),
+    DISTRIBUK_DEFAULT_USER_QUOTA_BYTES: String(quotas.defaultUserQuotaBytes ?? 524288),
+    DISTRIBUK_RATE_LIMIT_API_PER_MIN: String(rateLimits.apiPerMin ?? 600),
+    DISTRIBUK_RATE_LIMIT_AUTH_PER_MIN: String(rateLimits.authPerMin ?? 120),
+    DISTRIBUK_RATE_LIMIT_DOWNLOAD_PER_MIN: String(rateLimits.downloadPerMin ?? 120),
+    DISTRIBUK_RATE_LIMIT_PASSPHRASE_FAIL_15M: String(rateLimits.passphraseFail15m ?? 20),
   };
 
   if (s3) {
-    env.DIFUNDI_S3_BUCKET = 'difundi-e2e-bucket';
-    env.DIFUNDI_S3_REGION = s3.region;
-    env.DIFUNDI_S3_ENDPOINT_URL = s3.endpointUrl;
-    env.DIFUNDI_S3_PREFIX = 'difundi/';
-    env.DIFUNDI_S3_FORCE_PATH_STYLE = 'true';
-    env.DIFUNDI_S3_ACCESS_KEY_ID = s3.accessKeyId;
-    env.DIFUNDI_S3_SECRET_ACCESS_KEY = s3.secretAccessKey;
+    env.DISTRIBUK_S3_BUCKET = 'distribuk-e2e-bucket';
+    env.DISTRIBUK_S3_REGION = s3.region;
+    env.DISTRIBUK_S3_ENDPOINT_URL = s3.endpointUrl;
+    env.DISTRIBUK_S3_PREFIX = 'distribuk/';
+    env.DISTRIBUK_S3_FORCE_PATH_STYLE = 'true';
+    env.DISTRIBUK_S3_ACCESS_KEY_ID = s3.accessKeyId;
+    env.DISTRIBUK_S3_SECRET_ACCESS_KEY = s3.secretAccessKey;
   }
 
   const logLines = [];
@@ -265,7 +265,7 @@ export function inspectDiskEncryption(dataDir, forbiddenPlaintexts = []) {
   for (const encPath of encFiles) {
     const buf = fs.readFileSync(encPath);
     const magic = buf.subarray(0, 4).toString('ascii');
-    if (magic !== 'DFND') {
+    if (magic !== 'DSTB') {
       badMagic.push({ file: path.relative(dataDir, encPath), magic });
     }
     const asLatin1 = buf.toString('latin1');

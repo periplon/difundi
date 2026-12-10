@@ -9,7 +9,7 @@ import {
   PROOFS_VIDEOS_DIR,
   TMP_RUNS_DIR,
   ensureProofDirs,
-  startDifundiInstance,
+  startDistribukInstance,
   signInWithGoogle,
   pace,
   dismissConsentBannerIfVisible,
@@ -18,7 +18,7 @@ import {
 } from '../helpers/harness.mjs';
 
 const ALICE_DOC_NAME = 'compliance-audit-brief.txt';
-const ALICE_DOC_CONTENT = 'Difundi Multi-Country Compliance & PQ Security Brief\nGDPR · UK GDPR · CCPA/CPRA · LGPD · APPI · FADP · PIPEDA · EU DSA.\n';
+const ALICE_DOC_CONTENT = 'Distribuk Multi-Country Compliance & PQ Security Brief\nGDPR · UK GDPR · CCPA/CPRA · LGPD · APPI · FADP · PIPEDA · EU DSA.\n';
 
 const BOB_ERASURE_DOC_NAME = 'bob-erasure-secret.txt';
 const BOB_ERASURE_SECRET_MARKER = 'BOB_SECRET_ERASURE_PAYLOAD_5555599999';
@@ -95,7 +95,7 @@ test.describe('04 · 6-Locale i18n (RTL), Multi-Country Compliance, GPC, DSAR & 
   test.beforeAll(async () => {
     ensureProofDirs();
     oauth = await startMockOAuthServer();
-    instance = await startDifundiInstance({
+    instance = await startDistribukInstance({
       name: 'compliance-i18n-a11y',
       oauth,
       adminEmails: ['alice@acme.test'],
@@ -198,7 +198,7 @@ test.describe('04 · 6-Locale i18n (RTL), Multi-Country Compliance, GPC, DSAR & 
     await expect(page.locator('#consent-diag-checkbox')).not.toBeChecked();
     const catalogRows = await page.locator('.cookie-catalog-table tbody tr').count();
     expect(catalogRows).toBeGreaterThanOrEqual(4);
-    await expect(page.locator('.cookie-catalog-table')).toContainText('difundi_session');
+    await expect(page.locator('.cookie-catalog-table')).toContainText('distribuk_session');
     await pace(page, 650);
 
     // Reject all optional cookies from Preferences modal
@@ -223,7 +223,7 @@ test.describe('04 · 6-Locale i18n (RTL), Multi-Country Compliance, GPC, DSAR & 
     // 2. 6-Language Live i18n + German Impressum + Arabic RTL
     // -------------------------------------------------------------------------
     const collectMissingKeys = async () => {
-      const missing = await page.evaluate(() => window.__difundiMissingI18nKeys || []);
+      const missing = await page.evaluate(() => window.__distribukMissingI18nKeys || []);
       for (const k of missing) {
         if (!metrics.missingI18nKeys.includes(k)) metrics.missingI18nKeys.push(k);
       }
@@ -320,7 +320,7 @@ test.describe('04 · 6-Locale i18n (RTL), Multi-Country Compliance, GPC, DSAR & 
     if (!metrics.localePersistedAcrossOAuthLogin) {
       metrics.findings = metrics.findings || [];
       metrics.findings.push(
-        `BUG FOUND: Selecting locale "ar" on landing page was reset to lang="${langAfterLogin}" dir="${dirAfterLogin}" after OAuth2 sign-in! Root cause: UserDto in crates/difundi-web/src/dto.rs:41 coerces preferred_locale: None -> Locale::En ("en"), and frontend/js/i18n/index.js:178 prioritizes userPref over explicit localStorage/cookie.`
+        `BUG FOUND: Selecting locale "ar" on landing page was reset to lang="${langAfterLogin}" dir="${dirAfterLogin}" after OAuth2 sign-in! Root cause: UserDto in crates/distribuk-web/src/dto.rs:41 coerces preferred_locale: None -> Locale::En ("en"), and frontend/js/i18n/index.js:178 prioritizes userPref over explicit localStorage/cookie.`
       );
       // Switch to Arabic inside authenticated dashboard so we can still audit & capture Arabic RTL dashboard
       await page.locator('select.lang-select').first().selectOption('ar');
@@ -488,7 +488,7 @@ test.describe('04 · 6-Locale i18n (RTL), Multi-Country Compliance, GPC, DSAR & 
       // Still verify backend POST /api/compliance/abuse-reports so we test server-side encryption & email receipt
       const meData = await page.evaluate(async () => (await fetch('/api/me', { credentials: 'same-origin' })).json());
       const abuseApiRes = await mainCtx.request.post(`${instance.baseUrl}/api/compliance/abuse-reports`, {
-        headers: { 'X-Difundi-CSRF': '1', 'X-CSRF-Token': meData.csrf_token },
+        headers: { 'X-Distribuk-CSRF': '1', 'X-CSRF-Token': meData.csrf_token },
         data: {
           target_url_or_token: `${instance.baseUrl}/s/suspected-share-token-001`,
           category: 'copyright',
@@ -550,7 +550,7 @@ test.describe('04 · 6-Locale i18n (RTL), Multi-Country Compliance, GPC, DSAR & 
       page.waitForEvent('download'),
       page.locator('#dsar-export-btn').click(),
     ]);
-    expect(exportDl.suggestedFilename()).toBe('difundi-personal-data-export.json');
+    expect(exportDl.suggestedFilename()).toBe('distribuk-personal-data-export.json');
     const exportPath = await exportDl.path();
     const exportJson = JSON.parse(fs.readFileSync(exportPath, 'utf8'));
     expect(exportJson.profile?.email).toBe('alice@acme.test');
@@ -797,7 +797,7 @@ test.describe('04 · 6-Locale i18n (RTL), Multi-Country Compliance, GPC, DSAR & 
     expect(consentFiles.length, 'Encrypted consent files on disk').toBeGreaterThanOrEqual(1);
     expect(abuseFiles.length, 'Encrypted abuse report files on disk').toBeGreaterThanOrEqual(1);
     expect(diskAudit.dbFiles, 'Zero DB files').toEqual([]);
-    expect(diskAudit.badMagic, 'All .enc files must start with DFND').toEqual([]);
+    expect(diskAudit.badMagic, 'All .enc files must start with DSTB').toEqual([]);
     expect(diskAudit.plaintextLeaks, 'Zero plaintext leaks on disk').toEqual([]);
     if (metrics.findings && metrics.findings.length > 0) {
       console.log('COMPLIANCE_QA_FINDINGS:\n' + metrics.findings.map((f, i) => `  ${i + 1}. ${f}`).join('\n'));

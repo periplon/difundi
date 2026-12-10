@@ -1,19 +1,19 @@
-# Difundi — Post-Quantum Encrypted Digital Asset Sharing
+# Distribuk — Post-Quantum Encrypted Digital Asset Sharing
 
-[![Deploy to Fly.io](docs/assets/deploy-to-fly.svg)](https://github.com/periplon/difundi/actions/workflows/fly-deploy.yml)
+[![Deploy to Fly.io](docs/assets/deploy-to-fly.svg)](https://github.com/periplon/distribuk/actions/workflows/fly-deploy.yml)
 
-**Difundi** is a security-first Rust web application for sharing digital assets and asset groups with multi-mode expiration, fine-grained recipient access control, post-quantum encryption at rest, tamper-proof post-quantum-signed audit trails, Google OAuth2 authentication, configurable Local/S3 blob storage, configurable multi-provider email notifications, and **zero database dependencies**.
+**Distribuk** is a security-first Rust web application for sharing digital assets and asset groups with multi-mode expiration, fine-grained recipient access control, post-quantum encryption at rest, tamper-proof post-quantum-signed audit trails, Google OAuth2 authentication, configurable Local/S3 blob storage, configurable multi-provider email notifications, and **zero database dependencies**.
 
 ---
 
 ## Core Capabilities
 
-- **Post-Quantum Cryptography at Rest & in Audit Proofs (`crates/difundi-crypto`)**
-  - Hybrid envelope encryption (`PqEnvelopeV1`, `DFND` header): **ML-KEM-1024 (FIPS 203)** + **X25519** + **HKDF-SHA256** key encapsulation wrapping an ephemeral 256-bit **AES-256-GCM** DEK with entity-bound AAD.
+- **Post-Quantum Cryptography at Rest & in Audit Proofs (`crates/distribuk-crypto`)**
+  - Hybrid envelope encryption (`PqEnvelopeV1`, `DSTB` header): **ML-KEM-1024 (FIPS 203)** + **X25519** + **HKDF-SHA256** key encapsulation wrapping an ephemeral 256-bit **AES-256-GCM** DEK with entity-bound AAD.
   - Tamper-proof audit entries and downloadable proof bundles signed with **ML-DSA-65 (FIPS 204)** and hash-chained with **SHA-256**.
   - Optional share passphrases hashed with **Argon2id** and verified in constant time (never passed in URLs).
   - Secret memory zeroization (`zeroize::ZeroizeOnDrop`), `0700` data directories, and `0600` master key bootstrap (`keys/master.key.json`).
-- **Zero Database — Plain Encrypted Files Only (`crates/difundi-storage`)**
+- **Zero Database — Plain Encrypted Files Only (`crates/distribuk-storage`)**
   - Zero SQLite, PostgreSQL, Redis, or embedded DB crates anywhere in the workspace.
   - All entities (users, assets, groups, shares, hashed-filename sessions, OAuth PKCE states, quota overrides, audit entries, captured emails) are stored as plain `.enc` files written via atomic temp-write + `fsync` + `rename` with advisory `fs2` locks.
 - **Configurable Blob Storage (`local_fs` or `s3`)**
@@ -24,15 +24,15 @@
   - `PublicLink`, `AuthenticatedAny`, `SpecificEmails`, or `AllowedDomains`, combinable with optional Argon2id passphrase protection.
 - **Configurable Quotas & Limits**
   - Configurable maximum single-asset size, maximum asset-group bundle size, default per-user storage quota, and encrypted per-user admin quota overrides.
-- **Multi-Provider Email Feedback (`crates/difundi-email`)**
+- **Multi-Provider Email Feedback (`crates/distribuk-email`)**
   - Configurable adapters: `smtp` (`lettre`), `resend`, `sendgrid`, `mailgun`, `file_capture` (encrypted on disk for local dev/E2E), and `noop` (safe default).
   - Notifications for share invites (never containing passphrases), download receipts, expiry alerts, and unauthorized access alerts.
-- **Google OAuth2 Authentication (`crates/difundi-auth`)**
+- **Google OAuth2 Authentication (`crates/distribuk-auth`)**
   - Authorization Code flow with PKCE (`S256`), single-use CSRF `state`, `email_verified` enforcement, and `HttpOnly` / `SameSite=Lax` (+ `Secure` on HTTPS) session cookies.
 - **Tamper-Proof Downloadable Audit Log**
   - Sequential append-only hash-chained + ML-DSA-65 signed ledger with live cryptographic chain verification and downloadable Signed JSON Proof Bundles & CSV exports (with formula-injection neutralization).
 - **Hexagonal Architecture (Ports & Adapters), SOLID & Clean Architecture**
-  - 8-crate Cargo workspace (`difundi-domain`, `difundi-application`, `difundi-crypto`, `difundi-storage`, `difundi-email`, `difundi-auth`, `difundi-web`, `difundi-server`) with `unsafe_code = "forbid"`.
+  - 8-crate Cargo workspace (`distribuk-domain`, `distribuk-application`, `distribuk-crypto`, `distribuk-storage`, `distribuk-email`, `distribuk-auth`, `distribuk-web`, `distribuk-server`) with `unsafe_code = "forbid"`.
   - See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for full architecture and API reference.
 - **Internationalization (`i18n`) & Multi-Country Regulatory Compliance**
   - **6 Locales** (`en`, `es`, `fr`, `de`, `ja`, `ar` with full CSS logical-property **Arabic RTL `dir="rtl"`** mirroring, BiDi-isolated numeric/byte readouts, localized 7×6 email templates, and localized 6×6 legal documents).
@@ -49,16 +49,16 @@
 
 ### 1. Configure
 
-Copy the sample configuration and fill in your Google OAuth2 credentials (or override via `DIFUNDI_*` environment variables):
+Copy the sample configuration and fill in your Google OAuth2 credentials (or override via `DISTRIBUK_*` environment variables):
 
 ```bash
-cp difundi.toml.example difundi.toml
+cp distribuk.toml.example distribuk.toml
 ```
 
 ### 2. Build & Run
 
 ```bash
-cargo run --bin difundi-server
+cargo run --bin distribuk-server
 ```
 
 Open `http://127.0.0.1:8080`.
@@ -67,18 +67,18 @@ Open `http://127.0.0.1:8080`.
 
 ## Deploy to Fly.io
 
-[![Deploy to Fly.io](docs/assets/deploy-to-fly.svg)](https://github.com/periplon/difundi/actions/workflows/fly-deploy.yml)
+[![Deploy to Fly.io](docs/assets/deploy-to-fly.svg)](https://github.com/periplon/distribuk/actions/workflows/fly-deploy.yml)
 
-Deploy Difundi to **Fly.io** on a single hardened Machine (`--ha=false`) with an encrypted persistent `/data` Fly Volume and optional **S3 blob storage** (**Fly.io Tigris** native S3, **AWS S3**, **Cloudflare R2**, or **MinIO** — all blobs are post-quantum encrypted client-side before upload):
+Deploy Distribuk to **Fly.io** on a single hardened Machine (`--ha=false`) with an encrypted persistent `/data` Fly Volume and optional **S3 blob storage** (**Fly.io Tigris** native S3, **AWS S3**, **Cloudflare R2**, or **MinIO** — all blobs are post-quantum encrypted client-side before upload):
 
 - **1-Click GitHub Actions**: Click **Deploy to Fly.io** above (or open `.github/workflows/fly-deploy.yml` → **Run workflow**). Supports `dry_run: true` to validate before deploying.
 - **CLI Deploy Script**:
   ```bash
   # Validate fly.toml and inspect sanitized plan (zero Fly changes)
-  ./scripts/fly-deploy.sh --dry-run --app my-difundi-app --region ams
+  ./scripts/fly-deploy.sh --dry-run --app my-distribuk-app --region ams
 
   # Deploy with Fly.io Tigris S3 blob storage (auto-provisioned)
-  ./scripts/fly-deploy.sh --app my-difundi-app --region ams --blob-backend s3 --s3-provider tigris
+  ./scripts/fly-deploy.sh --app my-distribuk-app --region ams --blob-backend s3 --s3-provider tigris
   ```
 - **Full Guide & Secrets Reference**: See [docs/DEPLOY_FLY.md](docs/DEPLOY_FLY.md) for all required/conditional secrets, Google OAuth callback setup, AWS IAM policy snippet, and encrypted master key backup/restore.
 
@@ -102,7 +102,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 ### Playwright End-to-End, S3 SigV4 & WCAG 2.1 AA / Visual Proof Suite
 
 ```bash
-cargo build --bin difundi-server
+cargo build --bin distribuk-server
 cd e2e && npm install && npx playwright test
 ```
 

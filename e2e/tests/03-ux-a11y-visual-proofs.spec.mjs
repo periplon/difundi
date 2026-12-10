@@ -9,7 +9,7 @@ import {
   PROOFS_VIDEOS_DIR,
   TMP_RUNS_DIR,
   ensureProofDirs,
-  startDifundiInstance,
+  startDistribukInstance,
   signInWithGoogle,
   pace,
   dismissConsentBannerIfVisible,
@@ -241,7 +241,7 @@ test.describe('03 · UX, Accessibility (WCAG 2.1 AA), Responsive & Visual Proofs
   test.beforeAll(async () => {
     ensureProofDirs();
     oauth = await startMockOAuthServer();
-    instance = await startDifundiInstance({
+    instance = await startDistribukInstance({
       name: 'ux-a11y',
       oauth,
       adminEmails: ['alice@acme.test'],
@@ -254,7 +254,7 @@ test.describe('03 · UX, Accessibility (WCAG 2.1 AA), Responsive & Visual Proofs
 
     fs.writeFileSync(
       path.join(fixturesDir, 'security-briefing.txt'),
-      'Difundi Post-Quantum Vault Briefing\nAll records encrypted with ML-KEM-1024 + X25519 + AES-256-GCM.\n',
+      'Distribuk Post-Quantum Vault Briefing\nAll records encrypted with ML-KEM-1024 + X25519 + AES-256-GCM.\n',
       'utf8'
     );
     fs.writeFileSync(

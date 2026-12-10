@@ -1,9 +1,9 @@
 {
-  "name": "difundi-e2e",
+  "name": "distribuk-e2e",
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "End-to-end Playwright test suite, accessibility auditor, and visual proof generator for Difundi",
+  "description": "End-to-end Playwright test suite, accessibility auditor, and visual proof generator for Distribuk",
   "scripts": {
     "test": "playwright test",
     "test:headed": "playwright test --headed",

@@ -1,6 +1,6 @@
-//! Formal Verification of Difundi Expiration & Access Control Invariants
+//! Formal Verification of Distribuk Expiration & Access Control Invariants
 //!
-//! Aligned 1-to-1 with `crates/difundi-domain/src/policy.rs`.
+//! Aligned 1-to-1 with `crates/distribuk-domain/src/policy.rs`.
 //! Verifies with Verus (zero `assume`, zero `admit`, zero `external_body`):
 //! - Exact production lifecycle evaluation priority (`Share::lifecycle_state`):
 //!     1. `Revoked` (`revoked == true`)
@@ -28,7 +28,7 @@ verus! {
 pub enum AccessPolicy {
     /// Any holder of the 256-bit share token may access (subject to lifecycle, passphrase & caps).
     PublicLink,
-    /// Any authenticated Google OAuth2 Difundi user may access.
+    /// Any authenticated Google OAuth2 Distribuk user may access.
     AuthenticatedAny,
     /// Only authenticated users whose email is in `allowed_emails` (plus share owner) may access.
     SpecificEmails,
@@ -37,7 +37,7 @@ pub enum AccessPolicy {
 }
 
 /// Deterministic lifecycle state of a `Share` evaluated at timestamp `now`,
-/// matching `difundi_domain::policy::ShareLifecycleState`.
+/// matching `distribuk_domain::policy::ShareLifecycleState`.
 #[derive(PartialEq, Eq, Copy, Clone)]
 pub enum ShareLifecycleState {
     Active,
@@ -48,7 +48,7 @@ pub enum ShareLifecycleState {
     Revoked,
 }
 
-/// Complete policy and runtime state of a Difundi share.
+/// Complete policy and runtime state of a Distribuk share.
 pub struct ShareState {
     pub owner_id: u64,
     pub created_at: u64,
@@ -77,7 +77,7 @@ pub struct CallerContext {
 }
 
 /// Deterministic decision returned by the full access evaluator, matching
-/// `Share::can_access` in `crates/difundi-domain/src/policy.rs`.
+/// `Share::can_access` in `crates/distribuk-domain/src/policy.rs`.
 #[derive(PartialEq, Eq, Copy, Clone)]
 pub enum AccessDecision {
     Allow,
@@ -226,7 +226,7 @@ pub open spec fn spec_passphrase_satisfied(share: &ShareState, caller: CallerCon
 }
 
 /// Master safety specification for whether a download is permitted,
-/// matching `Share::can_access` in `crates/difundi-domain/src/policy.rs`.
+/// matching `Share::can_access` in `crates/distribuk-domain/src/policy.rs`.
 pub open spec fn spec_can_download(
     share: &ShareState,
     caller: CallerContext,

@@ -1,12 +1,12 @@
-# Difundi — Visual Proof & UI/UX Design Principles Report
+# Distribuk — Visual Proof & UI/UX Design Principles Report
 
-This report documents the automated and visually reviewed proof that **Difundi** works end-to-end and adheres strictly to established UI/UX design principles and WCAG 2.1 AA accessibility standards.
+This report documents the automated and visually reviewed proof that **Distribuk** works end-to-end and adheres strictly to established UI/UX design principles and WCAG 2.1 AA accessibility standards.
 
 ---
 
 ## 1. Recorded End-to-End Walkthrough Videos
 
-All walkthroughs were recorded in Chromium via Playwright against the real compiled `difundi-server` binary (with real Google OAuth2 PKCE S256 redirects, real ML-KEM-1024 + AES-256-GCM encryption on disk, real ML-DSA-65 audit signatures, and encrypted email delivery):
+All walkthroughs were recorded in Chromium via Playwright against the real compiled `distribuk-server` binary (with real Google OAuth2 PKCE S256 redirects, real ML-KEM-1024 + AES-256-GCM encryption on disk, real ML-DSA-65 audit signatures, and encrypted email delivery):
 
 1. **Desktop Owner End-to-End Walkthrough (`1280×800`)**: [`proofs/videos/desktop-e2e-walkthrough.webm`](../proofs/videos/desktop-e2e-walkthrough.webm)
    - Unauthenticated Landing → Google OAuth2 PKCE sign-in (`alice@acme.test`) → Oversized file quota rejection (client + server `413`) → Encrypted multi-file uploads with SHA-256 checksums → Asset Group bundling (`Q4 Launch Pack`) → Creating a passphrase-protected `SpecificEmails` share → **Offline ISO QR Code ("Share Ready") modal** → Creating a Burn-After-Read share → Permanent Share Revocation with confirmation modal → Tamper-Proof Audit Log live ML-DSA-65 chain verification, Re-Verify, event filtering, Signed JSON Proof & CSV downloads → Admin Per-User Quota Override & Email Outbox Preview.
@@ -38,13 +38,13 @@ Sources: [`proofs/ux-a11y-metrics.json`](../proofs/ux-a11y-metrics.json) (13 bas
 | Color Contrast (WCAG AA/AAA) | **5.21:1 – 17.85:1** (+ `#000`/`#fff` AAA High Contrast) | `>= 4.5:1` AA / `>= 7:1` AAA | PASS |
 | Keyboard Navigation (ARIA `tablist` Arrows, Modal Focus Trap, `Escape`, `tabindex="0"` scrollable modals) | **Verified** | Full keyboard access | PASS |
 | Console Errors / Page Errors / Unexpected `5xx` | **0 / 0 / 0** | `0` | PASS |
-| Disk Encryption Audit (Zero DB, Zero Plaintext, `DFND` Magic — incl. `consents/*.enc` & `abuse_reports/*.enc`) | **100% `.enc` valid `DFND`, 0 DB, 0 leaks** | 100% PQ-encrypted | PASS |
+| Disk Encryption Audit (Zero DB, Zero Plaintext, `DSTB` Magic — incl. `consents/*.enc` & `abuse_reports/*.enc`) | **100% `.enc` valid `DSTB`, 0 DB, 0 leaks** | 100% PQ-encrypted | PASS |
 
 ---
 
 ## 3. Design Principles Visually Proven by Screenshots
 
-| Design Principle | How Applied in Difundi | Visual Proof Screenshot |
+| Design Principle | How Applied in Distribuk | Visual Proof Screenshot |
 |---|---|---|
 | **Visual Hierarchy & Contrast** | Deep slate typography (`17.06:1` / `17.85:1`), clear `H1 > H2 > Body` modular scale, tabular monospace numerals for byte sizes, hashes, and countdowns. | [`01-landing.png`](../proofs/screenshots/01-landing.png), [`02-dashboard-assets.png`](../proofs/screenshots/02-dashboard-assets.png) |
 | **Hick's Law (Progressive Disclosure)** | Clean 4-tab navigation and step-structured Share Modal separating target selection, recipient access policies, and collapsible advanced expiration controls. | [`03-create-share-modal.png`](../proofs/screenshots/03-create-share-modal.png) |

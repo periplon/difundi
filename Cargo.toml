@@ -1,14 +1,14 @@
 [workspace]
 resolver = "3"
 members = [
-    "crates/difundi-domain",
-    "crates/difundi-application",
-    "crates/difundi-crypto",
-    "crates/difundi-storage",
-    "crates/difundi-email",
-    "crates/difundi-auth",
-    "crates/difundi-web",
-    "crates/difundi-server",
+    "crates/distribuk-domain",
+    "crates/distribuk-application",
+    "crates/distribuk-crypto",
+    "crates/distribuk-storage",
+    "crates/distribuk-email",
+    "crates/distribuk-auth",
+    "crates/distribuk-web",
+    "crates/distribuk-server",
 ]
 
 [workspace.package]
@@ -19,13 +19,13 @@ license = "MIT OR Apache-2.0"
 
 [workspace.dependencies]
 # Internal workspace crates
-difundi-domain = { path = "crates/difundi-domain" }
-difundi-application = { path = "crates/difundi-application" }
-difundi-crypto = { path = "crates/difundi-crypto" }
-difundi-storage = { path = "crates/difundi-storage" }
-difundi-email = { path = "crates/difundi-email" }
-difundi-auth = { path = "crates/difundi-auth" }
-difundi-web = { path = "crates/difundi-web" }
+distribuk-domain = { path = "crates/distribuk-domain" }
+distribuk-application = { path = "crates/distribuk-application" }
+distribuk-crypto = { path = "crates/distribuk-crypto" }
+distribuk-storage = { path = "crates/distribuk-storage" }
+distribuk-email = { path = "crates/distribuk-email" }
+distribuk-auth = { path = "crates/distribuk-auth" }
+distribuk-web = { path = "crates/distribuk-web" }
 
 # Core / Domain / Application
 serde = { version = "1.0", features = ["derive"] }

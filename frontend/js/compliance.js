@@ -1,5 +1,5 @@
 /**
- * Difundi Multi-Country Compliance, Zero-Dark-Pattern CMP, GPC Enforcement,
+ * Distribuk Multi-Country Compliance, Zero-Dark-Pattern CMP, GPC Enforcement,
  * Legal Center, EU DSA Abuse Reporting & Self-Service DSAR Privacy Center.
  *
  * Strictly zero innerHTML, zero inline event handlers, strict CSP compliant.
@@ -50,13 +50,13 @@ const LEGAL_DOC_SLUGS = [
 ];
 
 const FALLBACK_COOKIE_CATALOG = [
-  { name: 'difundi_session', category: 'necessary', storage: 'cookie', max_age_secs: 86400, http_only: true, same_site: 'Lax', purpose_key: 'consent.purpose.session' },
-  { name: 'difundi_consent_id', category: 'necessary', storage: 'cookie', max_age_secs: 31536000, http_only: true, same_site: 'Lax', purpose_key: 'consent.purpose.consent_id' },
-  { name: 'difundi_locale', category: 'necessary', storage: 'cookie', max_age_secs: 31536000, http_only: false, same_site: 'Lax', purpose_key: 'consent.purpose.locale' },
-  { name: 'difundi_jurisdiction', category: 'necessary', storage: 'cookie', max_age_secs: 31536000, http_only: false, same_site: 'Lax', purpose_key: 'consent.purpose.jurisdiction' },
-  { name: 'difundi_a11y_prefs', category: 'necessary', storage: 'local_storage', max_age_secs: 31536000, http_only: false, same_site: 'Lax', purpose_key: 'consent.purpose.a11y' },
-  { name: 'difundi_ui_prefs', category: 'preferences', storage: 'local_storage', max_age_secs: null, http_only: false, same_site: 'Lax', purpose_key: 'consent.purpose.ui_prefs' },
-  { name: 'difundi_diag_opt_in', category: 'diagnostics', storage: 'memory', max_age_secs: null, http_only: false, same_site: 'Lax', purpose_key: 'consent.purpose.diagnostics' },
+  { name: 'distribuk_session', category: 'necessary', storage: 'cookie', max_age_secs: 86400, http_only: true, same_site: 'Lax', purpose_key: 'consent.purpose.session' },
+  { name: 'distribuk_consent_id', category: 'necessary', storage: 'cookie', max_age_secs: 31536000, http_only: true, same_site: 'Lax', purpose_key: 'consent.purpose.consent_id' },
+  { name: 'distribuk_locale', category: 'necessary', storage: 'cookie', max_age_secs: 31536000, http_only: false, same_site: 'Lax', purpose_key: 'consent.purpose.locale' },
+  { name: 'distribuk_jurisdiction', category: 'necessary', storage: 'cookie', max_age_secs: 31536000, http_only: false, same_site: 'Lax', purpose_key: 'consent.purpose.jurisdiction' },
+  { name: 'distribuk_a11y_prefs', category: 'necessary', storage: 'local_storage', max_age_secs: 31536000, http_only: false, same_site: 'Lax', purpose_key: 'consent.purpose.a11y' },
+  { name: 'distribuk_ui_prefs', category: 'preferences', storage: 'local_storage', max_age_secs: null, http_only: false, same_site: 'Lax', purpose_key: 'consent.purpose.ui_prefs' },
+  { name: 'distribuk_diag_opt_in', category: 'diagnostics', storage: 'memory', max_age_secs: null, http_only: false, same_site: 'Lax', purpose_key: 'consent.purpose.diagnostics' },
 ];
 
 const PURPOSE_KEY_MAP = {
@@ -143,7 +143,7 @@ export function getComplianceSnapshot() {
 function writeJurisdictionCookie(code) {
   if (typeof document === 'undefined') return;
   const secureFlag = window.location?.protocol === 'https:' ? '; Secure' : '';
-  document.cookie = `difundi_jurisdiction=${encodeURIComponent(code)}; Path=/; Max-Age=31536000; SameSite=Lax${secureFlag}`;
+  document.cookie = `distribuk_jurisdiction=${encodeURIComponent(code)}; Path=/; Max-Age=31536000; SameSite=Lax${secureFlag}`;
 }
 
 function enforceNonEssentialCleanup() {
@@ -155,7 +155,7 @@ function enforceNonEssentialCleanup() {
     prefs.preferences !== true;
   if (shouldClear) {
     try {
-      window.localStorage.removeItem('difundi_ui_prefs');
+      window.localStorage.removeItem('distribuk_ui_prefs');
     } catch {
       // ignore storage errors
     }
@@ -415,13 +415,13 @@ function resolveCookiePurpose(entry) {
   const mapped = PURPOSE_KEY_MAP[entry.purpose_key];
   if (mapped) return t(mapped);
   const byName = {
-    difundi_session: 'consent.purpose.session',
-    difundi_consent_id: 'consent.purpose.consent_id',
-    difundi_locale: 'consent.purpose.locale',
-    difundi_jurisdiction: 'consent.purpose.jurisdiction',
-    difundi_a11y_prefs: 'consent.purpose.a11y',
-    difundi_ui_prefs: 'consent.purpose.ui_prefs',
-    difundi_diag_opt_in: 'consent.purpose.diagnostics',
+    distribuk_session: 'consent.purpose.session',
+    distribuk_consent_id: 'consent.purpose.consent_id',
+    distribuk_locale: 'consent.purpose.locale',
+    distribuk_jurisdiction: 'consent.purpose.jurisdiction',
+    distribuk_a11y_prefs: 'consent.purpose.a11y',
+    distribuk_ui_prefs: 'consent.purpose.ui_prefs',
+    distribuk_diag_opt_in: 'consent.purpose.diagnostics',
   }[entry.name];
   if (byName) return t(byName);
   return entry.purpose || entry.purpose_key || '';

@@ -1,44 +1,44 @@
-# Fly.io v2 Apps configuration for Difundi
+# Fly.io v2 Apps configuration for Distribuk
 # Override app name via `--app <your-app-name>` or update `app` below.
 # Validate locally anytime with: `fly config validate --config fly.toml`
 # Full deployment guide: docs/DEPLOY_FLY.md
 
-app = "difundi"
+app = "distribuk"
 primary_region = "ams"
 
 [build]
   dockerfile = "Dockerfile"
 
 [env]
-  DIFUNDI_BIND_ADDR = "0.0.0.0:8080"
-  DIFUNDI_DATA_DIR = "/data"
-  DIFUNDI_FRONTEND_DIR = "/app/frontend"
-  DIFUNDI_SECURE_COOKIES = "true"
-  DIFUNDI_BLOB_BACKEND = "local_fs"
-  DIFUNDI_EMAIL_PROVIDER = "noop"
+  DISTRIBUK_BIND_ADDR = "0.0.0.0:8080"
+  DISTRIBUK_DATA_DIR = "/data"
+  DISTRIBUK_FRONTEND_DIR = "/app/frontend"
+  DISTRIBUK_SECURE_COOKIES = "true"
+  DISTRIBUK_BLOB_BACKEND = "local_fs"
+  DISTRIBUK_EMAIL_PROVIDER = "noop"
   # Trust Fly Proxy private IPv4/IPv6 ranges so X-Forwarded-For rate-limiting
   # and audit IP logging resolve the real client IP without allowing spoofing.
-  DIFUNDI_TRUSTED_PROXIES = "172.16.0.0/12,10.0.0.0/8,fdaa::/16"
-  DIFUNDI_COMPLIANCE_DEFAULT_JURISDICTION = "global_strict"
-  DIFUNDI_COMPLIANCE_MAX_RETENTION_DAYS = "365"
+  DISTRIBUK_TRUSTED_PROXIES = "172.16.0.0/12,10.0.0.0/8,fdaa::/16"
+  DISTRIBUK_COMPLIANCE_DEFAULT_JURISDICTION = "global_strict"
+  DISTRIBUK_COMPLIANCE_MAX_RETENTION_DAYS = "365"
 
   # ----------------------------------------------------------------------------
-  # Optional S3 Blob Storage (client-side PQ-encrypted DFND blobs)
+  # Optional S3 Blob Storage (client-side PQ-encrypted DSTB blobs)
   # ----------------------------------------------------------------------------
   # Option A — Fly.io Tigris (native S3-compatible global object storage):
   #   1. Run `fly storage create --app <your-app>` (injects BUCKET_NAME,
   #      AWS_ENDPOINT_URL_S3, AWS_REGION, AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY
-  #      into Fly secrets automatically; difundi-server auto-detects them).
-  #   2. Set `DIFUNDI_BLOB_BACKEND = "s3"` (via [env] or `fly deploy -e`).
+  #      into Fly secrets automatically; distribuk-server auto-detects them).
+  #   2. Set `DISTRIBUK_BLOB_BACKEND = "s3"` (via [env] or `fly deploy -e`).
   #
   # Option B — External AWS S3 / Cloudflare R2 / MinIO / S3-compatible:
-  #   1. Set `DIFUNDI_BLOB_BACKEND = "s3"` and uncomment the non-secret options:
-  #      DIFUNDI_S3_REGION = "eu-central-1"          # or "auto" for Cloudflare R2
-  #      DIFUNDI_S3_ENDPOINT_URL = ""                # e.g. "https://<account-id>.r2.cloudflarestorage.com"
-  #      DIFUNDI_S3_PREFIX = "difundi/"
-  #      DIFUNDI_S3_FORCE_PATH_STYLE = "false"       # "true" for MinIO/self-hosted S3
+  #   1. Set `DISTRIBUK_BLOB_BACKEND = "s3"` and uncomment the non-secret options:
+  #      DISTRIBUK_S3_REGION = "eu-central-1"          # or "auto" for Cloudflare R2
+  #      DISTRIBUK_S3_ENDPOINT_URL = ""                # e.g. "https://<account-id>.r2.cloudflarestorage.com"
+  #      DISTRIBUK_S3_PREFIX = "distribuk/"
+  #      DISTRIBUK_S3_FORCE_PATH_STYLE = "false"       # "true" for MinIO/self-hosted S3
   #   2. Set credentials via Fly secrets (NEVER put secrets in fly.toml!):
-  #      fly secrets set DIFUNDI_S3_BUCKET=... DIFUNDI_S3_ACCESS_KEY_ID=... DIFUNDI_S3_SECRET_ACCESS_KEY=...
+  #      fly secrets set DISTRIBUK_S3_BUCKET=... DISTRIBUK_S3_ACCESS_KEY_ID=... DISTRIBUK_S3_SECRET_ACCESS_KEY=...
   #
   # Note: Even with S3 blobs, /data holds PQ-encrypted metadata, master keys,
   # and the ML-DSA-65 signed audit log — keep `--ha=false` (1 Machine).
@@ -46,7 +46,7 @@ primary_region = "ams"
 # Persistent encrypted Fly Volume for zero-DB PQ-encrypted files + fs2 locks.
 # IMPORTANT: Always deploy with `--ha=false` (1 Machine) to prevent split-brain.
 [mounts]
-  source = "difundi_data"
+  source = "distribuk_data"
   destination = "/data"
   initial_size = "1gb"
 

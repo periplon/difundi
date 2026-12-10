@@ -219,7 +219,7 @@ function renderAccountPickerHtml(reqId, clientId, accounts) {
       <span class="g-badge">OAuth2 + PKCE S256</span>
     </div>
     <h1>Choose an account</h1>
-    <p class="subtitle">to continue to <strong>Difundi</strong></p>
+    <p class="subtitle">to continue to <strong>Distribuk</strong></p>
     <div class="account-list">
       ${accountButtons}
     </div>
@@ -234,8 +234,8 @@ function renderAccountPickerHtml(reqId, clientId, accounts) {
 
 export async function startMockOAuthServer({
   port = 0,
-  clientId = 'difundi-e2e-client',
-  clientSecret = 'difundi-e2e-secret',
+  clientId = 'distribuk-e2e-client',
+  clientSecret = 'distribuk-e2e-secret',
   accounts = TEST_ACCOUNTS,
 } = {}) {
   const pendingAuthRequests = new Map();

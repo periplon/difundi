@@ -1,6 +1,6 @@
-//! Formal Verification of Difundi Tamper-Proof Hash-Chained Audit Log
+//! Formal Verification of Distribuk Tamper-Proof Hash-Chained Audit Log
 //!
-//! Aligned 1-to-1 with `crates/difundi-storage/src/audit_log.rs` (`EncryptedFileAuditLog`).
+//! Aligned 1-to-1 with `crates/distribuk-storage/src/audit_log.rs` (`EncryptedFileAuditLog`).
 //! Verifies with Verus (zero `assume`, zero `admit`, zero `external_body`):
 //! - 1-based monotonic sequence numbering (`seq = 1..=N`, i.e., `entry[i].seq == i + 1`
 //!   for `0 <= i < chain.len()`, matching `000000000001.audit.enc`, ...)
@@ -58,7 +58,7 @@ pub struct AuditHead {
     pub last_hash: Digest,
 }
 
-/// A single entry in Difundi's 1-based hash-chained audit log (`000000000001.audit.enc`, ...).
+/// A single entry in Distribuk's 1-based hash-chained audit log (`000000000001.audit.enc`, ...).
 #[derive(PartialEq, Eq, Copy, Clone)]
 pub struct AuditEntry {
     pub seq: u64,
@@ -613,7 +613,7 @@ pub fn verified_tamper_causes_verify_false<H: HashAlgorithm>(
 // ============================================================================
 
 /// Pure-Rust deterministic mixing hash instantiation of `HashAlgorithm`
-/// (demonstrates zero-`external_body` trait satisfaction; production Difundi
+/// (demonstrates zero-`external_body` trait satisfaction; production Distribuk
 /// binds `HashAlgorithm` to SHA-256).
 pub struct DeterministicMixHash;
 

@@ -10,7 +10,7 @@ if [[ ! -x "${VERUS_BIN}" ]]; then
     exit 1
 fi
 
-echo "=== Difundi Formal Verification Suite (Verus --no-cheating) ==="
+echo "=== Distribuk Formal Verification Suite (Verus --no-cheating) ==="
 "${VERUS_BIN}" --version
 echo ""
 

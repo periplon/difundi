@@ -562,7 +562,7 @@ export async function renderSharePortal(root, token) {
       inlineError = null;
       render();
       try {
-        const safeName = (info.title || 'difundi-bundle').replace(/[^a-zA-Z0-9._-]+/g, '_') + '.zip';
+        const safeName = (info.title || 'distribuk-bundle').replace(/[^a-zA-Z0-9._-]+/g, '_') + '.zip';
         const res = await api.downloadSharedZip(token, {
           passphrase: inMemoryPassphrase,
           filename: safeName,

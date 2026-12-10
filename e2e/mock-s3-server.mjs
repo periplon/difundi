@@ -99,8 +99,8 @@ function verifyAwsSigV4(req, rawUrlPath, bodyBuf, { accessKeyId, secretAccessKey
 
 export async function startMockS3Server({
   port = 0,
-  accessKeyId = 'AKIA_DIFUNDI_E2E',
-  secretAccessKey = 'difundi-e2e-s3-secret-key',
+  accessKeyId = 'AKIA_DISTRIBUK_E2E',
+  secretAccessKey = 'distribuk-e2e-s3-secret-key',
   region = 'us-east-1',
 } = {}) {
   const objects = new Map(); // path -> Buffer

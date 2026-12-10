@@ -1,5 +1,5 @@
 /**
- * Difundi Authenticated Dashboard.
+ * Distribuk Authenticated Dashboard.
  * 5 focused views:
  *   1. Assets & Groups
  *   2. Shares
@@ -684,7 +684,7 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `difundi-share-qr-${(share.id || 'link').slice(0, 8)}.svg`;
+      a.download = `distribuk-share-qr-${(share.id || 'link').slice(0, 8)}.svg`;
       document.body.appendChild(a);
       a.click();
       window.setTimeout(() => {

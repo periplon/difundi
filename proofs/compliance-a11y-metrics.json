@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-10T07:29:12.727Z",
+  "generatedAt": "2026-12-10T08:19:25.822Z",
   "cmpEqualProminence": {
     "rejectHeight": 44,
     "acceptHeight": 44,
@@ -65,7 +65,7 @@
     "axeViolations": 0
   },
   "dsaAbuseReport": {
-    "receiptId": "1d8f9502-64ef-4dfb-8ff0-f50b1f9c8b42",
+    "receiptId": "4be6de8c-2169-4f13-808b-eeeea2ffa25c",
     "emailCaptured": true,
     "openedFromFooter": true
   },

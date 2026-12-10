@@ -7,7 +7,7 @@ import {
   PROOFS_VIDEOS_DIR,
   TMP_RUNS_DIR,
   ensureProofDirs,
-  startDifundiInstance,
+  startDistribukInstance,
   signInWithGoogle,
   pace,
   dismissConsentBannerIfVisible,
@@ -18,7 +18,7 @@ import {
 const REPORT_FILENAME = 'quarterly-report.txt';
 const REPORT_SECRET_MARKER = 'CONFIDENTIAL_Q4_REVENUE_MARKER_987654321';
 const REPORT_CONTENT = [
-  'DIFUNDI Q4 EXECUTIVE SECURITY & REVENUE REPORT',
+  'DISTRIBUK Q4 EXECUTIVE SECURITY & REVENUE REPORT',
   '==============================================',
   `Marker: ${REPORT_SECRET_MARKER}`,
   'Post-Quantum Encryption: ML-KEM-1024 + X25519 + AES-256-GCM',
@@ -31,7 +31,7 @@ const SVG_SECRET_MARKER = 'TOP_SECRET_ARCH_DIAGRAM_MARKER_123456';
 const SVG_CONTENT = `<?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 120" width="320" height="120">
   <rect width="320" height="120" rx="12" fill="#0F172A"/>
-  <text x="20" y="52" fill="#60A5FA" font-family="sans-serif" font-size="16" font-weight="bold">Difundi Hexagonal Architecture</text>
+  <text x="20" y="52" fill="#60A5FA" font-family="sans-serif" font-size="16" font-weight="bold">Distribuk Hexagonal Architecture</text>
   <text x="20" y="84" fill="#E2E8F0" font-family="monospace" font-size="11">${SVG_SECRET_MARKER}</text>
 </svg>
 `;
@@ -48,7 +48,7 @@ function filterUnexpectedConsoleErrors(errors, allowedStatusCodes = []) {
   });
 }
 
-test.describe('01 · Difundi Full End-to-End Walkthrough & Video Proof', () => {
+test.describe('01 · Distribuk Full End-to-End Walkthrough & Video Proof', () => {
   let oauth;
   let instance;
   let fixturesDir;
@@ -57,7 +57,7 @@ test.describe('01 · Difundi Full End-to-End Walkthrough & Video Proof', () => {
   test.beforeAll(async () => {
     ensureProofDirs();
     oauth = await startMockOAuthServer();
-    instance = await startDifundiInstance({
+    instance = await startDistribukInstance({
       name: 'full-walkthrough',
       oauth,
       quotas: {
@@ -137,7 +137,7 @@ test.describe('01 · Difundi Full End-to-End Walkthrough & Video Proof', () => {
     });
     const serverQuotaRes = await aliceContext.request.post(`${instance.baseUrl}/api/assets`, {
       headers: {
-        'X-Difundi-CSRF': '1',
+        'X-Distribuk-CSRF': '1',
         'X-CSRF-Token': meJson.csrf_token,
       },
       multipart: {

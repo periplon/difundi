@@ -1,9 +1,9 @@
-//! Formal Verification of Difundi Fly.io Deployment Safety & Security Invariants
+//! Formal Verification of Distribuk Fly.io Deployment Safety & Security Invariants
 //!
-//! Aligned 1-to-1 with `crates/difundi-domain/src/deploy.rs`.
+//! Aligned 1-to-1 with `crates/distribuk-domain/src/deploy.rs`.
 //! Verifies with Verus (`--no-cheating`: zero `assume`, zero `admit`, zero `external_body`):
 //! 1. Single-Volume Split-Brain Prevention Theorem:
-//!    Difundi stores PQ-encrypted metadata and the append-only hash-chained audit log
+//!    Distribuk stores PQ-encrypted metadata and the append-only hash-chained audit log
 //!    as plain files with `fs2` locks on `/data` (zero database). Any valid Fly.io
 //!    deployment MUST enforce `uses_local_encrypted_volume == true`, `machine_count == 1`,
 //!    `!ha_enabled`, and `1 <= volume_size_gb <= 500`.
@@ -30,7 +30,7 @@ use vstd::prelude::*;
 verus! {
 
 // ============================================================================
-// Constants & Domain Types (1-to-1 with `crates/difundi-domain/src/deploy.rs`)
+// Constants & Domain Types (1-to-1 with `crates/distribuk-domain/src/deploy.rs`)
 // ============================================================================
 
 /// Minimum permitted Fly.io encrypted volume size in GiB.
@@ -95,7 +95,7 @@ pub struct FlySecretPresence {
     pub has_email_from: bool,
 }
 
-/// Complete declarative Fly.io deployment plan specification for Difundi.
+/// Complete declarative Fly.io deployment plan specification for Distribuk.
 #[derive(PartialEq, Eq, Copy, Clone)]
 pub struct FlyDeploySpec {
     pub uses_local_encrypted_volume: bool,
@@ -230,7 +230,7 @@ pub open spec fn spec_deploy_spec_valid(spec: FlyDeploySpec) -> bool {
         && spec_s3_config_valid(spec)
 }
 
-/// Core mandatory secrets required for every Fly.io Difundi deployment.
+/// Core mandatory secrets required for every Fly.io Distribuk deployment.
 pub open spec fn spec_core_secrets_present(secrets: FlySecretPresence) -> bool {
     secrets.has_fly_api_token
         && secrets.has_google_client_id

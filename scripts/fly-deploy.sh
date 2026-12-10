@@ -3,7 +3,7 @@ set -euo pipefail
 umask 077
 
 # ==============================================================================
-# Difundi — Production Hardened Fly.io Deployment Script
+# Distribuk — Production Hardened Fly.io Deployment Script
 # ==============================================================================
 # Idempotently provisions a single-machine (--ha=false) Fly.io v2 App with:
 #   - Encrypted persistent Fly Volume mounted at /data (zero-DB PQ files + fs2)
@@ -15,20 +15,21 @@ umask 077
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 
-APP_NAME="${FLY_APP_NAME:-difundi}"
+APP_NAME="${FLY_APP_NAME:-distribuk}"
+VOLUME_NAME="distribuk_data"
 REGION="${FLY_REGION:-ams}"
 ORG="${FLY_ORG:-personal}"
 VOLUME_GB="${FLY_VOLUME_GB:-1}"
-BLOB_BACKEND="${DIFUNDI_BLOB_BACKEND:-local_fs}"
-S3_PROVIDER="${DIFUNDI_S3_PROVIDER:-}"
-S3_BUCKET="${DIFUNDI_S3_BUCKET:-}"
-S3_REGION="${DIFUNDI_S3_REGION:-}"
-S3_ENDPOINT_URL="${DIFUNDI_S3_ENDPOINT_URL:-}"
-S3_PREFIX="${DIFUNDI_S3_PREFIX:-difundi/}"
-S3_FORCE_PATH_STYLE="${DIFUNDI_S3_FORCE_PATH_STYLE:-false}"
-EMAIL_PROVIDER="${DIFUNDI_EMAIL_PROVIDER:-noop}"
-COMPLIANCE_JURISDICTION="${DIFUNDI_COMPLIANCE_DEFAULT_JURISDICTION:-global_strict}"
-PUBLIC_BASE_URL="${DIFUNDI_PUBLIC_BASE_URL:-}"
+BLOB_BACKEND="${DISTRIBUK_BLOB_BACKEND:-local_fs}"
+S3_PROVIDER="${DISTRIBUK_S3_PROVIDER:-}"
+S3_BUCKET="${DISTRIBUK_S3_BUCKET:-}"
+S3_REGION="${DISTRIBUK_S3_REGION:-}"
+S3_ENDPOINT_URL="${DISTRIBUK_S3_ENDPOINT_URL:-}"
+S3_PREFIX="${DISTRIBUK_S3_PREFIX:-distribuk/}"
+S3_FORCE_PATH_STYLE="${DISTRIBUK_S3_FORCE_PATH_STYLE:-false}"
+EMAIL_PROVIDER="${DISTRIBUK_EMAIL_PROVIDER:-noop}"
+COMPLIANCE_JURISDICTION="${DISTRIBUK_COMPLIANCE_DEFAULT_JURISDICTION:-global_strict}"
+PUBLIC_BASE_URL="${DISTRIBUK_PUBLIC_BASE_URL:-}"
 CONFIG_PATH="${REPO_ROOT}/fly.toml"
 DRY_RUN="false"
 
@@ -40,19 +41,19 @@ usage() {
     cat <<'EOF'
 Usage: ./scripts/fly-deploy.sh [OPTIONS]
 
-Idempotently deploys Difundi to Fly.io (single Machine with encrypted /data volume).
+Idempotently deploys Distribuk to Fly.io (single Machine with encrypted /data volume).
 
 Options:
-  --app NAME                       Fly.io app name (DNS-safe, default: difundi)
+  --app NAME                       Fly.io app name (DNS-safe, default: distribuk)
   --region CODE                    Fly.io 3-letter region (default: ams)
   --org ORG                        Fly.io organization slug (default: personal)
   --volume-gb N                    Encrypted /data volume size in GB, 1..=500 (default: 1)
   --blob-backend local_fs|s3       Blob storage backend (default: local_fs)
   --s3-provider MODE               S3 provider: none|tigris|aws_s3|r2_custom|cloudflare_r2|custom_s3
-  --s3-bucket NAME                 External S3 bucket name (or DIFUNDI_S3_BUCKET)
+  --s3-bucket NAME                 External S3 bucket name (or DISTRIBUK_S3_BUCKET)
   --s3-region REGION               External S3 region (default: us-east-1 or auto)
   --s3-endpoint-url URL            Custom HTTPS S3 endpoint URL (R2 / MinIO / compatible)
-  --s3-prefix PREFIX               S3 object key prefix (default: difundi/)
+  --s3-prefix PREFIX               S3 object key prefix (default: distribuk/)
   --s3-force-path-style true|false Use path-style S3 URLs (default: false)
   --email-provider MODE            noop|smtp|resend|sendgrid|mailgun (default: noop)
   --compliance-jurisdiction CODE   eu_eea|uk|us_ca|br|jp|ch|ca|global_strict
@@ -62,23 +63,23 @@ Options:
   -h, --help                       Show this help message
 
 Required Environment Variables (injected as Fly Secrets — NEVER printed):
-  DIFUNDI_GOOGLE_CLIENT_ID         Google OAuth2 client ID
-  DIFUNDI_GOOGLE_CLIENT_SECRET     Google OAuth2 client secret
+  DISTRIBUK_GOOGLE_CLIENT_ID         Google OAuth2 client ID
+  DISTRIBUK_GOOGLE_CLIENT_SECRET     Google OAuth2 client secret
 
 Conditional Environment Variables:
-  S3 (aws_s3 / r2_custom):         DIFUNDI_S3_BUCKET, DIFUNDI_S3_ACCESS_KEY_ID,
-                                   DIFUNDI_S3_SECRET_ACCESS_KEY, [DIFUNDI_S3_SESSION_TOKEN]
+  S3 (aws_s3 / r2_custom):         DISTRIBUK_S3_BUCKET, DISTRIBUK_S3_ACCESS_KEY_ID,
+                                   DISTRIBUK_S3_SECRET_ACCESS_KEY, [DISTRIBUK_S3_SESSION_TOKEN]
   S3 (tigris):                     Auto-provisioned via `fly storage create`!
-  Email (smtp):                    DIFUNDI_EMAIL_FROM, DIFUNDI_SMTP_HOST,
-                                   [DIFUNDI_SMTP_PORT, DIFUNDI_SMTP_USERNAME,
-                                    DIFUNDI_SMTP_PASSWORD, DIFUNDI_SMTP_TLS_MODE]
-  Email (resend):                  DIFUNDI_EMAIL_FROM, DIFUNDI_RESEND_API_KEY
-  Email (sendgrid):                DIFUNDI_EMAIL_FROM, DIFUNDI_SENDGRID_API_KEY
-  Email (mailgun):                 DIFUNDI_EMAIL_FROM, DIFUNDI_MAILGUN_API_KEY,
-                                   DIFUNDI_MAILGUN_DOMAIN
+  Email (smtp):                    DISTRIBUK_EMAIL_FROM, DISTRIBUK_SMTP_HOST,
+                                   [DISTRIBUK_SMTP_PORT, DISTRIBUK_SMTP_USERNAME,
+                                    DISTRIBUK_SMTP_PASSWORD, DISTRIBUK_SMTP_TLS_MODE]
+  Email (resend):                  DISTRIBUK_EMAIL_FROM, DISTRIBUK_RESEND_API_KEY
+  Email (sendgrid):                DISTRIBUK_EMAIL_FROM, DISTRIBUK_SENDGRID_API_KEY
+  Email (mailgun):                 DISTRIBUK_EMAIL_FROM, DISTRIBUK_MAILGUN_API_KEY,
+                                   DISTRIBUK_MAILGUN_DOMAIN
 
 Optional Environment Variables:
-  DIFUNDI_ADMIN_EMAILS             Comma-separated admin email allowlist
+  DISTRIBUK_ADMIN_EMAILS             Comma-separated admin email allowlist
   FLY_API_TOKEN                    Fly.io deploy token (for CI / non-interactive use)
 EOF
 }
@@ -312,18 +313,18 @@ validate_secret_no_newlines() {
 
 # Validate any populated secret variables immediately (including in --dry-run)
 for _secret_var in \
-    DIFUNDI_GOOGLE_CLIENT_ID \
-    DIFUNDI_GOOGLE_CLIENT_SECRET \
-    DIFUNDI_ADMIN_EMAILS \
-    DIFUNDI_S3_BUCKET \
-    DIFUNDI_S3_ACCESS_KEY_ID \
-    DIFUNDI_S3_SECRET_ACCESS_KEY \
-    DIFUNDI_S3_SESSION_TOKEN \
-    DIFUNDI_SMTP_USERNAME \
-    DIFUNDI_SMTP_PASSWORD \
-    DIFUNDI_RESEND_API_KEY \
-    DIFUNDI_SENDGRID_API_KEY \
-    DIFUNDI_MAILGUN_API_KEY; do
+    DISTRIBUK_GOOGLE_CLIENT_ID \
+    DISTRIBUK_GOOGLE_CLIENT_SECRET \
+    DISTRIBUK_ADMIN_EMAILS \
+    DISTRIBUK_S3_BUCKET \
+    DISTRIBUK_S3_ACCESS_KEY_ID \
+    DISTRIBUK_S3_SECRET_ACCESS_KEY \
+    DISTRIBUK_S3_SESSION_TOKEN \
+    DISTRIBUK_SMTP_USERNAME \
+    DISTRIBUK_SMTP_PASSWORD \
+    DISTRIBUK_RESEND_API_KEY \
+    DISTRIBUK_SENDGRID_API_KEY \
+    DISTRIBUK_MAILGUN_API_KEY; do
     if [[ -n "${!_secret_var:-}" ]]; then
         validate_secret_no_newlines "$_secret_var" "${!_secret_var}"
     fi
@@ -351,39 +352,39 @@ check_required_var() {
 }
 
 # Always required for Google OAuth2
-check_required_var "DIFUNDI_GOOGLE_CLIENT_ID"
-check_required_var "DIFUNDI_GOOGLE_CLIENT_SECRET"
+check_required_var "DISTRIBUK_GOOGLE_CLIENT_ID"
+check_required_var "DISTRIBUK_GOOGLE_CLIENT_SECRET"
 
 # Conditional external S3 secrets
 if [[ "$BLOB_BACKEND" == "s3" && ( "$S3_PROVIDER" == "aws_s3" || "$S3_PROVIDER" == "r2_custom" ) ]]; then
     if [[ -z "$S3_BUCKET" ]]; then
-        MISSING_REQUIRED+=("DIFUNDI_S3_BUCKET (or --s3-bucket)")
+        MISSING_REQUIRED+=("DISTRIBUK_S3_BUCKET (or --s3-bucket)")
     fi
-    check_required_var "DIFUNDI_S3_ACCESS_KEY_ID"
-    check_required_var "DIFUNDI_S3_SECRET_ACCESS_KEY"
+    check_required_var "DISTRIBUK_S3_ACCESS_KEY_ID"
+    check_required_var "DISTRIBUK_S3_SECRET_ACCESS_KEY"
     if [[ "$S3_PROVIDER" == "r2_custom" && -z "$S3_ENDPOINT_URL" ]]; then
-        MISSING_REQUIRED+=("DIFUNDI_S3_ENDPOINT_URL (or --s3-endpoint-url)")
+        MISSING_REQUIRED+=("DISTRIBUK_S3_ENDPOINT_URL (or --s3-endpoint-url)")
     fi
 fi
 
 # Conditional Email provider secrets
 case "$EMAIL_PROVIDER" in
     smtp)
-        check_required_var "DIFUNDI_EMAIL_FROM"
-        check_required_var "DIFUNDI_SMTP_HOST"
+        check_required_var "DISTRIBUK_EMAIL_FROM"
+        check_required_var "DISTRIBUK_SMTP_HOST"
         ;;
     resend)
-        check_required_var "DIFUNDI_EMAIL_FROM"
-        check_required_var "DIFUNDI_RESEND_API_KEY"
+        check_required_var "DISTRIBUK_EMAIL_FROM"
+        check_required_var "DISTRIBUK_RESEND_API_KEY"
         ;;
     sendgrid)
-        check_required_var "DIFUNDI_EMAIL_FROM"
-        check_required_var "DIFUNDI_SENDGRID_API_KEY"
+        check_required_var "DISTRIBUK_EMAIL_FROM"
+        check_required_var "DISTRIBUK_SENDGRID_API_KEY"
         ;;
     mailgun)
-        check_required_var "DIFUNDI_EMAIL_FROM"
-        check_required_var "DIFUNDI_MAILGUN_API_KEY"
-        check_required_var "DIFUNDI_MAILGUN_DOMAIN"
+        check_required_var "DISTRIBUK_EMAIL_FROM"
+        check_required_var "DISTRIBUK_MAILGUN_API_KEY"
+        check_required_var "DISTRIBUK_MAILGUN_DOMAIN"
         ;;
     noop) ;;
 esac
@@ -405,7 +406,7 @@ log_info "Validating ${CONFIG_PATH} with $(basename "$FLY_BIN")..."
 cat <<EOF
 
 ================================================================================
-  Difundi Fly.io Deployment Plan ($( [[ "$DRY_RUN" == "true" ]] && printf 'DRY RUN' || printf 'LIVE DEPLOY' ))
+  Distribuk Fly.io Deployment Plan ($( [[ "$DRY_RUN" == "true" ]] && printf 'DRY RUN' || printf 'LIVE DEPLOY' ))
 ================================================================================
   App Name:                ${APP_NAME}
   Organization:            ${ORG}
@@ -414,15 +415,15 @@ cat <<EOF
   Google OAuth Callback:   ${PUBLIC_BASE_URL}/auth/callback
   Fly Config:              ${CONFIG_PATH}
   Machine Topology:        1 Machine (--ha=false, prevents /data split-brain)
-  Encrypted Volume:        difundi_data -> /data (${VOLUME_GB} GB)
+  Encrypted Volume:        ${VOLUME_NAME} -> /data (${VOLUME_GB} GB)
   Blob Backend:            ${BLOB_BACKEND} (S3 provider: ${S3_PROVIDER})
   Email Provider:          ${EMAIL_PROVIDER}
   Compliance Jurisdiction: ${COMPLIANCE_JURISDICTION}
 --------------------------------------------------------------------------------
   Secret & Credential Checklist (values are NEVER printed):
-    DIFUNDI_GOOGLE_CLIENT_ID       : $(secret_status DIFUNDI_GOOGLE_CLIENT_ID)
-    DIFUNDI_GOOGLE_CLIENT_SECRET   : $(secret_status DIFUNDI_GOOGLE_CLIENT_SECRET)
-    DIFUNDI_ADMIN_EMAILS (opt)     : $(secret_status DIFUNDI_ADMIN_EMAILS)
+    DISTRIBUK_GOOGLE_CLIENT_ID       : $(secret_status DISTRIBUK_GOOGLE_CLIENT_ID)
+    DISTRIBUK_GOOGLE_CLIENT_SECRET   : $(secret_status DISTRIBUK_GOOGLE_CLIENT_SECRET)
+    DISTRIBUK_ADMIN_EMAILS (opt)     : $(secret_status DISTRIBUK_ADMIN_EMAILS)
 EOF
 
 if [[ "$BLOB_BACKEND" == "s3" ]]; then
@@ -438,9 +439,9 @@ EOF
     S3 Endpoint URL                : ${S3_ENDPOINT_URL:-<AWS default>}
     S3 Prefix                      : ${S3_PREFIX}
     S3 Force Path Style            : ${S3_FORCE_PATH_STYLE}
-    DIFUNDI_S3_ACCESS_KEY_ID       : $(secret_status DIFUNDI_S3_ACCESS_KEY_ID)
-    DIFUNDI_S3_SECRET_ACCESS_KEY   : $(secret_status DIFUNDI_S3_SECRET_ACCESS_KEY)
-    DIFUNDI_S3_SESSION_TOKEN (opt) : $(secret_status DIFUNDI_S3_SESSION_TOKEN)
+    DISTRIBUK_S3_ACCESS_KEY_ID       : $(secret_status DISTRIBUK_S3_ACCESS_KEY_ID)
+    DISTRIBUK_S3_SECRET_ACCESS_KEY   : $(secret_status DISTRIBUK_S3_SECRET_ACCESS_KEY)
+    DISTRIBUK_S3_SESSION_TOKEN (opt) : $(secret_status DISTRIBUK_S3_SESSION_TOKEN)
 EOF
     fi
 fi
@@ -448,29 +449,29 @@ fi
 case "$EMAIL_PROVIDER" in
     smtp)
         cat <<EOF
-    DIFUNDI_EMAIL_FROM             : $(secret_status DIFUNDI_EMAIL_FROM)
-    DIFUNDI_SMTP_HOST              : $(secret_status DIFUNDI_SMTP_HOST)
-    DIFUNDI_SMTP_USERNAME (opt)    : $(secret_status DIFUNDI_SMTP_USERNAME)
-    DIFUNDI_SMTP_PASSWORD (opt)    : $(secret_status DIFUNDI_SMTP_PASSWORD)
+    DISTRIBUK_EMAIL_FROM             : $(secret_status DISTRIBUK_EMAIL_FROM)
+    DISTRIBUK_SMTP_HOST              : $(secret_status DISTRIBUK_SMTP_HOST)
+    DISTRIBUK_SMTP_USERNAME (opt)    : $(secret_status DISTRIBUK_SMTP_USERNAME)
+    DISTRIBUK_SMTP_PASSWORD (opt)    : $(secret_status DISTRIBUK_SMTP_PASSWORD)
 EOF
         ;;
     resend)
         cat <<EOF
-    DIFUNDI_EMAIL_FROM             : $(secret_status DIFUNDI_EMAIL_FROM)
-    DIFUNDI_RESEND_API_KEY         : $(secret_status DIFUNDI_RESEND_API_KEY)
+    DISTRIBUK_EMAIL_FROM             : $(secret_status DISTRIBUK_EMAIL_FROM)
+    DISTRIBUK_RESEND_API_KEY         : $(secret_status DISTRIBUK_RESEND_API_KEY)
 EOF
         ;;
     sendgrid)
         cat <<EOF
-    DIFUNDI_EMAIL_FROM             : $(secret_status DIFUNDI_EMAIL_FROM)
-    DIFUNDI_SENDGRID_API_KEY       : $(secret_status DIFUNDI_SENDGRID_API_KEY)
+    DISTRIBUK_EMAIL_FROM             : $(secret_status DISTRIBUK_EMAIL_FROM)
+    DISTRIBUK_SENDGRID_API_KEY       : $(secret_status DISTRIBUK_SENDGRID_API_KEY)
 EOF
         ;;
     mailgun)
         cat <<EOF
-    DIFUNDI_EMAIL_FROM             : $(secret_status DIFUNDI_EMAIL_FROM)
-    DIFUNDI_MAILGUN_API_KEY        : $(secret_status DIFUNDI_MAILGUN_API_KEY)
-    DIFUNDI_MAILGUN_DOMAIN         : $(secret_status DIFUNDI_MAILGUN_DOMAIN)
+    DISTRIBUK_EMAIL_FROM             : $(secret_status DISTRIBUK_EMAIL_FROM)
+    DISTRIBUK_MAILGUN_API_KEY        : $(secret_status DISTRIBUK_MAILGUN_API_KEY)
+    DISTRIBUK_MAILGUN_DOMAIN         : $(secret_status DISTRIBUK_MAILGUN_DOMAIN)
 EOF
         ;;
     noop) ;;
@@ -519,16 +520,16 @@ else
 fi
 
 # ------------------------------------------------------------------------------
-# Step 2: Ensure Single Encrypted Persistent Volume Exists (difundi_data)
+# Step 2: Ensure Single Encrypted Persistent Volume Exists (${VOLUME_NAME})
 # ------------------------------------------------------------------------------
-log_info "Checking encrypted Fly Volume 'difundi_data' in region '${REGION}'..."
+log_info "Checking encrypted Fly Volume '${VOLUME_NAME}' in region '${REGION}'..."
 VOLUMES_JSON="$("$FLY_BIN" volumes list --app "$APP_NAME" --json 2>/dev/null || printf '[]')"
 
-if printf '%s' "$VOLUMES_JSON" | grep -q '"name"[[:space:]]*:[[:space:]]*"difundi_data"'; then
-    log_info "Encrypted volume 'difundi_data' already exists for app '${APP_NAME}'."
+if printf '%s' "$VOLUMES_JSON" | grep -q "\"name\"[[:space:]]*:[[:space:]]*\"${VOLUME_NAME}\""; then
+    log_info "Encrypted volume '${VOLUME_NAME}' already exists for app '${APP_NAME}'."
 else
-    log_info "Creating encrypted volume 'difundi_data' (${VOLUME_GB} GB) in region '${REGION}'..."
-    "$FLY_BIN" volumes create difundi_data \
+    log_info "Creating encrypted volume '${VOLUME_NAME}' (${VOLUME_GB} GB) in region '${REGION}'..."
+    "$FLY_BIN" volumes create "$VOLUME_NAME" \
         --app "$APP_NAME" \
         --region "$REGION" \
         --size "$VOLUME_GB" \
@@ -575,30 +576,30 @@ emit_secret_line() {
 }
 
 build_secrets_payload() {
-    emit_secret_line "DIFUNDI_GOOGLE_CLIENT_ID" "${DIFUNDI_GOOGLE_CLIENT_ID}"
-    emit_secret_line "DIFUNDI_GOOGLE_CLIENT_SECRET" "${DIFUNDI_GOOGLE_CLIENT_SECRET}"
-    emit_secret_line "DIFUNDI_ADMIN_EMAILS" "${DIFUNDI_ADMIN_EMAILS:-}"
+    emit_secret_line "DISTRIBUK_GOOGLE_CLIENT_ID" "${DISTRIBUK_GOOGLE_CLIENT_ID}"
+    emit_secret_line "DISTRIBUK_GOOGLE_CLIENT_SECRET" "${DISTRIBUK_GOOGLE_CLIENT_SECRET}"
+    emit_secret_line "DISTRIBUK_ADMIN_EMAILS" "${DISTRIBUK_ADMIN_EMAILS:-}"
 
     if [[ "$BLOB_BACKEND" == "s3" && ( "$S3_PROVIDER" == "aws_s3" || "$S3_PROVIDER" == "r2_custom" ) ]]; then
-        emit_secret_line "DIFUNDI_S3_BUCKET" "${S3_BUCKET}"
-        emit_secret_line "DIFUNDI_S3_ACCESS_KEY_ID" "${DIFUNDI_S3_ACCESS_KEY_ID}"
-        emit_secret_line "DIFUNDI_S3_SECRET_ACCESS_KEY" "${DIFUNDI_S3_SECRET_ACCESS_KEY}"
-        emit_secret_line "DIFUNDI_S3_SESSION_TOKEN" "${DIFUNDI_S3_SESSION_TOKEN:-}"
+        emit_secret_line "DISTRIBUK_S3_BUCKET" "${S3_BUCKET}"
+        emit_secret_line "DISTRIBUK_S3_ACCESS_KEY_ID" "${DISTRIBUK_S3_ACCESS_KEY_ID}"
+        emit_secret_line "DISTRIBUK_S3_SECRET_ACCESS_KEY" "${DISTRIBUK_S3_SECRET_ACCESS_KEY}"
+        emit_secret_line "DISTRIBUK_S3_SESSION_TOKEN" "${DISTRIBUK_S3_SESSION_TOKEN:-}"
     fi
 
     case "$EMAIL_PROVIDER" in
         smtp)
-            emit_secret_line "DIFUNDI_SMTP_USERNAME" "${DIFUNDI_SMTP_USERNAME:-}"
-            emit_secret_line "DIFUNDI_SMTP_PASSWORD" "${DIFUNDI_SMTP_PASSWORD:-}"
+            emit_secret_line "DISTRIBUK_SMTP_USERNAME" "${DISTRIBUK_SMTP_USERNAME:-}"
+            emit_secret_line "DISTRIBUK_SMTP_PASSWORD" "${DISTRIBUK_SMTP_PASSWORD:-}"
             ;;
         resend)
-            emit_secret_line "DIFUNDI_RESEND_API_KEY" "${DIFUNDI_RESEND_API_KEY}"
+            emit_secret_line "DISTRIBUK_RESEND_API_KEY" "${DISTRIBUK_RESEND_API_KEY}"
             ;;
         sendgrid)
-            emit_secret_line "DIFUNDI_SENDGRID_API_KEY" "${DIFUNDI_SENDGRID_API_KEY}"
+            emit_secret_line "DISTRIBUK_SENDGRID_API_KEY" "${DISTRIBUK_SENDGRID_API_KEY}"
             ;;
         mailgun)
-            emit_secret_line "DIFUNDI_MAILGUN_API_KEY" "${DIFUNDI_MAILGUN_API_KEY}"
+            emit_secret_line "DISTRIBUK_MAILGUN_API_KEY" "${DISTRIBUK_MAILGUN_API_KEY}"
             ;;
         noop) ;;
     esac
@@ -611,54 +612,54 @@ build_secrets_payload | "$FLY_BIN" secrets import --app "$APP_NAME" --stage
 # Step 5: Deploy Single Machine (--ha=false) via Remote Builder
 # ------------------------------------------------------------------------------
 DEPLOY_ENV_ARGS=(
-    -e "DIFUNDI_PUBLIC_BASE_URL=${PUBLIC_BASE_URL}"
-    -e "DIFUNDI_BLOB_BACKEND=${BLOB_BACKEND}"
-    -e "DIFUNDI_EMAIL_PROVIDER=${EMAIL_PROVIDER}"
-    -e "DIFUNDI_COMPLIANCE_DEFAULT_JURISDICTION=${COMPLIANCE_JURISDICTION}"
-    -e "DIFUNDI_COMPLIANCE_DATA_RESIDENCY_REGION=${DIFUNDI_COMPLIANCE_DATA_RESIDENCY_REGION:-fly:${REGION}}"
+    -e "DISTRIBUK_PUBLIC_BASE_URL=${PUBLIC_BASE_URL}"
+    -e "DISTRIBUK_BLOB_BACKEND=${BLOB_BACKEND}"
+    -e "DISTRIBUK_EMAIL_PROVIDER=${EMAIL_PROVIDER}"
+    -e "DISTRIBUK_COMPLIANCE_DEFAULT_JURISDICTION=${COMPLIANCE_JURISDICTION}"
+    -e "DISTRIBUK_COMPLIANCE_DATA_RESIDENCY_REGION=${DISTRIBUK_COMPLIANCE_DATA_RESIDENCY_REGION:-fly:${REGION}}"
 )
 
 if [[ "$BLOB_BACKEND" == "s3" && ( "$S3_PROVIDER" == "aws_s3" || "$S3_PROVIDER" == "r2_custom" ) ]]; then
     DEPLOY_ENV_ARGS+=(
-        -e "DIFUNDI_S3_REGION=${S3_REGION}"
-        -e "DIFUNDI_S3_PREFIX=${S3_PREFIX}"
-        -e "DIFUNDI_S3_FORCE_PATH_STYLE=${S3_FORCE_PATH_STYLE}"
+        -e "DISTRIBUK_S3_REGION=${S3_REGION}"
+        -e "DISTRIBUK_S3_PREFIX=${S3_PREFIX}"
+        -e "DISTRIBUK_S3_FORCE_PATH_STYLE=${S3_FORCE_PATH_STYLE}"
     )
     if [[ -n "$S3_ENDPOINT_URL" ]]; then
-        DEPLOY_ENV_ARGS+=(-e "DIFUNDI_S3_ENDPOINT_URL=${S3_ENDPOINT_URL}")
+        DEPLOY_ENV_ARGS+=(-e "DISTRIBUK_S3_ENDPOINT_URL=${S3_ENDPOINT_URL}")
     fi
 elif [[ "$BLOB_BACKEND" == "s3" && "$S3_PROVIDER" == "tigris" ]]; then
-    DEPLOY_ENV_ARGS+=(-e "DIFUNDI_S3_PREFIX=${S3_PREFIX}")
+    DEPLOY_ENV_ARGS+=(-e "DISTRIBUK_S3_PREFIX=${S3_PREFIX}")
 fi
 
-if [[ -n "${DIFUNDI_EMAIL_FROM:-}" ]]; then
-    DEPLOY_ENV_ARGS+=(-e "DIFUNDI_EMAIL_FROM=${DIFUNDI_EMAIL_FROM}")
+if [[ -n "${DISTRIBUK_EMAIL_FROM:-}" ]]; then
+    DEPLOY_ENV_ARGS+=(-e "DISTRIBUK_EMAIL_FROM=${DISTRIBUK_EMAIL_FROM}")
 fi
 
 case "$EMAIL_PROVIDER" in
     smtp)
-        DEPLOY_ENV_ARGS+=(-e "DIFUNDI_SMTP_HOST=${DIFUNDI_SMTP_HOST}")
-        if [[ -n "${DIFUNDI_SMTP_PORT:-}" ]]; then
-            DEPLOY_ENV_ARGS+=(-e "DIFUNDI_SMTP_PORT=${DIFUNDI_SMTP_PORT}")
+        DEPLOY_ENV_ARGS+=(-e "DISTRIBUK_SMTP_HOST=${DISTRIBUK_SMTP_HOST}")
+        if [[ -n "${DISTRIBUK_SMTP_PORT:-}" ]]; then
+            DEPLOY_ENV_ARGS+=(-e "DISTRIBUK_SMTP_PORT=${DISTRIBUK_SMTP_PORT}")
         fi
-        if [[ -n "${DIFUNDI_SMTP_TLS_MODE:-}" ]]; then
-            DEPLOY_ENV_ARGS+=(-e "DIFUNDI_SMTP_TLS_MODE=${DIFUNDI_SMTP_TLS_MODE}")
+        if [[ -n "${DISTRIBUK_SMTP_TLS_MODE:-}" ]]; then
+            DEPLOY_ENV_ARGS+=(-e "DISTRIBUK_SMTP_TLS_MODE=${DISTRIBUK_SMTP_TLS_MODE}")
         fi
         ;;
     mailgun)
-        DEPLOY_ENV_ARGS+=(-e "DIFUNDI_MAILGUN_DOMAIN=${DIFUNDI_MAILGUN_DOMAIN}")
-        if [[ -n "${DIFUNDI_MAILGUN_API_BASE:-}" ]]; then
-            DEPLOY_ENV_ARGS+=(-e "DIFUNDI_MAILGUN_API_BASE=${DIFUNDI_MAILGUN_API_BASE}")
+        DEPLOY_ENV_ARGS+=(-e "DISTRIBUK_MAILGUN_DOMAIN=${DISTRIBUK_MAILGUN_DOMAIN}")
+        if [[ -n "${DISTRIBUK_MAILGUN_API_BASE:-}" ]]; then
+            DEPLOY_ENV_ARGS+=(-e "DISTRIBUK_MAILGUN_API_BASE=${DISTRIBUK_MAILGUN_API_BASE}")
         fi
         ;;
     resend)
-        if [[ -n "${DIFUNDI_RESEND_API_BASE:-}" ]]; then
-            DEPLOY_ENV_ARGS+=(-e "DIFUNDI_RESEND_API_BASE=${DIFUNDI_RESEND_API_BASE}")
+        if [[ -n "${DISTRIBUK_RESEND_API_BASE:-}" ]]; then
+            DEPLOY_ENV_ARGS+=(-e "DISTRIBUK_RESEND_API_BASE=${DISTRIBUK_RESEND_API_BASE}")
         fi
         ;;
     sendgrid)
-        if [[ -n "${DIFUNDI_SENDGRID_API_BASE:-}" ]]; then
-            DEPLOY_ENV_ARGS+=(-e "DIFUNDI_SENDGRID_API_BASE=${DIFUNDI_SENDGRID_API_BASE}")
+        if [[ -n "${DISTRIBUK_SENDGRID_API_BASE:-}" ]]; then
+            DEPLOY_ENV_ARGS+=(-e "DISTRIBUK_SENDGRID_API_BASE=${DISTRIBUK_SENDGRID_API_BASE}")
         fi
         ;;
     noop) ;;
@@ -705,5 +706,5 @@ if [[ "$HEALTH_OK" != "true" ]]; then
 fi
 
 log_info "Health check PASSED: ${HEALTH_BODY}"
-log_info "Difundi is live at ${PUBLIC_BASE_URL}"
+log_info "Distribuk is live at ${PUBLIC_BASE_URL}"
 log_info "Reminder: Ensure '${PUBLIC_BASE_URL}/auth/callback' is listed as an Authorized Redirect URI in Google Cloud Console."

@@ -1,6 +1,6 @@
 /**
- * Difundi WCAG 2.2 AA/AAA Accessibility Preferences Drawer & ARIA Keyboard Navigation.
- * - Persists strictly necessary preferences in localStorage ('difundi_a11y_prefs').
+ * Distribuk WCAG 2.2 AA/AAA Accessibility Preferences Drawer & ARIA Keyboard Navigation.
+ * - Persists strictly necessary preferences in localStorage ('distribuk_a11y_prefs').
  * - Applies HTML dataset attributes on <html>:
  *     data-contrast="default" | "high"
  *     data-font-scale="100" | "112" | "125" | "150"
@@ -21,7 +21,7 @@ import {
   setBackgroundInert,
 } from './utils.js';
 
-const STORAGE_KEY = 'difundi_a11y_prefs';
+const STORAGE_KEY = 'distribuk_a11y_prefs';
 const VALID_SCALES = ['100', '112', '125', '150'];
 
 const DEFAULT_PREFS = Object.freeze({

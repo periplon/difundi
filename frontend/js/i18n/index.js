@@ -1,8 +1,8 @@
 /**
- * Difundi Multi-Locale i18n Engine (EN, ES, FR, DE, JA, AR RTL).
+ * Distribuk Multi-Locale i18n Engine (EN, ES, FR, DE, JA, AR RTL).
  * - Zero external dependencies, zero innerHTML, strict CSP compliant.
- * - Tracks missing keys in window.__difundiMissingI18nKeys (asserted empty in E2E).
- * - Updates <html lang dir>, localStorage ('difundi_locale'), cookie ('difundi_locale'),
+ * - Tracks missing keys in window.__distribukMissingI18nKeys (asserted empty in E2E).
+ * - Updates <html lang dir>, localStorage ('distribuk_locale'), cookie ('distribuk_locale'),
  *   document.title, skip links, and announces changes via #sr-announcer.
  */
 
@@ -24,13 +24,13 @@ export const SUPPORTED_LOCALES = [
 
 const CATALOGS = { en, es, fr, de, ja, ar };
 const LOCALE_MAP = new Map(SUPPORTED_LOCALES.map((loc) => [loc.code, loc]));
-const STORAGE_KEY = 'difundi_locale';
+const STORAGE_KEY = 'distribuk_locale';
 
 let currentLocale = 'en';
 const listeners = new Set();
 
-if (typeof window !== 'undefined' && !Array.isArray(window.__difundiMissingI18nKeys)) {
-  window.__difundiMissingI18nKeys = [];
+if (typeof window !== 'undefined' && !Array.isArray(window.__distribukMissingI18nKeys)) {
+  window.__distribukMissingI18nKeys = [];
 }
 
 /**
@@ -109,14 +109,14 @@ export function t(key, vars = null) {
   let template = Object.prototype.hasOwnProperty.call(catalog, key) ? catalog[key] : undefined;
 
   if (template === undefined) {
-    if (typeof window !== 'undefined' && Array.isArray(window.__difundiMissingI18nKeys)) {
+    if (typeof window !== 'undefined' && Array.isArray(window.__distribukMissingI18nKeys)) {
       const tag = `${currentLocale}:${key}`;
-      if (!window.__difundiMissingI18nKeys.includes(tag)) {
-        window.__difundiMissingI18nKeys.push(tag);
+      if (!window.__distribukMissingI18nKeys.includes(tag)) {
+        window.__distribukMissingI18nKeys.push(tag);
       }
     }
     if (typeof console !== 'undefined' && typeof console.warn === 'function') {
-      console.warn(`[difundi:i18n] Missing translation key "${key}" for locale "${currentLocale}"`);
+      console.warn(`[distribuk:i18n] Missing translation key "${key}" for locale "${currentLocale}"`);
     }
     template = Object.prototype.hasOwnProperty.call(en, key) ? en[key] : key;
   }
@@ -186,7 +186,7 @@ export function initLocale({ serverLocale = null, userPreferredLocale = null } =
 }
 
 /**
- * Switches locale, persists to localStorage + difundi_locale cookie, updates <html lang dir>,
+ * Switches locale, persists to localStorage + distribuk_locale cookie, updates <html lang dir>,
  * announces via aria-live="polite", and notifies all subscribed views to re-render.
  */
 export function setLocale(code, { persist = true, announceChange = true } = {}) {

@@ -1,15 +1,15 @@
 /**
- * Difundi Arabic (ar) Locale Dictionary (RTL).
+ * Distribuk Arabic (ar) Locale Dictionary (RTL).
  */
 export const ar = {
   // Document & Skip Links
-  'meta.title': 'Difundi — مشاركة آمنة للأصول بتشفير ما بعد الكم',
+  'meta.title': 'Distribuk — مشاركة آمنة للأصول بتشفير ما بعد الكم',
   'skip.main': 'تخطي إلى المحتوى الرئيسي',
   'skip.footer': 'تخطي إلى التذييل القانوني وإمكانية الوصول',
-  'boot.loading': 'جارٍ تهيئة جلسة Difundi الآمنة…',
+  'boot.loading': 'جارٍ تهيئة جلسة Distribuk الآمنة…',
 
   // Common UI & Controls
-  'common.brandName': 'Difundi',
+  'common.brandName': 'Distribuk',
   'common.language': 'اللغة',
   'common.accessibility': 'إمكانية الوصول',
   'common.a11yShort': 'وصول',
@@ -42,7 +42,7 @@ export const ar = {
   'common.signOut': 'تسجيل الخروج',
   'common.signedOutToast': 'تم تسجيل الخروج بأمان',
   'common.signOutFailed': 'فشل تسجيل الخروج',
-  'common.homeAria': 'الصفحة الرئيسية لـ Difundi',
+  'common.homeAria': 'الصفحة الرئيسية لـ Distribuk',
   'common.goHome': 'الانتقال إلى الصفحة الرئيسية',
   'common.myVault': 'خزنتي',
   'common.goToMyVault': 'الانتقال إلى خزنتي',
@@ -92,12 +92,12 @@ export const ar = {
   'landing.brandTag': 'خزنة أصول ما بعد الكم',
   'landing.eyebrow': 'NIST FIPS 203 و FIPS 204 · معمارية بدون قواعد بيانات',
   'landing.h1': 'شارك الملفات الحساسة بتحكم بمستوى الخزائن وضمان تشفير ما بعد الكم.',
-  'landing.lead': 'يشفّر Difundi كل ملف وسجل بيانات وصفية عند التخزين بتشفير هجين مقاوم للحوسبة الكمية، ويفرض سياسات الوصول والانتهاء بشكل ذري، ويوقّع كل حدث تدقيق باستخدام ML-DSA-65.',
+  'landing.lead': 'يشفّر Distribuk كل ملف وسجل بيانات وصفية عند التخزين بتشفير هجين مقاوم للحوسبة الكمية، ويفرض سياسات الوصول والانتهاء بشكل ذري، ويوقّع كل حدث تدقيق باستخدام ML-DSA-65.',
   'landing.specAtRest': 'تشفير التخزين: {value}',
   'landing.specAuditSig': 'توقيع التدقيق: {value}',
   'landing.specMaxAsset': 'أقصى حجم ملف: {value}',
   'landing.specBackend': 'التخزين: {value}',
-  'landing.signInTitle': 'تسجيل الدخول إلى Difundi',
+  'landing.signInTitle': 'تسجيل الدخول إلى Distribuk',
   'landing.signInSub': 'سجّل الدخول بحساب Google عبر OAuth2 + PKCE (S256) لإدارة الملفات المشفرة والمشاركات وإثباتات التدقيق.',
   'landing.continueGoogle': 'المتابعة باستخدام Google',
   'landing.guarantee1': 'ملفات تعريف جلسة مشفرة HttpOnly و SameSite=Lax',
@@ -426,7 +426,7 @@ export const ar = {
   'security.maxAssetGroup': 'أقصى حجم مجموعة',
   'security.defaultUserQuota': 'حصة المستخدم الافتراضية',
   'security.postureTitle': 'الحالة التشفيرية والتشغيلية',
-  'security.postureSub': 'القدرات المباشرة التي يبلغ عنها خادم Rust لـ Difundi (/api/health).',
+  'security.postureSub': 'القدرات المباشرة التي يبلغ عنها خادم Rust لـ Distribuk (/api/health).',
   'security.statusBadge': 'الحالة: {status}',
   'security.postureKemLabel': 'تغليف المفاتيح (عند التخزين)',
   'security.postureKemSub': 'هجين NIST FIPS 203 + X25519 + AES-256-GCM',
@@ -581,7 +581,7 @@ export const ar = {
   // Cookie Consent Platform (Zero Dark Patterns) & GPC
   'consent.bannerAria': 'تفضيلات ملفات الارتباط والخصوصية',
   'consent.bannerTitle': 'خيارات الخصوصية وملفات الارتباط',
-  'consent.bannerBody': 'يستخدم Difundi ملفات ارتباط ضرورية فقط لتشغيل جلستك المشفرة وصفر أدوات تتبع أو إعلانات لطرف ثالث. الخيارات غير الضرورية معطّلة افتراضيًا.',
+  'consent.bannerBody': 'يستخدم Distribuk ملفات ارتباط ضرورية فقط لتشغيل جلستك المشفرة وصفر أدوات تتبع أو إعلانات لطرف ثالث. الخيارات غير الضرورية معطّلة افتراضيًا.',
   'consent.rejectAll': 'رفض جميع غير الضرورية',
   'consent.acceptAll': 'قبول الكل',
   'consent.customize': 'تخصيص التفضيلات',
@@ -627,7 +627,7 @@ export const ar = {
 
   // Legal Footer & Legal Center
   'footer.aria': 'التذييل القانوني والخصوصية وإمكانية الوصول',
-  'footer.versionInfo': 'Difundi v{version} · خزنة مشفرة بدون قاعدة بيانات',
+  'footer.versionInfo': 'Distribuk v{version} · خزنة مشفرة بدون قاعدة بيانات',
   'footer.privacy': 'سياسة الخصوصية',
   'footer.terms': 'شروط الخدمة',
   'footer.cookies': 'سياسة ملفات الارتباط',
@@ -668,13 +668,13 @@ export const ar = {
   'legal.runtimeAudit': 'توقيعات التدقيق',
   'legal.runtimeDb': 'محرك قاعدة البيانات',
   'legal.runtimeTrackers': 'متتبعات الأطراف الثالثة',
-  'legal.ccpaBanner': 'لا يبيع Difundi ولا يشارك المعلومات الشخصية لأغراض الإعلان السلوكي، ويحترم تلقائيًا إشارات Global Privacy Control (Sec-GPC: 1).',
+  'legal.ccpaBanner': 'لا يبيع Distribuk ولا يشارك المعلومات الشخصية لأغراض الإعلان السلوكي، ويحترم تلقائيًا إشارات Global Privacy Control (Sec-GPC: 1).',
 
   // Abuse Reporting (EU DSA Art. 16 / DMCA)
   'abuse.modalTitle': 'الإبلاغ عن محتوى غير قانوني أو إساءة (EU DSA Art. 16)',
   'abuse.modalSubtitle': 'قدّم بلاغًا عن محتوى غير قانوني أو انتهاك حقوق نشر أو خصوصية أو برمجيات خبيثة.',
   'abuse.targetLabel': 'رابط المشاركة المستهدف أو الرمز',
-  'abuse.targetPlaceholder': 'https://difundi.example/s/… أو رمز المشاركة',
+  'abuse.targetPlaceholder': 'https://distribuk.example/s/… أو رمز المشاركة',
   'abuse.categoryLabel': 'فئة المخالفة',
   'abuse.cat.illegal_content': 'محتوى غير قانوني (EU DSA Art. 16)',
   'abuse.cat.copyright': 'حقوق النشر / الملكية الفكرية (DMCA)',
@@ -779,7 +779,7 @@ export const ar = {
 
   // Fly.io Self-Host Deployment Wizard
   'deploy.buttonLabel': 'نشر على Fly.io',
-  'deploy.modalTitle': 'نشر Difundi على Fly.io',
+  'deploy.modalTitle': 'نشر Distribuk على Fly.io',
   'deploy.modalSubtitle': 'أنشئ ملف fly.toml محصّنًا للإنتاج ورابط OAuth2 وقائمة الأسرار وأوامر سطر الأوامر بدون قاعدة بيانات.',
   'deploy.loadingDefaults': 'جارٍ تحميل إعدادات Fly.io الافتراضية…',
   'deploy.loadDefaultsFailed': 'تعذر تحميل إعدادات Fly.io الافتراضية من الخادم.',
@@ -787,7 +787,7 @@ export const ar = {
   'deploy.planFailed': 'تعذر إنشاء خطة النشر على Fly.io.',
   'deploy.sectionApp': '1. التطبيق والمنطقة ووحدة التخزين المشفرة',
   'deploy.appNameLabel': 'اسم التطبيق على Fly.io',
-  'deploy.appNamePlaceholder': 'difundi-vault',
+  'deploy.appNamePlaceholder': 'distribuk-vault',
   'deploy.appNameHint': 'من 3 إلى 63 حرفًا إنجليزيًا صغيرًا أو أرقامًا أو شرطات مفردة.',
   'deploy.regionLabel': 'المنطقة الأساسية',
   'deploy.volumeLabel': 'حجم وحدة التخزين المشفرة (GB)',
@@ -820,13 +820,13 @@ export const ar = {
   'deploy.s3.custom_s3': 'S3 مخصص (MinIO / Backblaze B2 / Scaleway)',
   'deploy.s3TigrisNotice': 'تنفيذ «fly storage create --app {app}» يهيّئ تلقائيًا حاوية Tigris ويحقن BUCKET_NAME و AWS_ENDPOINT_URL_S3 و AWS_ACCESS_KEY_ID و AWS_SECRET_ACCESS_KEY كأسرار في Fly.',
   'deploy.s3BucketLabel': 'اسم حاوية S3',
-  'deploy.s3BucketPlaceholder': 'my-difundi-blobs',
+  'deploy.s3BucketPlaceholder': 'distribuk-prod-blobs',
   'deploy.s3RegionLabel': 'منطقة S3',
   'deploy.s3RegionPlaceholder': 'us-east-1 أو auto',
   'deploy.s3EndpointLabel': 'رابط نقطة نهاية S3 مخصصة (https://)',
   'deploy.s3EndpointPlaceholder': 'https://<account-id>.r2.cloudflarestorage.com',
   'deploy.s3PrefixLabel': 'بادئة مفاتيح الكائنات',
-  'deploy.s3PrefixPlaceholder': 'difundi/',
+  'deploy.s3PrefixPlaceholder': 'distribuk/',
   'deploy.s3PathStyleLabel': 'فرض عنونة Path-Style',
   'deploy.s3PathStyleDesc': 'فعّل هذا الخيار لـ MinIO أو نقاط S3 التي لا تدعم النطاقات الفرعية الافتراضية.',
   'deploy.generateBtn': 'إنشاء خطة Fly.io',
@@ -863,7 +863,7 @@ export const ar = {
 
   // Dashboard Quota & Security Card
   'deploy.securityCardTitle': 'النشر على Fly.io (استضافة ذاتية)',
-  'deploy.securityCardSub': 'أطلق خزنة Difundi الخاصة بك بدون قاعدة بيانات على وحدة تخزين Fly.io مشفرة مع دعم اختياري لـ Fly.io Tigris و AWS S3 و Cloudflare R2 أو S3 مخصص.',
+  'deploy.securityCardSub': 'أطلق خزنة Distribuk الخاصة بك بدون قاعدة بيانات على وحدة تخزين Fly.io مشفرة مع دعم اختياري لـ Fly.io Tigris و AWS S3 و Cloudflare R2 أو S3 مخصص.',
   'deploy.securityCardBadge': 'بدون قاعدة بيانات · Fly Volume + S3/Tigris',
 
   // Secret Checklist Keys
@@ -883,7 +883,7 @@ export const ar = {
   'deploy.secret.s3_bucket.obtain': 'استخدم اسم الحاوية المنشأة في AWS S3 أو Cloudflare R2 أو MinIO أو مزوّد S3.',
   'deploy.secret.s3_access_key.desc': 'معرف مفتاح الوصول المخصص لحاوية S3 المستهدفة.',
   'deploy.secret.s3_access_key.obtain': 'أنشئ رمز IAM / R2 بأقل صلاحيات (PutObject و GetObject و DeleteObject و HeadObject).',
-  'deploy.secret.s3_secret_key.desc': 'مفتاح الوصول السري المرتبط بـ DIFUNDI_S3_ACCESS_KEY_ID.',
+  'deploy.secret.s3_secret_key.desc': 'مفتاح الوصول السري المرتبط بـ DISTRIBUK_S3_ACCESS_KEY_ID.',
   'deploy.secret.s3_secret_key.obtain': 'انسخ المفتاح السري الذي أُنشئ مع معرف مفتاح S3 / R2.',
   'deploy.secret.s3_session_token.desc': 'رمز جلسة AWS STS مؤقت اختياري.',
   'deploy.secret.s3_session_token.obtain': 'مطلوب فقط عند المصادقة ببيانات STS قصيرة الأجل.',

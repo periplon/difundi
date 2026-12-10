@@ -1,5 +1,5 @@
 /**
- * Difundi "Deploy to Fly.io" Button & Interactive Deployment Wizard Modal.
+ * Distribuk "Deploy to Fly.io" Button & Interactive Deployment Wizard Modal.
  * - Wired to GET /api/deploy/fly/defaults and POST /api/deploy/fly/plan.
  * - First-class S3 support: Fly.io Tigris, Amazon S3, Cloudflare R2, Custom S3.
  * - Strictly zero innerHTML, zero inline scripts/handlers, 6-locale i18n, RTL-safe.
@@ -20,7 +20,7 @@ import {
 } from './utils.js';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
-const DEFAULT_GH_WORKFLOW_URL = 'https://github.com/periplon/difundi/actions/workflows/fly-deploy.yml';
+const DEFAULT_GH_WORKFLOW_URL = 'https://github.com/periplon/distribuk/actions/workflows/fly-deploy.yml';
 
 const FALLBACK_REGIONS = [
   { code: 'ams', display_name: 'Amsterdam, Netherlands', suggested_jurisdiction: 'eu_eea' },
@@ -213,7 +213,7 @@ async function loadAndMountWizard(host, footer) {
     minlength: '3',
     maxlength: '63',
     placeholder: t('deploy.appNamePlaceholder'),
-    value: defaults?.default_app_name || 'difundi-vault',
+    value: defaults?.default_app_name || 'distribuk-vault',
   });
 
   const regionSelect = el(
@@ -360,7 +360,7 @@ async function loadAndMountWizard(host, footer) {
     className: 'input mono bidi-ltr',
     maxlength: '128',
     placeholder: t('deploy.s3PrefixPlaceholder'),
-    value: 'difundi/',
+    value: 'distribuk/',
   });
 
   const s3PathStyleInput = el('input', {
@@ -444,7 +444,7 @@ async function loadAndMountWizard(host, footer) {
     const isTigris = provider === 'tigris';
     const requiresEndpoint = provider === 'cloudflare_r2' || provider === 'custom_s3';
 
-    const currentApp = appNameInput.value.trim() || 'difundi-vault';
+    const currentApp = appNameInput.value.trim() || 'distribuk-vault';
     tigrisNoticeText.textContent = t('deploy.s3TigrisNotice', { app: currentApp });
     tigrisNotice.hidden = !isTigris;
     s3ManualGrid.hidden = isTigris;
@@ -463,7 +463,7 @@ async function loadAndMountWizard(host, footer) {
   blobBackendSelect.addEventListener('change', syncS3Visibility);
   s3ProviderSelect.addEventListener('change', syncS3Visibility);
   appNameInput.addEventListener('input', () => {
-    const currentApp = appNameInput.value.trim() || 'difundi-vault';
+    const currentApp = appNameInput.value.trim() || 'distribuk-vault';
     tigrisNoticeText.textContent = t('deploy.s3TigrisNotice', { app: currentApp });
   });
   syncS3Visibility();
@@ -502,7 +502,7 @@ async function loadAndMountWizard(host, footer) {
 
     if (isS3) {
       payload.s3_provider = provider;
-      payload.s3_prefix = s3PrefixInput.value.trim() || 'difundi/';
+      payload.s3_prefix = s3PrefixInput.value.trim() || 'distribuk/';
       if (!isTigris) {
         payload.s3_bucket = s3BucketInput.value.trim() || null;
         payload.s3_region = s3RegionInput.value.trim() || null;

@@ -1,7 +1,7 @@
-# Difundi — Internationalization, Accessibility & Multi-Country Regulatory Compliance Specification
+# Distribuk — Internationalization, Accessibility & Multi-Country Regulatory Compliance Specification
 
 > **Status:** Authoritative Engineering Specification (v1.0)
-> **Scope:** Extends [ARCHITECTURE.md](./ARCHITECTURE.md) across all 8 workspace crates (`difundi-domain`, `difundi-application`, `difundi-crypto`, `difundi-storage`, `difundi-email`, `difundi-auth`, `difundi-web`, `difundi-server`), `frontend/`, `verus/`, and `e2e/` while preserving **Strict Hexagonal Architecture**, **Zero Database Dependencies**, **Post-Quantum Encryption at Rest**, and **ML-DSA-65 Tamper-Evident Audit Integrity**.
+> **Scope:** Extends [ARCHITECTURE.md](./ARCHITECTURE.md) across all 8 workspace crates (`distribuk-domain`, `distribuk-application`, `distribuk-crypto`, `distribuk-storage`, `distribuk-email`, `distribuk-auth`, `distribuk-web`, `distribuk-server`), `frontend/`, `verus/`, and `e2e/` while preserving **Strict Hexagonal Architecture**, **Zero Database Dependencies**, **Post-Quantum Encryption at Rest**, and **ML-DSA-65 Tamper-Evident Audit Integrity**.
 
 ---
 
@@ -19,13 +19,13 @@
 4. **Audit Chain Integrity During DSAR Erasure**
    - GDPR Art. 17 account erasure deletes all user PII files, blobs, assets, groups, shares, quota overrides, and sessions, **without rewriting or truncating historical audit files**. Instead, a cryptographically linked `PersonalDataErased` entry is appended so `AuditLogPort::verify_chain()` remains **100% valid** (GDPR Art. 17(3)(b) & (e) security-integrity basis).
 5. **Hexagonal Purity & Determinism**
-   - All locale parsing, jurisdiction resolution rules, consent evaluation, retention ceiling math, and DSAR validation live as pure, deterministic functions in `difundi-domain` with zero IO, zero `Utc::now()`, and formalizable invariants for Verus.
+   - All locale parsing, jurisdiction resolution rules, consent evaluation, retention ceiling math, and DSAR validation live as pure, deterministic functions in `distribuk-domain` with zero IO, zero `Utc::now()`, and formalizable invariants for Verus.
 
 ---
 
 ## 2. Internationalization (i18n) & Localization Architecture
 
-### 2.1 `Locale` & `TextDirection` (`crates/difundi-domain/src/i18n.rs`)
+### 2.1 `Locale` & `TextDirection` (`crates/distribuk-domain/src/i18n.rs`)
 
 ```rust
 /// Writing direction for UI layout and HTML email rendering.
@@ -45,7 +45,7 @@ impl TextDirection {
     }
 }
 
-/// Officially supported Difundi UI, legal metadata, and email locales.
+/// Officially supported Distribuk UI, legal metadata, and email locales.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Locale {
@@ -78,19 +78,19 @@ pub enum Locale {
 
 ### 2.2 Deterministic Locale Negotiation Order
 
-Resolved per request by pure helper `Locale::negotiate(query_lang, user_preferred, cookie_lang, accept_language, configured_default) -> Locale` (exposed via Axum extractor `ResolvedLocale` in `difundi-web`):
+Resolved per request by pure helper `Locale::negotiate(query_lang, user_preferred, cookie_lang, accept_language, configured_default) -> Locale` (exposed via Axum extractor `ResolvedLocale` in `distribuk-web`):
 
 | Priority | Source | Validation / Notes |
 |---|---|---|
 | **1 (Highest)** | Explicit `?lang=` query parameter | Parsed via `Locale::parse`. Ignored if unsupported. |
 | **2** | Authenticated user's encrypted `User.preferred_locale` | Persisted inside `{data_dir}/users/{user_id}.user.enc` (`Option<Locale>`). |
-| **3** | `difundi_locale` strictly-necessary preference cookie | Parsed via `Locale::parse`. Set when visitor selects a language in the UI switcher. |
+| **3** | `distribuk_locale` strictly-necessary preference cookie | Parsed via `Locale::parse`. Set when visitor selects a language in the UI switcher. |
 | **4** | `Accept-Language` HTTP request header | Parsed via `Locale::from_accept_language`. |
 | **5 (Fallback)** | Configured default `compliance.default_locale` | Defaults to `Locale::En` (`"en"`). |
 
 Every compliance/legal response echoes `Content-Language: {locale.as_str()}` and `Vary: Accept-Language, Cookie, Sec-GPC`.
 
-### 2.3 Backward-Compatible `User` Entity Extensions (`crates/difundi-domain/src/entities.rs`)
+### 2.3 Backward-Compatible `User` Entity Extensions (`crates/distribuk-domain/src/entities.rs`)
 
 All newly added fields carry `#[serde(default)]` so existing PQ-encrypted `{user_id}.user.enc` files deserialize seamlessly without migration:
 
@@ -109,7 +109,7 @@ pub struct User {
     #[serde(default)]
     pub preferred_locale: Option<Locale>,
     #[serde(default)]
-    pub marketing_opt_in: bool, // Always false; Difundi performs zero marketing
+    pub marketing_opt_in: bool, // Always false; Distribuk performs zero marketing
     #[serde(default)]
     pub terms_accepted_version: Option<u32>,
     #[serde(default)]
@@ -119,9 +119,9 @@ pub struct User {
 }
 ```
 
-### 2.4 Localized Email Templates (`difundi-application/src/email_templates.rs`)
+### 2.4 Localized Email Templates (`distribuk-application/src/email_templates.rs`)
 
-Extend `EmailCategory` in `crates/difundi-domain/src/email.rs`:
+Extend `EmailCategory` in `crates/distribuk-domain/src/email.rs`:
 
 ```rust
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -146,21 +146,21 @@ pub enum EmailCategory {
 
 | Template Builder | `EmailCategory` | Required Parameters | Localized Subject Prefix (`en` / `es` / `fr` / `de` / `ja` / `ar`) |
 |---|---|---|---|
-| `build_share_invite_email` | `ShareInvite` | `locale, recipient, owner_name, owner_email, share_title, share_url, expiration_policy, requires_passphrase` | `en`: `shared "{title}" with you` / `es`: `compartió "{title}" contigo` / `fr`: `a partagé « {title} » avec vous` / `de`: `hat „{title}“ mit Ihnen geteilt` / `ja`: `「{title}」を共有しました` / `ar`: `شارك "{title}" معك عبر Difundi` |
-| `build_download_receipt_email` | `DownloadReceipt` | `locale, owner_email, resource_name, downloader_label, downloaded_at, total_downloads, max_downloads` | `en`: `Difundi download receipt:` / `es`: `Recibo de descarga de Difundi:` / `fr`: `Accusé de téléchargement Difundi :` / `de`: `Difundi-Download-Bestätigung:` / `ja`: `Difundi ダウンロード通知:` / `ar`: `إشعار تنزيل من Difundi:` |
-| `build_share_expired_email` | `ShareExpiredAlert` | `locale, owner_email, share_title, reason, expired_at` | `en`: `Difundi share expired:` / `es`: `Enlace de Difundi caducado:` / `fr`: `Partage Difundi expiré :` / `de`: `Difundi-Freigabe abgelaufen:` / `ja`: `Difundi 共有リンクの有効期限切れ:` / `ar`: `انتهت صلاحية مشاركة Difundi:` |
+| `build_share_invite_email` | `ShareInvite` | `locale, recipient, owner_name, owner_email, share_title, share_url, expiration_policy, requires_passphrase` | `en`: `shared "{title}" with you` / `es`: `compartió "{title}" contigo` / `fr`: `a partagé « {title} » avec vous` / `de`: `hat „{title}“ mit Ihnen geteilt` / `ja`: `「{title}」を共有しました` / `ar`: `شارك "{title}" معك عبر Distribuk` |
+| `build_download_receipt_email` | `DownloadReceipt` | `locale, owner_email, resource_name, downloader_label, downloaded_at, total_downloads, max_downloads` | `en`: `Distribuk download receipt:` / `es`: `Recibo de descarga de Distribuk:` / `fr`: `Accusé de téléchargement Distribuk :` / `de`: `Distribuk-Download-Bestätigung:` / `ja`: `Distribuk ダウンロード通知:` / `ar`: `إشعار تنزيل من Distribuk:` |
+| `build_share_expired_email` | `ShareExpiredAlert` | `locale, owner_email, share_title, reason, expired_at` | `en`: `Distribuk share expired:` / `es`: `Enlace de Distribuk caducado:` / `fr`: `Partage Distribuk expiré :` / `de`: `Distribuk-Freigabe abgelaufen:` / `ja`: `Distribuk 共有リンクの有効期限切れ:` / `ar`: `انتهت صلاحية مشاركة Distribuk:` |
 | `build_unauthorized_access_email` | `UnauthorizedAccessAlert` | `locale, owner_email, share_title, reason, actor_label, occurred_at` | `en`: `Security alert: Unauthorized access attempt` / `es`: `Alerta de seguridad: Intento de acceso no autorizado` / `fr`: `Alerte de sécurité : Tentative d'accès non autorisé` / `de`: `Sicherheitswarnung: Unbefugter Zugriffsversuch` / `ja`: `セキュリティ警告: 不正アクセス試行` / `ar`: `تنبيه أمني: محاولة وصول غير مصرح بها` |
-| `build_personal_data_exported_email` | `PersonalDataExportedNotice` | `locale, user_email, display_name, exported_at, request_ip_hash, export_sha256` | `en`: `Your Difundi personal data export is ready` / `es`: `Confirmación de exportación de tus datos personales en Difundi` / `fr`: `Confirmation d'export de vos données personnelles Difundi` / `de`: `Bestätigung Ihres Difundi-Datenexports` / `ja`: `Difundi 個人データエクスポート完了のお知らせ` / `ar`: `تأكيد تصدير بياناتك الشخصية في Difundi` |
-| `build_account_erased_email` | `AccountErasedNotice` | `locale, user_email, display_name, erased_at, erased_assets, erased_groups, erased_shares` | `en`: `Your Difundi account and personal data have been erased` / `es`: `Tu cuenta y datos personales de Difundi han sido eliminados` / `fr`: `Votre compte et vos données personnelles Difundi ont été effacés` / `de`: `Ihr Difundi-Konto und Ihre personenbezogenen Daten wurden gelöscht` / `ja`: `Difundi アカウントおよび個人データの削除完了` / `ar`: `تم محو حسابك وبياناتك الشخصية في Difundi` |
-| `build_abuse_report_receipt_email` | `AbuseReportReceipt` | `locale, reporter_email, report_id, category, received_at` | `en`: `Difundi notice received (Ref: {id})` / `es`: `Aviso recibido en Difundi (Ref.: {id})` / `fr`: `Signalement reçu par Difundi (Réf. : {id})` / `de`: `Difundi-Meldung eingegangen (Ref.: {id})` / `ja`: `Difundi 通報受付確認（受付番号: {id}）` / `ar`: `تم استلام بلاغك في Difundi (المرجع: {id})` |
+| `build_personal_data_exported_email` | `PersonalDataExportedNotice` | `locale, user_email, display_name, exported_at, request_ip_hash, export_sha256` | `en`: `Your Distribuk personal data export is ready` / `es`: `Confirmación de exportación de tus datos personales en Distribuk` / `fr`: `Confirmation d'export de vos données personnelles Distribuk` / `de`: `Bestätigung Ihres Distribuk-Datenexports` / `ja`: `Distribuk 個人データエクスポート完了のお知らせ` / `ar`: `تأكيد تصدير بياناتك الشخصية في Distribuk` |
+| `build_account_erased_email` | `AccountErasedNotice` | `locale, user_email, display_name, erased_at, erased_assets, erased_groups, erased_shares` | `en`: `Your Distribuk account and personal data have been erased` / `es`: `Tu cuenta y datos personales de Distribuk han sido eliminados` / `fr`: `Votre compte et vos données personnelles Distribuk ont été effacés` / `de`: `Ihr Distribuk-Konto und Ihre personenbezogenen Daten wurden gelöscht` / `ja`: `Distribuk アカウントおよび個人データの削除完了` / `ar`: `تم محو حسابك وبياناتك الشخصية في Distribuk` |
+| `build_abuse_report_receipt_email` | `AbuseReportReceipt` | `locale, reporter_email, report_id, category, received_at` | `en`: `Distribuk notice received (Ref: {id})` / `es`: `Aviso recibido en Distribuk (Ref.: {id})` / `fr`: `Signalement reçu par Distribuk (Réf. : {id})` / `de`: `Distribuk-Meldung eingegangen (Ref.: {id})` / `ja`: `Distribuk 通報受付確認（受付番号: {id}）` / `ar`: `تم استلام بلاغك في Distribuk (المرجع: {id})` |
 
-> **Unit test gate:** `difundi-application` MUST include a parameterized test over `Locale::ALL` × all 7 email builders asserting non-empty `subject`, `text_body`, `html_body`, proper `lang="..."` and `dir="rtl"` (for `Ar`) / `dir="ltr"` (for others), HTML escaping of `<script>`, and distinct localized strings per locale.
+> **Unit test gate:** `distribuk-application` MUST include a parameterized test over `Locale::ALL` × all 7 email builders asserting non-empty `subject`, `text_body`, `html_body`, proper `lang="..."` and `dir="rtl"` (for `Ar`) / `dir="ltr"` (for others), HTML escaping of `<script>`, and distinct localized strings per locale.
 
 ---
 
 ## 3. Multi-Country Regulatory Profiles (`ComplianceJurisdiction`)
 
-### 3.1 `ComplianceJurisdiction` Enum (`crates/difundi-domain/src/compliance.rs`)
+### 3.1 `ComplianceJurisdiction` Enum (`crates/distribuk-domain/src/compliance.rs`)
 
 ```rust
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default, Serialize, Deserialize)]
@@ -200,14 +200,14 @@ Pure mapping from ISO 3166-1 alpha-2 country codes (case-insensitive):
 
 ### 3.3 Jurisdiction Resolution Order (Anti-Spoofing Enforced)
 
-Resolved in `difundi-web` by extractor `ResolvedJurisdiction`:
+Resolved in `distribuk-web` by extractor `ResolvedJurisdiction`:
 
 1. **Trusted-Proxy Country Header (ONLY when direct peer IP matches `server.trusted_proxies`)**:
-   - Inspects direct TCP peer IP (`ConnectInfo<SocketAddr>`) via existing `difundi_web::extractors::is_trusted_proxy(peer_ip, &state.trusted_proxies)`.
+   - Inspects direct TCP peer IP (`ConnectInfo<SocketAddr>`) via existing `distribuk_web::extractors::is_trusted_proxy(peer_ip, &state.trusted_proxies)`.
    - **If and only if trusted**, reads `CF-IPCountry` first, then `X-Country-Code`, and resolves via `ComplianceJurisdiction::from_country_code`.
    - If the direct peer IP is **not** in `server.trusted_proxies` (including when `trusted_proxies` is empty), both headers are **completely ignored** so untrusted clients cannot spoof jurisdiction headers to downgrade privacy protections.
 2. **Optional Visitor / User Override**:
-   - Query param `?jurisdiction=` (validated by `ComplianceJurisdiction::parse`), else `difundi_jurisdiction` cookie (validated by `ComplianceJurisdiction::parse`).
+   - Query param `?jurisdiction=` (validated by `ComplianceJurisdiction::parse`), else `distribuk_jurisdiction` cookie (validated by `ComplianceJurisdiction::parse`).
 3. **Configured Default**:
    - `compliance.default_jurisdiction` (defaults to `ComplianceJurisdiction::GlobalStrict`).
 
@@ -250,13 +250,13 @@ pub struct JurisdictionRules {
 | `Ca` | `true` | `false` | `false` | `false` | `true` | `14` | `30` | `true` | PIPEDA, Quebec Law 25 |
 | `GlobalStrict` | `true` | `true` | `true` | `true` | `true` | `16` | `15` | `true` | Strictest Superset (GDPR, UK GDPR, CCPA/CPRA, LGPD, APPI, FADP, PIPEDA/Law 25, DSA, EAA) |
 
-> Note: Difundi **honors `Sec-GPC: 1` globally** across ALL 8 jurisdictions regardless of whether a local statute requires it.
+> Note: Distribuk **honors `Sec-GPC: 1` globally** across ALL 8 jurisdictions regardless of whether a local statute requires it.
 
 ---
 
 ## 4. Cookie & Consent Management Platform (CMP)
 
-### 4.1 Domain Entities (`crates/difundi-domain/src/compliance.rs`)
+### 4.1 Domain Entities (`crates/distribuk-domain/src/compliance.rs`)
 
 ```rust
 /// Strongly typed UUID wrapper for persisted consent proofs.
@@ -341,16 +341,16 @@ Disclosed dynamically by `GET /api/compliance/config` (`cookie_catalog`) and `/a
 
 | Name | Storage | Category | Attributes | Max-Age | Purpose & Legal Basis |
 |---|---|---|---|---|---|
-| `difundi_session` | Cookie | `necessary` | `HttpOnly; SameSite=Lax; Path=/` (+ `Secure` on HTTPS) | `session_ttl_secs` (default 24h) | Authenticated OAuth2 session identifier. Strictly necessary (TDDDG §25(2) Nr. 2 / ePrivacy Art. 5(3) / PECR Reg. 6(4)). |
-| `difundi_consent_id` | Cookie | `necessary` | `HttpOnly; SameSite=Lax; Path=/` (+ `Secure` on HTTPS) | `31536000` (365 days) | Opaque UUID linking visitor to their encrypted `ConsentRecord` proof. Strictly necessary to remember privacy choice. |
-| `difundi_locale` | Cookie | `necessary` | `SameSite=Lax; Path=/` (+ `Secure` on HTTPS) | `31536000` (365 days) | Visitor-selected UI language (`en\|es\|fr\|de\|ja\|ar`). Strictly necessary user-requested interface preference. |
-| `difundi_a11y_prefs` | Cookie / `localStorage` | `necessary` | `SameSite=Lax; Path=/` (+ `Secure` on HTTPS) | `31536000` (365 days) | Accessibility Drawer settings (contrast, font scale, reduced motion, dyslexia spacing). Strictly necessary for EAA / WCAG 2.2 accessibility. |
-| `difundi_ui_prefs` | `localStorage` | `preferences` | Client-only JSON (never sent to server) | Persistent until cleared/withdrawn | Optional non-essential UI convenience state (e.g., last dashboard tab, table sort order). **Cleared immediately** on withdrawal or `Sec-GPC: 1`. |
-| `difundi_diag_opt_in` | In-memory flag | `diagnostics` | Never stored third-party | Session only | Enables optional first-party client error reporting to operator logs. **Always disabled** when `Sec-GPC: 1` or not consented. |
+| `distribuk_session` | Cookie | `necessary` | `HttpOnly; SameSite=Lax; Path=/` (+ `Secure` on HTTPS) | `session_ttl_secs` (default 24h) | Authenticated OAuth2 session identifier. Strictly necessary (TDDDG §25(2) Nr. 2 / ePrivacy Art. 5(3) / PECR Reg. 6(4)). |
+| `distribuk_consent_id` | Cookie | `necessary` | `HttpOnly; SameSite=Lax; Path=/` (+ `Secure` on HTTPS) | `31536000` (365 days) | Opaque UUID linking visitor to their encrypted `ConsentRecord` proof. Strictly necessary to remember privacy choice. |
+| `distribuk_locale` | Cookie | `necessary` | `SameSite=Lax; Path=/` (+ `Secure` on HTTPS) | `31536000` (365 days) | Visitor-selected UI language (`en\|es\|fr\|de\|ja\|ar`). Strictly necessary user-requested interface preference. |
+| `distribuk_a11y_prefs` | Cookie / `localStorage` | `necessary` | `SameSite=Lax; Path=/` (+ `Secure` on HTTPS) | `31536000` (365 days) | Accessibility Drawer settings (contrast, font scale, reduced motion, dyslexia spacing). Strictly necessary for EAA / WCAG 2.2 accessibility. |
+| `distribuk_ui_prefs` | `localStorage` | `preferences` | Client-only JSON (never sent to server) | Persistent until cleared/withdrawn | Optional non-essential UI convenience state (e.g., last dashboard tab, table sort order). **Cleared immediately** on withdrawal or `Sec-GPC: 1`. |
+| `distribuk_diag_opt_in` | In-memory flag | `diagnostics` | Never stored third-party | Session only | Enables optional first-party client error reporting to operator logs. **Always disabled** when `Sec-GPC: 1` or not consented. |
 
-> Difundi uses **ZERO third-party advertising, analytics, social-pixel, or cross-site tracking cookies**.
+> Distribuk uses **ZERO third-party advertising, analytics, social-pixel, or cross-site tracking cookies**.
 
-### 4.4 New `AuditEventType` Variants (`crates/difundi-domain/src/audit.rs`)
+### 4.4 New `AuditEventType` Variants (`crates/distribuk-domain/src/audit.rs`)
 
 Add the following 7 variants to `AuditEventType` (serialized `snake_case`):
 
@@ -366,13 +366,13 @@ Add the following 7 variants to `AuditEventType` (serialized `snake_case`):
 
 ---
 
-## 5. DSAR, CMP & Legal Compliance REST API Contract (`difundi-web`)
+## 5. DSAR, CMP & Legal Compliance REST API Contract (`distribuk-web`)
 
-All endpoints adhere to Difundi's standardized error schema (`{ "error": { "code", "message", "details" } }`) and security headers.
+All endpoints adhere to Distribuk's standardized error schema (`{ "error": { "code", "message", "details" } }`) and security headers.
 
 **CSRF Rule for Mutating Endpoints (`POST`, `PATCH`):**
-- Always requires `X-Difundi-CSRF: 1`.
-- When an authenticated `difundi_session` cookie is present, also validates `X-CSRF-Token` against `session.csrf_token` (constant-time comparison via `subtle::ConstantTimeEq`) if sent — and **requires** `X-CSRF-Token` on all `/api/privacy/*` endpoints!
+- Always requires `X-Distribuk-CSRF: 1`.
+- When an authenticated `distribuk_session` cookie is present, also validates `X-CSRF-Token` against `session.csrf_token` (constant-time comparison via `subtle::ConstantTimeEq`) if sent — and **requires** `X-CSRF-Token` on all `/api/privacy/*` endpoints!
 
 ### 5.1 `GET /api/compliance/config` (Public)
 
@@ -397,11 +397,11 @@ All endpoints adhere to Difundi's standardized error schema (`{ "error": { "code
   "terms_version": 1,
   "cookie_policy_version": 1,
   "controller": {
-    "name": "Difundi Operator Ltd.",
+    "name": "Distribuk Operator Ltd.",
     "address": "Musterstraße 1, 10115 Berlin, Germany",
     "registration_id": "HRB 123456 B",
     "dpo_name": "Data Protection Officer",
-    "dpo_email": "dpo@difundi.example",
+    "dpo_email": "dpo@distribuk.example",
     "supervisory_authority": "BfDI / State Data Protection Authority",
     "data_residency_region": "eu-central-1",
     "retention_max_days": 365
@@ -418,7 +418,7 @@ All endpoints adhere to Difundi's standardized error schema (`{ "error": { "code
   },
   "cookie_catalog": [
     {
-      "name": "difundi_session",
+      "name": "distribuk_session",
       "category": "necessary",
       "storage": "cookie",
       "max_age_secs": 86400,
@@ -432,7 +432,7 @@ All endpoints adhere to Difundi's standardized error schema (`{ "error": { "code
 
 ### 5.2 `GET /api/compliance/consent` (Public / Optional Session)
 
-- Reads `difundi_consent_id` cookie (UUID) -> looks up encrypted `ConsentRecord` via `MetadataStorePort::get_consent(id)`. If absent and user is authenticated, falls back to `MetadataStorePort::get_latest_consent_by_user(user.id)`.
+- Reads `distribuk_consent_id` cookie (UUID) -> looks up encrypted `ConsentRecord` via `MetadataStorePort::get_consent(id)`. If absent and user is authenticated, falls back to `MetadataStorePort::get_latest_consent_by_user(user.id)`.
 - Evaluates live `Sec-GPC: 1` header.
 - **Response `200 OK`**:
 ```json
@@ -459,7 +459,7 @@ All endpoints adhere to Difundi's standardized error schema (`{ "error": { "code
 
 ### 5.3 `POST /api/compliance/consent` (Public / Optional Session + CSRF)
 
-- **Headers**: `X-Difundi-CSRF: 1` (+ `X-CSRF-Token` verified if authenticated).
+- **Headers**: `X-Distribuk-CSRF: 1` (+ `X-CSRF-Token` verified if authenticated).
 - **Request JSON**:
 ```json
 {
@@ -476,7 +476,7 @@ All endpoints adhere to Difundi's standardized error schema (`{ "error": { "code
   3. Computes `subject_token_hash = crypto.sha256_hex(consent_id.to_string().as_bytes())`.
   4. Persists `ConsentRecord` PQ-encrypted at `{data_dir}/consents/{consent_id}.consent.enc` with AAD `b"consent:{consent_id}"`.
   5. Appends `AuditEventType::ConsentRecorded` to `AuditLogPort`.
-  6. Sets cookie `Set-Cookie: difundi_consent_id={consent_id}; HttpOnly; SameSite=Lax; Path=/; Max-Age=31536000` (+ `; Secure` when `effective_secure_cookies == true`).
+  6. Sets cookie `Set-Cookie: distribuk_consent_id={consent_id}; HttpOnly; SameSite=Lax; Path=/; Max-Age=31536000` (+ `; Secure` when `effective_secure_cookies == true`).
 - **Response `201 Created` (`ConsentReceiptDto`)**:
 ```json
 {
@@ -497,14 +497,14 @@ All endpoints adhere to Difundi's standardized error schema (`{ "error": { "code
 
 ### 5.4 `POST /api/compliance/consent/withdraw` (Public / Optional Session + CSRF)
 
-- **Headers**: `X-Difundi-CSRF: 1` (+ `X-CSRF-Token` if authenticated).
+- **Headers**: `X-Distribuk-CSRF: 1` (+ `X-CSRF-Token` if authenticated).
 - **Request JSON**: Empty body or `{}`.
 - **Side Effects**:
-  1. Locates active `ConsentRecord` via `difundi_consent_id` cookie or authenticated `user.id`. If none exists, creates a withdrawn record documenting the opt-out.
+  1. Locates active `ConsentRecord` via `distribuk_consent_id` cookie or authenticated `user.id`. If none exists, creates a withdrawn record documenting the opt-out.
   2. Sets `withdrawn = true`, `withdrawn_at = Some(now)`, `preferences = false`, `diagnostics = false`, `necessary = true`.
   3. Atomically persists updated encrypted `ConsentRecord`.
   4. Appends `AuditEventType::ConsentWithdrawn`.
-  5. Keeps/sets `difundi_consent_id` cookie referencing the withdrawn record (so the server knows consent was explicitly withdrawn; UI clears `difundi_ui_prefs`).
+  5. Keeps/sets `distribuk_consent_id` cookie referencing the withdrawn record (so the server knows consent was explicitly withdrawn; UI clears `distribuk_ui_prefs`).
 - **Response `200 OK`**:
 ```json
 {
@@ -525,7 +525,7 @@ All endpoints adhere to Difundi's standardized error schema (`{ "error": { "code
 - **Auth**: `RequireAuth` (`401` if anonymous).
 - **Response Headers**:
   - `Content-Type: application/json; charset=utf-8`
-  - `Content-Disposition: attachment; filename="difundi-personal-data-export.json"`
+  - `Content-Disposition: attachment; filename="distribuk-personal-data-export.json"`
   - `Cache-Control: no-store`
   - `X-Content-SHA256: {sha256_hex_of_canonical_payload}`
 - **Side Effects**:
@@ -539,8 +539,8 @@ All endpoints adhere to Difundi's standardized error schema (`{ "error": { "code
   "schema_version": 1,
   "exported_at": "2026-12-10T05:45:00Z",
   "controller": {
-    "name": "Difundi Operator Ltd.",
-    "dpo_email": "dpo@difundi.example",
+    "name": "Distribuk Operator Ltd.",
+    "dpo_email": "dpo@distribuk.example",
     "data_residency_region": "eu-central-1"
   },
   "profile": {
@@ -577,7 +577,7 @@ All endpoints adhere to Difundi's standardized error schema (`{ "error": { "code
 
 ### 5.6 `PATCH /api/privacy/profile` (Authenticated Session + CSRF — GDPR Art. 16 Rectification)
 
-- **Auth & CSRF**: `RequireAuth` + `X-Difundi-CSRF: 1` + `X-CSRF-Token`.
+- **Auth & CSRF**: `RequireAuth` + `X-Distribuk-CSRF: 1` + `X-CSRF-Token`.
 - **Request JSON** (all fields optional; at least one field must be provided):
 ```json
 {
@@ -590,17 +590,17 @@ All endpoints adhere to Difundi's standardized error schema (`{ "error": { "code
 - **Validation Rules**:
   - `display_name`: trimmed, 1..=120 UTF-8 chars, no control chars.
   - `preferred_locale`: must be a valid `Locale` (`en|es|fr|de|ja|ar`).
-  - `marketing_opt_in`: if supplied as `true`, rejected with `400 VALIDATION_ERROR` (`"Difundi does not send marketing communications; marketing_opt_in must be false"`), guaranteeing zero-marketing compliance.
+  - `marketing_opt_in`: if supplied as `true`, rejected with `400 VALIDATION_ERROR` (`"Distribuk does not send marketing communications; marketing_opt_in must be false"`), guaranteeing zero-marketing compliance.
   - `terms_accepted_version`: if supplied, must be `>= 1` and `<= config.terms_version`; sets `terms_accepted_at = Some(now)` and `privacy_policy_accepted_version = Some(config.policy_version)`.
 - **Side Effects**:
   - Atomically updates `{data_dir}/users/{user_id}.user.enc`.
-  - If `preferred_locale` changed, also sets `difundi_locale` cookie to match.
+  - If `preferred_locale` changed, also sets `distribuk_locale` cookie to match.
   - Appends `AuditEventType::ProfileRectified` (and `AuditEventType::TermsAccepted` if `terms_accepted_version` changed).
 - **Response `200 OK`**: Updated sanitized `UserProfileDto`.
 
 ### 5.7 `POST /api/privacy/erasure` (Authenticated Session + CSRF — GDPR Art. 17 / CCPA Delete / LGPD)
 
-- **Auth & CSRF**: `RequireAuth` + `X-Difundi-CSRF: 1` + `X-CSRF-Token`.
+- **Auth & CSRF**: `RequireAuth` + `X-Distribuk-CSRF: 1` + `X-CSRF-Token`.
 - **Request JSON**:
 ```json
 {
@@ -616,7 +616,7 @@ All endpoints adhere to Difundi's standardized error schema (`{ "error": { "code
 ```mermaid
 sequenceDiagram
     participant Client
-    participant Web as difundi-web
+    participant Web as distribuk-web
     participant App as PrivacyService
     participant Meta as MetadataStorePort
     participant Blob as BlobStoragePort
@@ -641,7 +641,7 @@ sequenceDiagram
     App->>Email: 11. send(AccountErasedNotice in user's locale)
     Note over Meta: Drop user_quota lock
     App-->>Web: ErasureReceiptDto
-    Web-->>Client: 200 OK + Set-Cookie: difundi_session=; Max-Age=0
+    Web-->>Client: 200 OK + Set-Cookie: distribuk_session=; Max-Age=0
 ```
 
 > **Why `anonymize_consents_for_user` instead of deleting consent files?**
@@ -650,7 +650,7 @@ sequenceDiagram
 > **Why `AuditLogPort::verify_chain()` stays 100% valid:**
 > Historical `000000000001.audit.enc .. N.audit.enc` files are NEVER modified or deleted (every file is already PQ-encrypted at rest and access-restricted). The newly appended entry `N+1` (`PersonalDataErased`) chains directly to `entry_hash(N)` and omits `actor_email` so no new PII enters the log.
 
-- **Response `200 OK` (`ErasureReceiptDto`)** + `Set-Cookie: difundi_session=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0`:
+- **Response `200 OK` (`ErasureReceiptDto`)** + `Set-Cookie: distribuk_session=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0`:
 ```json
 {
   "erased": true,
@@ -668,11 +668,11 @@ sequenceDiagram
 ### 5.8 `POST /api/compliance/abuse-reports` (Public / Optional Session + CSRF — EU DSA Art. 16 / DMCA)
 
 - **Rate Limit**: Dedicated strict bucket `compliance_abuse_per_15m` (default `10 req / 15 min` per IP, `429 RATE_LIMITED`).
-- **Headers**: `X-Difundi-CSRF: 1` (+ `X-CSRF-Token` if authenticated).
+- **Headers**: `X-Distribuk-CSRF: 1` (+ `X-CSRF-Token` if authenticated).
 - **Request JSON**:
 ```json
 {
-  "target_url_or_token": "https://difundi.example/s/abc123...",
+  "target_url_or_token": "https://distribuk.example/s/abc123...",
   "category": "illegal_content",
   "description": "Detailed factual explanation of the allegedly unlawful content.",
   "reporter_email": "reporter@example.org"
@@ -717,11 +717,11 @@ sequenceDiagram
   "jurisdiction": "global_strict",
   "title": "Privacy Notice",
   "controller": {
-    "name": "Difundi Operator Ltd.",
+    "name": "Distribuk Operator Ltd.",
     "address": "Musterstraße 1, 10115 Berlin, Germany",
     "registration_id": "HRB 123456 B",
     "dpo_name": "Data Protection Officer",
-    "dpo_email": "dpo@difundi.example",
+    "dpo_email": "dpo@distribuk.example",
     "supervisory_authority": "BfDI / State Data Protection Authority",
     "data_residency_region": "eu-central-1",
     "retention_max_days": 365
@@ -747,33 +747,33 @@ sequenceDiagram
 
 ---
 
-## 6. Data Retention Enforcement & Configuration (`difundi-server`)
+## 6. Data Retention Enforcement & Configuration (`distribuk-server`)
 
-### 6.1 `[compliance]` TOML Schema & `DIFUNDI_COMPLIANCE_*` Environment Variables
+### 6.1 `[compliance]` TOML Schema & `DISTRIBUK_COMPLIANCE_*` Environment Variables
 
-Added to `DifundiConfig` in `crates/difundi-server/src/config.rs` and `difundi.toml.example`:
+Added to `DistribukConfig` in `crates/distribuk-server/src/config.rs` and `distribuk.toml.example`:
 
 ```toml
 [compliance]
-default_locale = "en"                                  # DIFUNDI_COMPLIANCE_DEFAULT_LOCALE ("en"|"es"|"fr"|"de"|"ja"|"ar")
-default_jurisdiction = "global_strict"                 # DIFUNDI_COMPLIANCE_DEFAULT_JURISDICTION
-policy_version = 1                                     # DIFUNDI_COMPLIANCE_POLICY_VERSION
-terms_version = 1                                      # DIFUNDI_COMPLIANCE_TERMS_VERSION
-cookie_policy_version = 1                              # DIFUNDI_COMPLIANCE_COOKIE_POLICY_VERSION
-effective_date = "2026-12-10"                          # DIFUNDI_COMPLIANCE_EFFECTIVE_DATE
-controller_name = "Difundi Self-Hosted Operator"       # DIFUNDI_COMPLIANCE_CONTROLLER_NAME
-controller_address = "Configure in difundi.toml"       # DIFUNDI_COMPLIANCE_CONTROLLER_ADDRESS
-controller_registration_id = ""                        # DIFUNDI_COMPLIANCE_CONTROLLER_REG_ID
-dpo_name = "Data Protection Officer"                   # DIFUNDI_COMPLIANCE_DPO_NAME
-dpo_email = "privacy@difundi.local"                    # DIFUNDI_COMPLIANCE_DPO_EMAIL
-supervisory_authority = "Local Data Protection Authority" # DIFUNDI_COMPLIANCE_SUPERVISORY_AUTHORITY
-data_residency_region = "local"                        # DIFUNDI_COMPLIANCE_DATA_RESIDENCY_REGION
-max_retention_days = 365                               # DIFUNDI_COMPLIANCE_MAX_RETENTION_DAYS (0 = unlimited)
-auto_clamp_retention = false                           # DIFUNDI_COMPLIANCE_AUTO_CLAMP_RETENTION (false = reject exceeding expires_at; true = clamp to ceiling)
+default_locale = "en"                                  # DISTRIBUK_COMPLIANCE_DEFAULT_LOCALE ("en"|"es"|"fr"|"de"|"ja"|"ar")
+default_jurisdiction = "global_strict"                 # DISTRIBUK_COMPLIANCE_DEFAULT_JURISDICTION
+policy_version = 1                                     # DISTRIBUK_COMPLIANCE_POLICY_VERSION
+terms_version = 1                                      # DISTRIBUK_COMPLIANCE_TERMS_VERSION
+cookie_policy_version = 1                              # DISTRIBUK_COMPLIANCE_COOKIE_POLICY_VERSION
+effective_date = "2026-12-10"                          # DISTRIBUK_COMPLIANCE_EFFECTIVE_DATE
+controller_name = "Distribuk Self-Hosted Operator"       # DISTRIBUK_COMPLIANCE_CONTROLLER_NAME
+controller_address = "Configure in distribuk.toml"       # DISTRIBUK_COMPLIANCE_CONTROLLER_ADDRESS
+controller_registration_id = ""                        # DISTRIBUK_COMPLIANCE_CONTROLLER_REG_ID
+dpo_name = "Data Protection Officer"                   # DISTRIBUK_COMPLIANCE_DPO_NAME
+dpo_email = "privacy@distribuk.local"                    # DISTRIBUK_COMPLIANCE_DPO_EMAIL
+supervisory_authority = "Local Data Protection Authority" # DISTRIBUK_COMPLIANCE_SUPERVISORY_AUTHORITY
+data_residency_region = "local"                        # DISTRIBUK_COMPLIANCE_DATA_RESIDENCY_REGION
+max_retention_days = 365                               # DISTRIBUK_COMPLIANCE_MAX_RETENTION_DAYS (0 = unlimited)
+auto_clamp_retention = false                           # DISTRIBUK_COMPLIANCE_AUTO_CLAMP_RETENTION (false = reject exceeding expires_at; true = clamp to ceiling)
 
 [rate_limits]
 # Existing fields preserved, plus:
-abuse_reports_per_15m = 10                             # DIFUNDI_RATE_LIMIT_ABUSE_PER_15M
+abuse_reports_per_15m = 10                             # DISTRIBUK_RATE_LIMIT_ABUSE_PER_15M
 ```
 
 ### 6.2 `ShareService::create_share` Retention Ceiling Rule
@@ -794,7 +794,7 @@ Pure domain enforcement method `ExpirationPolicy::enforce_retention_ceiling(&mut
 
 ## 7. Hexagonal Architecture Extensions & Plain-File Storage Layout
 
-### 7.1 Zero-DB Directory Tree Additions (`difundi-storage`)
+### 7.1 Zero-DB Directory Tree Additions (`distribuk-storage`)
 
 Extends Section 6.1 of [ARCHITECTURE.md](./ARCHITECTURE.md):
 
@@ -816,7 +816,7 @@ Extends Section 6.1 of [ARCHITECTURE.md](./ARCHITECTURE.md):
 4. `compliance.lock`
 5. `audit.lock`
 
-### 7.2 Outbound Port Additions (`MetadataStorePort` in `difundi-application/src/ports.rs`)
+### 7.2 Outbound Port Additions (`MetadataStorePort` in `distribuk-application/src/ports.rs`)
 
 ```rust
 // Users (addition for GDPR Art. 17 erasure)
@@ -837,14 +837,14 @@ async fn get_abuse_report(&self, id: AbuseReportId) -> AppResult<Option<AbuseRep
 async fn list_abuse_reports(&self) -> AppResult<Vec<AbuseReport>>;
 ```
 
-### 7.3 New Inbound Use-Case Traits (`difundi-application/src/use_cases.rs`)
+### 7.3 New Inbound Use-Case Traits (`distribuk-application/src/use_cases.rs`)
 
 | Use-Case Trait | Service Struct | Methods |
 |---|---|---|
 | **`ComplianceUseCases`** | `ComplianceService` | `get_public_config(jurisdiction, locale, gpc_detected)`, `get_consent_state(consent_id_cookie, caller, jurisdiction, gpc_detected)`, `record_consent(cmd)`, `withdraw_consent(cmd)`, `submit_abuse_report(cmd)`, `get_legal_document(doc_slug, jurisdiction, locale)` |
 | **`PrivacyUseCases`** | `PrivacyService` | `export_personal_data(user, ip, locale)`, `rectify_profile(cmd)`, `erase_account(cmd)` |
 
-Wired into `AppState` in `difundi-web/src/state.rs` and constructed in `difundi-server/src/main.rs` alongside existing services.
+Wired into `AppState` in `distribuk-web/src/state.rs` and constructed in `distribuk-server/src/main.rs` alongside existing services.
 
 ---
 
@@ -880,7 +880,7 @@ Accessible from the top navigation bar and persistent footer (`aria-haspopup="di
 | **Reduced Motion** | `data-motion` | `system` \| `reduce` | Disables CSS transitions, spinner animations, and smooth-scroll (respects `prefers-reduced-motion: reduce` by default). |
 | **Readable Typography** | `data-dyslexia` | `off` \| `on` | Applies `line-height: 1.8`, `letter-spacing: 0.04em`, `word-spacing: 0.12em`, generous paragraph spacing (WCAG 1.4.12 Text Spacing). |
 | **Enhanced Focus Ring** | `data-focus-ring` | `default` \| `enhanced` | Enforces `3px solid` dual-contrast (`outline` + `box-shadow`) focus indicator on every interactive element (WCAG 2.4.11 & 2.4.13 Focus Appearance AAA). |
-| **Reset to Defaults** | — | Single button | Restores default attributes, updates `difundi_a11y_prefs`, announces reset via `#sr-announcer`. |
+| **Reset to Defaults** | — | Single button | Restores default attributes, updates `distribuk_a11y_prefs`, announces reset via `#sr-announcer`. |
 
 ### 9.2 Keyboard Navigation, ARIA Tablist & Focus Trap Requirements
 
@@ -910,7 +910,7 @@ Every physical horizontal property in `frontend/css/styles.css` MUST be migrated
 - [ ] `border-left` / `border-right` -> `border-inline-start` / `border-inline-end`
 - [ ] `border-top-left-radius` / `border-top-right-radius` -> `border-start-start-radius` / `border-start-end-radius`
 - [ ] `text-align: left` / `text-align: right` -> `text-align: start` / `text-align: end`
-- [ ] Directional SVG icons (arrows, chevrons, back/next) carry `.icon-directional` with `[dir="rtl"] .icon-directional { transform: scaleX(-1); }`; non-directional icons (shields, locks, checkmarks, QR codes, Difundi brand mark) are **never** mirrored.
+- [ ] Directional SVG icons (arrows, chevrons, back/next) carry `.icon-directional` with `[dir="rtl"] .icon-directional { transform: scaleX(-1); }`; non-directional icons (shields, locks, checkmarks, QR codes, Distribuk brand mark) are **never** mirrored.
 - [ ] Technical identifiers (emails, share URLs, UUIDs, SHA-256 hashes, timestamps, filenames) carry `.bidi-ltr { direction: ltr; unicode-bidi: isolate; }` so Arabic RTL layouts never distort technical strings.
 
 ### 9.4 Zero-Missing-Key Frontend i18n Verification (`frontend/js/i18n/`)
@@ -933,10 +933,10 @@ frontend/js/i18n/
    - Every value MUST be a non-empty string.
    - Every `{placeholder}` interpolation token in `en.js[key]` MUST appear identically in all 5 other locales for that `key`.
 2. **Runtime `t(key, vars)` Safety**:
-   - In test/dev mode, missing keys log a warning and expose `window.__difundiMissingI18nKeys` (asserted empty `[]` by Playwright E2E!).
-   - `applyDocumentLocale(locale)` atomically updates `document.documentElement.lang = locale.code`, `document.documentElement.dir = locale.dir`, sets `difundi_locale` cookie, and re-renders active views + announces change in `#sr-announcer`.
+   - In test/dev mode, missing keys log a warning and expose `window.__distribukMissingI18nKeys` (asserted empty `[]` by Playwright E2E!).
+   - `applyDocumentLocale(locale)` atomically updates `document.documentElement.lang = locale.code`, `document.documentElement.dir = locale.dir`, sets `distribuk_locale` cookie, and re-renders active views + announces change in `#sr-announcer`.
 3. **Playwright E2E Compliance & Accessibility Suite (`e2e/`)**:
-   - Verifies all 6 locales switch cleanly, `ar` sets `html[dir="rtl"]`, and `window.__difundiMissingI18nKeys.length === 0`.
+   - Verifies all 6 locales switch cleanly, `ar` sets `html[dir="rtl"]`, and `window.__distribukMissingI18nKeys.length === 0`.
    - Verifies CMP zero dark patterns (equal Accept/Reject buttons, default opt-out, consent record persistence, withdrawal).
    - Verifies `Sec-GPC: 1` header automatically forces `preferences=false, diagnostics=false, gpc_honored=true`.
    - Verifies GDPR DSAR end-to-end: profile rectification (`PATCH /api/privacy/profile`), ML-DSA-65 signed data export (`GET /api/privacy/export`), and full account erasure (`POST /api/privacy/erasure`) followed by `GET /api/audit/verify` confirming `valid === true` with zero broken hashes!

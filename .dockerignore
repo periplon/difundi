@@ -10,9 +10,9 @@ verus/
 
 # Runtime encrypted stores, keys & local configs (NEVER bake secrets into image!)
 data/
-difundi.toml
-difundi.local.toml
-difundi.toml.example
+distribuk.toml
+distribuk.local.toml
+distribuk.toml.example
 .env
 .env.*
 *.enc

@@ -1,16 +1,16 @@
 /**
- * Difundi Canonical English (en-US) Locale Dictionary.
+ * Distribuk Canonical English (en-US) Locale Dictionary.
  * All other locales (es, fr, de, ja, ar) MUST maintain 100% key and {placeholder} parity.
  */
 export const en = {
   // Document & Skip Links
-  'meta.title': 'Difundi — Post-Quantum Secure Asset Sharing',
+  'meta.title': 'Distribuk — Post-Quantum Secure Asset Sharing',
   'skip.main': 'Skip to main content',
   'skip.footer': 'Skip to legal & accessibility footer',
-  'boot.loading': 'Initializing Difundi secure session…',
+  'boot.loading': 'Initializing Distribuk secure session…',
 
   // Common UI & Controls
-  'common.brandName': 'Difundi',
+  'common.brandName': 'Distribuk',
   'common.language': 'Language',
   'common.accessibility': 'Accessibility',
   'common.a11yShort': 'A11y',
@@ -43,8 +43,8 @@ export const en = {
   'common.signOut': 'Sign Out',
   'common.signedOutToast': 'Signed out securely',
   'common.signOutFailed': 'Sign out failed',
-  'common.homeAria': 'Difundi Home',
-  'common.goHome': 'Go to Difundi Home',
+  'common.homeAria': 'Distribuk Home',
+  'common.goHome': 'Go to Distribuk Home',
   'common.myVault': 'My Vault',
   'common.goToMyVault': 'Go to My Vault',
   'common.tryAgain': 'Try Again',
@@ -93,12 +93,12 @@ export const en = {
   'landing.brandTag': 'Post-Quantum Asset Vault',
   'landing.eyebrow': 'NIST FIPS 203 & FIPS 204 · Zero-Database Architecture',
   'landing.h1': 'Share sensitive assets with vault-grade control and post-quantum assurance.',
-  'landing.lead': 'Difundi encrypts every file and metadata record at rest with hybrid post-quantum cryptography, enforces strict recipient and expiration policies atomically, and signs every audit event with ML-DSA-65.',
+  'landing.lead': 'Distribuk encrypts every file and metadata record at rest with hybrid post-quantum cryptography, enforces strict recipient and expiration policies atomically, and signs every audit event with ML-DSA-65.',
   'landing.specAtRest': 'At-Rest: {value}',
   'landing.specAuditSig': 'Audit Sig: {value}',
   'landing.specMaxAsset': 'Max Asset: {value}',
   'landing.specBackend': 'Backend: {value}',
-  'landing.signInTitle': 'Sign in to Difundi',
+  'landing.signInTitle': 'Sign in to Distribuk',
   'landing.signInSub': 'Authenticate with your Google account using OAuth2 + PKCE (S256) to manage encrypted assets, shares, and audit proofs.',
   'landing.continueGoogle': 'Continue with Google',
   'landing.guarantee1': 'HttpOnly, SameSite=Lax encrypted session cookies',
@@ -427,7 +427,7 @@ export const en = {
   'security.maxAssetGroup': 'Max Asset Group',
   'security.defaultUserQuota': 'Default User Quota',
   'security.postureTitle': 'Cryptographic & Runtime Posture',
-  'security.postureSub': 'Live capabilities reported by the Difundi Rust server (/api/health).',
+  'security.postureSub': 'Live capabilities reported by the Distribuk Rust server (/api/health).',
   'security.statusBadge': 'Status: {status}',
   'security.postureKemLabel': 'Key Encapsulation (At-Rest)',
   'security.postureKemSub': 'Hybrid NIST FIPS 203 + X25519 + AES-256-GCM',
@@ -505,7 +505,7 @@ export const en = {
   'portal.scheduledPending': 'Pending scheduled start',
   'portal.scheduledAvailableFrom': 'Available from {time}',
   'portal.authTitle': 'Sign in to access this share',
-  'portal.authReasonEmails': 'The sender restricted this share to specific authorized email addresses. Sign in with Google so Difundi can verify your identity.',
+  'portal.authReasonEmails': 'The sender restricted this share to specific authorized email addresses. Sign in with Google so Distribuk can verify your identity.',
   'portal.authReasonDomains': 'The sender restricted this share to approved organization email domains. Sign in with Google to verify your domain.',
   'portal.authReasonAny': 'The sender requires recipients to sign in with Google before viewing or downloading this share.',
   'portal.authGoogleBtn': 'Sign in with Google to verify access',
@@ -582,7 +582,7 @@ export const en = {
   // Cookie Consent Platform (Zero Dark Patterns) & GPC
   'consent.bannerAria': 'Cookie and privacy preferences',
   'consent.bannerTitle': 'Your privacy & cookie choices',
-  'consent.bannerBody': 'Difundi uses strictly necessary cookies to operate your encrypted session and zero third-party ad or tracking cookies. Non-essential options default to OFF.',
+  'consent.bannerBody': 'Distribuk uses strictly necessary cookies to operate your encrypted session and zero third-party ad or tracking cookies. Non-essential options default to OFF.',
   'consent.rejectAll': 'Reject All Non-Essential',
   'consent.acceptAll': 'Accept All',
   'consent.customize': 'Customize Preferences',
@@ -628,7 +628,7 @@ export const en = {
 
   // Legal Footer & Legal Center
   'footer.aria': 'Legal, privacy, and accessibility footer',
-  'footer.versionInfo': 'Difundi v{version} · Zero-Database Encrypted Vault',
+  'footer.versionInfo': 'Distribuk v{version} · Zero-Database Encrypted Vault',
   'footer.privacy': 'Privacy Policy',
   'footer.terms': 'Terms of Service',
   'footer.cookies': 'Cookie Policy',
@@ -669,13 +669,13 @@ export const en = {
   'legal.runtimeAudit': 'Audit Signatures',
   'legal.runtimeDb': 'Database Engine',
   'legal.runtimeTrackers': 'Third-Party Trackers',
-  'legal.ccpaBanner': 'Difundi does NOT sell or share personal information for cross-context behavioral advertising and automatically honors Global Privacy Control (Sec-GPC: 1) signals.',
+  'legal.ccpaBanner': 'Distribuk does NOT sell or share personal information for cross-context behavioral advertising and automatically honors Global Privacy Control (Sec-GPC: 1) signals.',
 
   // Abuse Reporting (EU DSA Art. 16 / DMCA)
   'abuse.modalTitle': 'Report Illegal Content or Abuse (EU DSA Art. 16)',
   'abuse.modalSubtitle': 'Submit a notice-and-action report for unlawful content, copyright infringement, privacy violations, or malware.',
   'abuse.targetLabel': 'Target Share URL or Token',
-  'abuse.targetPlaceholder': 'https://difundi.example/s/… or share token',
+  'abuse.targetPlaceholder': 'https://distribuk.example/s/… or share token',
   'abuse.categoryLabel': 'Violation Category',
   'abuse.cat.illegal_content': 'Illegal Content (EU DSA Art. 16)',
   'abuse.cat.copyright': 'Copyright / Intellectual Property (DMCA)',
@@ -780,7 +780,7 @@ export const en = {
 
   // Fly.io Self-Host Deployment Wizard
   'deploy.buttonLabel': 'Deploy to Fly.io',
-  'deploy.modalTitle': 'Deploy Difundi to Fly.io',
+  'deploy.modalTitle': 'Deploy Distribuk to Fly.io',
   'deploy.modalSubtitle': 'Generate a production-hardened fly.toml, OAuth2 callback URI, secrets checklist, and CLI commands with zero database dependencies.',
   'deploy.loadingDefaults': 'Loading Fly.io deployment defaults…',
   'deploy.loadDefaultsFailed': 'Could not load Fly.io defaults from server.',
@@ -788,7 +788,7 @@ export const en = {
   'deploy.planFailed': 'Unable to generate Fly.io deployment plan.',
   'deploy.sectionApp': '1. App, Region & Encrypted Volume',
   'deploy.appNameLabel': 'Fly.io App Name',
-  'deploy.appNamePlaceholder': 'difundi-vault',
+  'deploy.appNamePlaceholder': 'distribuk-vault',
   'deploy.appNameHint': '3–63 lowercase ASCII letters, digits, or single hyphens.',
   'deploy.regionLabel': 'Primary Region',
   'deploy.volumeLabel': 'Encrypted Volume Size (GB)',
@@ -821,13 +821,13 @@ export const en = {
   'deploy.s3.custom_s3': 'Custom S3-Compatible (MinIO / Backblaze B2 / Scaleway)',
   'deploy.s3TigrisNotice': 'Running "fly storage create --app {app}" automatically provisions a globally distributed Tigris bucket and injects BUCKET_NAME, AWS_ENDPOINT_URL_S3, AWS_ACCESS_KEY_ID, and AWS_SECRET_ACCESS_KEY as Fly secrets.',
   'deploy.s3BucketLabel': 'S3 Bucket Name',
-  'deploy.s3BucketPlaceholder': 'my-difundi-blobs',
+  'deploy.s3BucketPlaceholder': 'distribuk-prod-blobs',
   'deploy.s3RegionLabel': 'S3 Region',
   'deploy.s3RegionPlaceholder': 'us-east-1 or auto',
   'deploy.s3EndpointLabel': 'Custom S3 Endpoint URL (https://)',
   'deploy.s3EndpointPlaceholder': 'https://<account-id>.r2.cloudflarestorage.com',
   'deploy.s3PrefixLabel': 'Object Key Prefix',
-  'deploy.s3PrefixPlaceholder': 'difundi/',
+  'deploy.s3PrefixPlaceholder': 'distribuk/',
   'deploy.s3PathStyleLabel': 'Force Path-Style Addressing',
   'deploy.s3PathStyleDesc': 'Enable for MinIO or S3 endpoints that do not support virtual-hosted-style bucket subdomains.',
   'deploy.generateBtn': 'Generate Fly.io Plan',
@@ -864,10 +864,10 @@ export const en = {
 
   // Dashboard Quota & Security Card
   'deploy.securityCardTitle': 'Deploy to Fly.io (Self-Host)',
-  'deploy.securityCardSub': 'Launch your own zero-database Difundi vault on a single encrypted Fly.io Volume with optional Fly.io Tigris, AWS S3, Cloudflare R2, or custom S3 blob storage.',
+  'deploy.securityCardSub': 'Launch your own zero-database Distribuk vault on a single encrypted Fly.io Volume with optional Fly.io Tigris, AWS S3, Cloudflare R2, or custom S3 blob storage.',
   'deploy.securityCardBadge': 'Zero-DB · Fly Volume + S3/Tigris',
 
-  // Secret Checklist Keys (matching crates/difundi-domain/src/deploy.rs)
+  // Secret Checklist Keys (matching crates/distribuk-domain/src/deploy.rs)
   'deploy.secret.google_client_id.desc': 'Google OAuth2 / OIDC Web Application Client ID.',
   'deploy.secret.google_client_id.obtain': 'Create an OAuth 2.0 Web Client in Google Cloud Console -> APIs & Services -> Credentials.',
   'deploy.secret.google_client_secret.desc': 'Google OAuth2 / OIDC Web Application Client Secret.',
@@ -884,7 +884,7 @@ export const en = {
   'deploy.secret.s3_bucket.obtain': 'Use the bucket name created in AWS S3, Cloudflare R2, MinIO, or your S3 provider.',
   'deploy.secret.s3_access_key.desc': 'Access key ID scoped to the target S3 bucket.',
   'deploy.secret.s3_access_key.obtain': 'Create a least-privilege IAM / R2 API token with PutObject, GetObject, DeleteObject, and HeadObject.',
-  'deploy.secret.s3_secret_key.desc': 'Secret access key paired with DIFUNDI_S3_ACCESS_KEY_ID.',
+  'deploy.secret.s3_secret_key.desc': 'Secret access key paired with DISTRIBUK_S3_ACCESS_KEY_ID.',
   'deploy.secret.s3_secret_key.obtain': 'Copy the secret key generated alongside your S3 / R2 access key ID.',
   'deploy.secret.s3_session_token.desc': 'Optional temporary AWS STS session token.',
   'deploy.secret.s3_session_token.obtain': 'Only required when authenticating via short-lived STS credentials.',

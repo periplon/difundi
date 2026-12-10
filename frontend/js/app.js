@@ -1,5 +1,5 @@
 /**
- * Difundi SPA Entrypoint & Router.
+ * Distribuk SPA Entrypoint & Router.
  * Routes cleanly between:
  *   - /s/{share_token} -> Recipient Share Portal (portal.js)
  *   - Authenticated /  -> Vault Dashboard (dashboard.js)

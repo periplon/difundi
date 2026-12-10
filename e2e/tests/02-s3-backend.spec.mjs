@@ -6,7 +6,7 @@ import { startMockS3Server } from '../mock-s3-server.mjs';
 import {
   TMP_RUNS_DIR,
   ensureProofDirs,
-  startDifundiInstance,
+  startDistribukInstance,
   signInWithGoogle,
   dismissConsentBannerIfVisible,
   attachErrorMonitors,
@@ -14,7 +14,7 @@ import {
 
 const S3_FILENAME = 's3-vault-doc.txt';
 const S3_SECRET_MARKER = 'S3_BACKEND_CONFIDENTIAL_PAYLOAD_78901234';
-const S3_CONTENT = `Difundi S3-Compatible Post-Quantum Blob Verification\nSecret: ${S3_SECRET_MARKER}\n`;
+const S3_CONTENT = `Distribuk S3-Compatible Post-Quantum Blob Verification\nSecret: ${S3_SECRET_MARKER}\n`;
 
 test.describe('02 · S3-Compatible Blob Storage Backend (AWS SigV4 E2E)', () => {
   let oauth;
@@ -26,7 +26,7 @@ test.describe('02 · S3-Compatible Blob Storage Backend (AWS SigV4 E2E)', () => 
     ensureProofDirs();
     oauth = await startMockOAuthServer();
     s3 = await startMockS3Server();
-    instance = await startDifundiInstance({
+    instance = await startDistribukInstance({
       name: 's3-backend',
       oauth,
       s3,
@@ -45,7 +45,7 @@ test.describe('02 · S3-Compatible Blob Storage Backend (AWS SigV4 E2E)', () => 
     if (fixturesDir && fs.existsSync(fixturesDir)) fs.rmSync(fixturesDir, { recursive: true, force: true });
   });
 
-  test('stores PQ-encrypted DFND blobs in S3 via AWS SigV4, decrypts via portal, and deletes cleanly', async ({ browser }) => {
+  test('stores PQ-encrypted DSTB blobs in S3 via AWS SigV4, decrypts via portal, and deletes cleanly', async ({ browser }) => {
     // 1. Verify /api/health reports s3 backend
     expect(instance.health.blob_backend).toBe('s3');
 
@@ -63,7 +63,7 @@ test.describe('02 · S3-Compatible Blob Storage Backend (AWS SigV4 E2E)', () => 
     await alicePage.setInputFiles('#asset-file-input', path.join(fixturesDir, S3_FILENAME));
     await expect(alicePage.locator('#assets-table-host')).toContainText(S3_FILENAME);
 
-    // 4. Verify encrypted blob landed in Mock S3 with valid SigV4 and DFND envelope magic
+    // 4. Verify encrypted blob landed in Mock S3 with valid SigV4 and DSTB envelope magic
     const s3Objects = s3.getObjects();
     const s3StatsAfterPut = s3.getStats();
     expect(s3Objects.size).toBe(1);
@@ -72,8 +72,8 @@ test.describe('02 · S3-Compatible Blob Storage Backend (AWS SigV4 E2E)', () => 
     expect(s3StatsAfterPut.sigV4Failed).toBe(0);
 
     for (const [objPath, buf] of s3Objects.entries()) {
-      expect(objPath).toMatch(/^\/difundi-e2e-bucket\/difundi\//);
-      expect(buf.subarray(0, 4).toString('ascii')).toBe('DFND');
+      expect(objPath).toMatch(/^\/distribuk-e2e-bucket\/distribuk\//);
+      expect(buf.subarray(0, 4).toString('ascii')).toBe('DSTB');
       const rawLatin1 = buf.toString('latin1');
       expect(rawLatin1).not.toContain(S3_SECRET_MARKER);
       expect(rawLatin1).not.toContain(S3_FILENAME);

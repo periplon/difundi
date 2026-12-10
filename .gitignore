@@ -20,7 +20,7 @@ data/
 *.key.json
 *.lock
 !Cargo.lock
-difundi.local.toml
+distribuk.local.toml
 .env
 .env.*
 !.env.example

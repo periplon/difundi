@@ -1,12 +1,12 @@
-# Deploying Difundi to Fly.io
+# Deploying Distribuk to Fly.io
 
-[![Deploy to Fly.io](assets/deploy-to-fly.svg)](https://github.com/periplon/difundi/actions/workflows/fly-deploy.yml)
+[![Deploy to Fly.io](assets/deploy-to-fly.svg)](https://github.com/periplon/distribuk/actions/workflows/fly-deploy.yml)
 
-Difundi ships with a production-hardened **Fly.io v2 Apps** deployment stack:
+Distribuk ships with a production-hardened **Fly.io v2 Apps** deployment stack:
 
-- **Hardened Multi-Stage Container (`Dockerfile`)**: Built from `rust:1-bookworm` (Rust 1.89+ / Edition 2024) onto minimal `debian:bookworm-slim` with **only `ca-certificates`** installed. The binary (`/app/difundi-server`) and frontend (`/app/frontend`) are immutable to the runtime process, and `difundi-entrypoint.sh` enforces `0700` permissions on `/data` before immediately dropping all privileges via `exec setpriv --reuid=10001 --regid=10001 --clear-groups --no-new-privs`.
+- **Hardened Multi-Stage Container (`Dockerfile`)**: Built from `rust:1-bookworm` (Rust 1.89+ / Edition 2024) onto minimal `debian:bookworm-slim` with **only `ca-certificates`** installed. The binary (`/app/distribuk-server`) and frontend (`/app/frontend`) are immutable to the runtime process, and `distribuk-entrypoint.sh` enforces `0700` permissions on `/data` before immediately dropping all privileges via `exec setpriv --reuid=10001 --regid=10001 --clear-groups --no-new-privs`.
 - **Encrypted Persistent Volume (`/data`) + Single-Machine Invariant (`--ha=false`)**: Zero external database required. All PQ-encrypted metadata, master keys (`keys/master.key.json`), and the ML-DSA-65 signed audit log live on an encrypted Fly Volume protected by `fs2` advisory locks on a single Machine (`--ha=false`) to prevent split-brain.
-- **First-Class S3 Blob Storage Support**: Store client-side post-quantum encrypted (`DFND`) blobs either on the local encrypted `/data` Fly Volume (`local_fs`), **Fly.io Tigris** (native global S3-compatible object storage), or **External AWS S3 / Cloudflare R2 / MinIO**.
+- **First-Class S3 Blob Storage Support**: Store client-side post-quantum encrypted (`DSTB`) blobs either on the local encrypted `/data` Fly Volume (`local_fs`), **Fly.io Tigris** (native global S3-compatible object storage), or **External AWS S3 / Cloudflare R2 / MinIO**.
 - **Zero Hardcoded Secrets**: All credentials are injected exclusively via `fly secrets import --stage` over stdin (never echoed to logs and never exposed in process arguments).
 
 ---
@@ -15,7 +15,7 @@ Difundi ships with a production-hardened **Fly.io v2 Apps** deployment stack:
 
 ### Option 1: 1-Click Deploy via GitHub Actions (Browser Button)
 
-1. Fork or use `github.com/periplon/difundi`.
+1. Fork or use `github.com/periplon/distribuk`.
 2. Add your secrets under **Settings → Secrets and variables → Actions** (see [Exact Info & Secrets Needed](#exact-info--secrets-needed-to-test-and-deploy)).
 3. Open **Actions → Deploy to Fly.io** (or click the **Deploy to Fly.io** button above) and click **Run workflow**.
 4. Choose your app name, Fly region, encrypted volume size, blob backend (`local_fs` or `s3` + `tigris` / `aws_s3` / `r2_custom`), email provider, and compliance jurisdiction.
@@ -23,7 +23,7 @@ Difundi ships with a production-hardened **Fly.io v2 Apps** deployment stack:
 
 ### Option 2: Interactive In-App "Deploy to Fly.io" Wizard
 
-Run Difundi locally (`cargo run --bin difundi-server`) or open an existing instance and launch the **Deploy to Fly.io** wizard from the navigation bar. It guides you through region, volume size, S3 storage mode (Local FS / Fly Tigris / AWS S3 / Cloudflare R2 & MinIO), email provider, and compliance profile, then generates a ready-to-run `fly.toml`, secret commands, and CLI deploy command.
+Run Distribuk locally (`cargo run --bin distribuk-server`) or open an existing instance and launch the **Deploy to Fly.io** wizard from the navigation bar. It guides you through region, volume size, S3 storage mode (Local FS / Fly Tigris / AWS S3 / Cloudflare R2 & MinIO), email provider, and compliance profile, then generates a ready-to-run `fly.toml`, secret commands, and CLI deploy command.
 
 ### Option 3: Local CLI (`./scripts/fly-deploy.sh`)
 
@@ -31,15 +31,15 @@ Install [`flyctl`](https://fly.io/docs/flyctl/install/) and authenticate (`fly a
 
 ```bash
 # 1. Always dry-run first (validates fly.toml, prints sanitized plan, zero Fly changes)
-./scripts/fly-deploy.sh --dry-run --app my-difundi-app --region ams
+./scripts/fly-deploy.sh --dry-run --app my-distribuk-app --region ams
 
 # 2. Live deploy with local encrypted Fly Volume (/data)
-export DIFUNDI_GOOGLE_CLIENT_ID="your-client-id.apps.googleusercontent.com"
-export DIFUNDI_GOOGLE_CLIENT_SECRET="GOCSPX-your-client-secret"
-export DIFUNDI_ADMIN_EMAILS="admin@example.com"
+export DISTRIBUK_GOOGLE_CLIENT_ID="your-client-id.apps.googleusercontent.com"
+export DISTRIBUK_GOOGLE_CLIENT_SECRET="GOCSPX-your-client-secret"
+export DISTRIBUK_ADMIN_EMAILS="admin@example.com"
 
 ./scripts/fly-deploy.sh \
-  --app my-difundi-app \
+  --app my-distribuk-app \
   --region ams \
   --volume-gb 5
 ```
@@ -53,8 +53,8 @@ export DIFUNDI_ADMIN_EMAILS="admin@example.com"
 | Secret / Input | Where to Get It | Needed For |
 | --- | --- | --- |
 | `FLY_API_TOKEN` | Fly.io CLI (see below) — required for GitHub Actions CI or non-interactive CLI | Authenticating `flyctl` |
-| `DIFUNDI_GOOGLE_CLIENT_ID` | Google Cloud Console → APIs & Services → Credentials → OAuth 2.0 Client ID (Web application) | Google OAuth2 sign-in |
-| `DIFUNDI_GOOGLE_CLIENT_SECRET` | Same Google OAuth 2.0 Client ID | Google OAuth2 token exchange |
+| `DISTRIBUK_GOOGLE_CLIENT_ID` | Google Cloud Console → APIs & Services → Credentials → OAuth 2.0 Client ID (Web application) | Google OAuth2 sign-in |
+| `DISTRIBUK_GOOGLE_CLIENT_SECRET` | Same Google OAuth 2.0 Client ID | Google OAuth2 token exchange |
 | **Authorized Redirect URI** | Register `https://<your-app>.fly.dev/auth/callback` (or `https://<custom-domain>/auth/callback`) in Google Cloud Console | OAuth2 callback validation |
 
 > **Dry-run testing requires ZERO secrets**: `./scripts/fly-deploy.sh --dry-run` and GitHub Actions with `dry_run: true` validate `fly.toml` and print a sanitized checklist without contacting Fly.io.
@@ -66,7 +66,7 @@ export DIFUNDI_ADMIN_EMAILS="admin@example.com"
 fly tokens create org -o personal -x 720h
 
 # Option B: App-scoped deploy token (least privilege once the app already exists)
-fly tokens create deploy --app my-difundi-app -x 720h
+fly tokens create deploy --app my-distribuk-app -x 720h
 ```
 
 Store the generated token as a GitHub Actions Repository Secret named `FLY_API_TOKEN` (never commit it to Git).
@@ -83,35 +83,35 @@ Store the generated token as a GitHub Actions Repository Secret named `FLY_API_T
 
 ---
 
-### 2. Conditional Secrets — S3 Blob Storage (`DIFUNDI_BLOB_BACKEND=s3`)
+### 2. Conditional Secrets — S3 Blob Storage (`DISTRIBUK_BLOB_BACKEND=s3`)
 
 See [S3 Blob Storage on Fly.io](#s3-blob-storage-on-flyio-fly-tigris-vs-aws-s3--cloudflare-r2--minio) below for full setup instructions.
 
 | Mode | Variable / Secret | Required? | Notes |
 | --- | --- | --- | --- |
 | **Fly.io Tigris** | *(Auto-injected by `fly storage create`)* | Auto | Sets `BUCKET_NAME`, `AWS_ENDPOINT_URL_S3`, `AWS_REGION`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` directly in Fly secrets |
-| **AWS S3 / R2 / MinIO** | `DIFUNDI_S3_BUCKET` | Required | Target bucket name |
-| **AWS S3 / R2 / MinIO** | `DIFUNDI_S3_ACCESS_KEY_ID` | Required | IAM / R2 / MinIO access key ID |
-| **AWS S3 / R2 / MinIO** | `DIFUNDI_S3_SECRET_ACCESS_KEY` | Required | IAM / R2 / MinIO secret access key |
-| **AWS S3 / R2 / MinIO** | `DIFUNDI_S3_SESSION_TOKEN` | Optional | Only for temporary STS credentials |
-| **AWS S3 / R2 / MinIO** | `DIFUNDI_S3_REGION` | Optional | Default `us-east-1` (`auto` for Cloudflare R2) |
-| **R2 / MinIO / Custom** | `DIFUNDI_S3_ENDPOINT_URL` | Required for R2/MinIO | e.g. `https://<account-id>.r2.cloudflarestorage.com` |
-| **AWS S3 / R2 / MinIO** | `DIFUNDI_S3_PREFIX` | Optional | Default `difundi/` |
-| **MinIO / Self-Hosted** | `DIFUNDI_S3_FORCE_PATH_STYLE` | Optional | `"true"` for MinIO / path-style endpoints (default `"false"`) |
+| **AWS S3 / R2 / MinIO** | `DISTRIBUK_S3_BUCKET` | Required | Target bucket name |
+| **AWS S3 / R2 / MinIO** | `DISTRIBUK_S3_ACCESS_KEY_ID` | Required | IAM / R2 / MinIO access key ID |
+| **AWS S3 / R2 / MinIO** | `DISTRIBUK_S3_SECRET_ACCESS_KEY` | Required | IAM / R2 / MinIO secret access key |
+| **AWS S3 / R2 / MinIO** | `DISTRIBUK_S3_SESSION_TOKEN` | Optional | Only for temporary STS credentials |
+| **AWS S3 / R2 / MinIO** | `DISTRIBUK_S3_REGION` | Optional | Default `us-east-1` (`auto` for Cloudflare R2) |
+| **R2 / MinIO / Custom** | `DISTRIBUK_S3_ENDPOINT_URL` | Required for R2/MinIO | e.g. `https://<account-id>.r2.cloudflarestorage.com` |
+| **AWS S3 / R2 / MinIO** | `DISTRIBUK_S3_PREFIX` | Optional | Default `distribuk/` |
+| **MinIO / Self-Hosted** | `DISTRIBUK_S3_FORCE_PATH_STYLE` | Optional | `"true"` for MinIO / path-style endpoints (default `"false"`) |
 
 ---
 
 ### 3. Conditional Secrets — Transactional Email Providers
 
-Default is `DIFUNDI_EMAIL_PROVIDER=noop` (zero email credentials needed to test and deploy).
+Default is `DISTRIBUK_EMAIL_PROVIDER=noop` (zero email credentials needed to test and deploy).
 
 | Provider | Required Secrets / Vars | Optional Vars |
 | --- | --- | --- |
 | `noop` | *(none)* | — |
-| `resend` | `DIFUNDI_EMAIL_FROM`, `DIFUNDI_RESEND_API_KEY` | `DIFUNDI_RESEND_API_BASE` |
-| `sendgrid` | `DIFUNDI_EMAIL_FROM`, `DIFUNDI_SENDGRID_API_KEY` | `DIFUNDI_SENDGRID_API_BASE` |
-| `mailgun` | `DIFUNDI_EMAIL_FROM`, `DIFUNDI_MAILGUN_API_KEY`, `DIFUNDI_MAILGUN_DOMAIN` | `DIFUNDI_MAILGUN_API_BASE` (use `https://api.eu.mailgun.net` for EU) |
-| `smtp` | `DIFUNDI_EMAIL_FROM`, `DIFUNDI_SMTP_HOST` | `DIFUNDI_SMTP_PORT` (`587`), `DIFUNDI_SMTP_USERNAME`, `DIFUNDI_SMTP_PASSWORD`, `DIFUNDI_SMTP_TLS_MODE` (`starttls`\|`smtps`\|`plain`) |
+| `resend` | `DISTRIBUK_EMAIL_FROM`, `DISTRIBUK_RESEND_API_KEY` | `DISTRIBUK_RESEND_API_BASE` |
+| `sendgrid` | `DISTRIBUK_EMAIL_FROM`, `DISTRIBUK_SENDGRID_API_KEY` | `DISTRIBUK_SENDGRID_API_BASE` |
+| `mailgun` | `DISTRIBUK_EMAIL_FROM`, `DISTRIBUK_MAILGUN_API_KEY`, `DISTRIBUK_MAILGUN_DOMAIN` | `DISTRIBUK_MAILGUN_API_BASE` (use `https://api.eu.mailgun.net` for EU) |
+| `smtp` | `DISTRIBUK_EMAIL_FROM`, `DISTRIBUK_SMTP_HOST` | `DISTRIBUK_SMTP_PORT` (`587`), `DISTRIBUK_SMTP_USERNAME`, `DISTRIBUK_SMTP_PASSWORD`, `DISTRIBUK_SMTP_TLS_MODE` (`starttls`\|`smtps`\|`plain`) |
 
 ---
 
@@ -119,23 +119,23 @@ Default is `DIFUNDI_EMAIL_PROVIDER=noop` (zero email credentials needed to test 
 
 | Variable | Default in `fly.toml` | Purpose |
 | --- | --- | --- |
-| `DIFUNDI_ADMIN_EMAILS` | *(empty)* | Comma-separated admin emails allowed to view admin quota/audit endpoints |
-| `DIFUNDI_PUBLIC_BASE_URL` | `https://<app>.fly.dev` | Set this when using a custom domain (also register `<url>/auth/callback` in Google OAuth) |
-| `DIFUNDI_COMPLIANCE_DEFAULT_JURISDICTION` | `global_strict` | `eu_eea`, `uk`, `us_ca`, `br`, `jp`, `ch`, `ca`, or `global_strict` |
-| `DIFUNDI_COMPLIANCE_MAX_RETENTION_DAYS` | `365` | Maximum share retention ceiling in days (`0` = unlimited) |
-| `DIFUNDI_COMPLIANCE_CONTROLLER_NAME` | `Difundi Self-Hosted Operator` | Displayed in legal notices & EU/DE Impressum |
-| `DIFUNDI_COMPLIANCE_DPO_EMAIL` | `privacy@difundi.local` | Data Protection Officer contact email |
-| `DIFUNDI_MAX_SINGLE_ASSET_BYTES` | `52428800` (50 MiB) | Max upload size for a single asset |
-| `DIFUNDI_MAX_GROUP_BYTES` | `209715200` (200 MiB) | Max combined asset-group ZIP bundle size |
-| `DIFUNDI_DEFAULT_USER_QUOTA_BYTES` | `1073741824` (1 GiB) | Default encrypted storage quota per user |
+| `DISTRIBUK_ADMIN_EMAILS` | *(empty)* | Comma-separated admin emails allowed to view admin quota/audit endpoints |
+| `DISTRIBUK_PUBLIC_BASE_URL` | `https://<app>.fly.dev` | Set this when using a custom domain (also register `<url>/auth/callback` in Google OAuth) |
+| `DISTRIBUK_COMPLIANCE_DEFAULT_JURISDICTION` | `global_strict` | `eu_eea`, `uk`, `us_ca`, `br`, `jp`, `ch`, `ca`, or `global_strict` |
+| `DISTRIBUK_COMPLIANCE_MAX_RETENTION_DAYS` | `365` | Maximum share retention ceiling in days (`0` = unlimited) |
+| `DISTRIBUK_COMPLIANCE_CONTROLLER_NAME` | `Distribuk Self-Hosted Operator` | Displayed in legal notices & EU/DE Impressum |
+| `DISTRIBUK_COMPLIANCE_DPO_EMAIL` | `privacy@distribuk.local` | Data Protection Officer contact email |
+| `DISTRIBUK_MAX_SINGLE_ASSET_BYTES` | `52428800` (50 MiB) | Max upload size for a single asset |
+| `DISTRIBUK_MAX_GROUP_BYTES` | `209715200` (200 MiB) | Max combined asset-group ZIP bundle size |
+| `DISTRIBUK_DEFAULT_USER_QUOTA_BYTES` | `1073741824` (1 GiB) | Default encrypted storage quota per user |
 
 ---
 
 ## S3 Blob Storage on Fly.io (Fly Tigris vs AWS S3 / Cloudflare R2 / MinIO)
 
-> **Post-Quantum End-to-End Storage Privacy**: Even when using S3 blob storage, Difundi encrypts every asset blob **client-side inside `difundi-server`** using hybrid **ML-KEM-1024 + X25519 + AES-256-GCM (`PqEnvelopeV1`, `DFND`)** *before* issuing `PUT` to S3. Your S3 provider only ever receives authenticated post-quantum ciphertext.
+> **Post-Quantum End-to-End Storage Privacy**: Even when using S3 blob storage, Distribuk encrypts every asset blob **client-side inside `distribuk-server`** using hybrid **ML-KEM-1024 + X25519 + AES-256-GCM (`PqEnvelopeV1`, `DSTB`)** *before* issuing `PUT` to S3. Your S3 provider only ever receives authenticated post-quantum ciphertext.
 
-> **Important Architecture Invariant**: Even with `DIFUNDI_BLOB_BACKEND=s3`, the encrypted Fly Volume at `/data` still stores PQ-encrypted entity metadata, master keys (`keys/master.key.json`), and the ML-DSA-65 signed hash-chained audit log. **Always keep `--ha=false` (1 Machine)** and keep `[mounts]` attached to `/data`.
+> **Important Architecture Invariant**: Even with `DISTRIBUK_BLOB_BACKEND=s3`, the encrypted Fly Volume at `/data` still stores PQ-encrypted entity metadata, master keys (`keys/master.key.json`), and the ML-DSA-65 signed hash-chained audit log. **Always keep `--ha=false` (1 Machine)** and keep `[mounts]` attached to `/data`.
 
 ### Mode A — Fly.io Tigris (Recommended Native S3 on Fly.io)
 
@@ -145,79 +145,79 @@ With `scripts/fly-deploy.sh`, Tigris provisioning is fully automated:
 
 ```bash
 ./scripts/fly-deploy.sh \
-  --app my-difundi-app \
+  --app my-distribuk-app \
   --region ams \
   --blob-backend s3 \
   --s3-provider tigris
 ```
 
 What happens under the hood:
-1. If no Tigris bucket is attached yet, the script runs `fly storage create --app my-difundi-app --yes` (with stdout suppressed so credentials are never printed to CI logs).
+1. If no Tigris bucket is attached yet, the script runs `fly storage create --app my-distribuk-app --yes` (with stdout suppressed so credentials are never printed to CI logs).
 2. Fly automatically injects `BUCKET_NAME`, `AWS_ENDPOINT_URL_S3`, `AWS_REGION`, `AWS_ACCESS_KEY_ID`, and `AWS_SECRET_ACCESS_KEY` into your app's Fly secrets.
-3. `difundi-server` automatically detects these standard Tigris/AWS env variables as fallbacks when `DIFUNDI_BLOB_BACKEND=s3` and `DIFUNDI_S3_*` are not explicitly set.
+3. `distribuk-server` automatically detects these standard Tigris/AWS env variables as fallbacks when `DISTRIBUK_BLOB_BACKEND=s3` and `DISTRIBUK_S3_*` are not explicitly set.
 
 ### Mode B — External AWS S3, Cloudflare R2, or MinIO
 
 #### AWS S3 Example
 
 ```bash
-export DIFUNDI_GOOGLE_CLIENT_ID="..."
-export DIFUNDI_GOOGLE_CLIENT_SECRET="..."
-export DIFUNDI_S3_BUCKET="my-difundi-encrypted-blobs"
-export DIFUNDI_S3_ACCESS_KEY_ID="AKIA..."
-export DIFUNDI_S3_SECRET_ACCESS_KEY="..."
+export DISTRIBUK_GOOGLE_CLIENT_ID="..."
+export DISTRIBUK_GOOGLE_CLIENT_SECRET="..."
+export DISTRIBUK_S3_BUCKET="my-distribuk-encrypted-blobs"
+export DISTRIBUK_S3_ACCESS_KEY_ID="AKIA..."
+export DISTRIBUK_S3_SECRET_ACCESS_KEY="..."
 
 ./scripts/fly-deploy.sh \
-  --app my-difundi-app \
+  --app my-distribuk-app \
   --region fra \
   --blob-backend s3 \
   --s3-provider aws_s3 \
   --s3-region eu-central-1 \
-  --s3-prefix "difundi/"
+  --s3-prefix "distribuk/"
 ```
 
 #### Cloudflare R2 Example
 
 ```bash
-export DIFUNDI_GOOGLE_CLIENT_ID="..."
-export DIFUNDI_GOOGLE_CLIENT_SECRET="..."
-export DIFUNDI_S3_BUCKET="my-difundi-r2-blobs"
-export DIFUNDI_S3_ACCESS_KEY_ID="..."
-export DIFUNDI_S3_SECRET_ACCESS_KEY="..."
+export DISTRIBUK_GOOGLE_CLIENT_ID="..."
+export DISTRIBUK_GOOGLE_CLIENT_SECRET="..."
+export DISTRIBUK_S3_BUCKET="my-distribuk-r2-blobs"
+export DISTRIBUK_S3_ACCESS_KEY_ID="..."
+export DISTRIBUK_S3_SECRET_ACCESS_KEY="..."
 
 ./scripts/fly-deploy.sh \
-  --app my-difundi-app \
+  --app my-distribuk-app \
   --region ams \
   --blob-backend s3 \
   --s3-provider r2_custom \
   --s3-region auto \
   --s3-endpoint-url "https://<YOUR_ACCOUNT_ID>.r2.cloudflarestorage.com" \
-  --s3-prefix "difundi/" \
+  --s3-prefix "distribuk/" \
   --s3-force-path-style false
 ```
 
 *(For self-hosted MinIO, pass `--s3-force-path-style true` and your MinIO HTTPS endpoint URL.)*
 
-#### Least-Privilege AWS IAM Policy (Scoped to `difundi/*`)
+#### Least-Privilege AWS IAM Policy (Scoped to `distribuk/*`)
 
-Difundi's SigV4 S3 adapter (`crates/difundi-storage`) performs only `PUT`, `GET`, `HEAD`, and `DELETE` object requests under your configured prefix. Attach this minimal IAM policy to a dedicated IAM user/role:
+Distribuk's SigV4 S3 adapter (`crates/distribuk-storage`) performs only `PUT`, `GET`, `HEAD`, and `DELETE` object requests under your configured prefix. Attach this minimal IAM policy to a dedicated IAM user/role:
 
 ```json
 {
   "Version": "2012-10-17",
   "Statement": [
     {
-      "Sid": "DifundiEncryptedBlobObjects",
+      "Sid": "DistribukEncryptedBlobObjects",
       "Effect": "Allow",
       "Action": [
         "s3:PutObject",
         "s3:GetObject",
         "s3:DeleteObject"
       ],
-      "Resource": "arn:aws:s3:::YOUR_BUCKET_NAME/difundi/*"
+      "Resource": "arn:aws:s3:::YOUR_BUCKET_NAME/distribuk/*"
     },
     {
-      "Sid": "DifundiPrefixHead404Semantics",
+      "Sid": "DistribukPrefixHead404Semantics",
       "Effect": "Allow",
       "Action": [
         "s3:ListBucket"
@@ -226,7 +226,7 @@ Difundi's SigV4 S3 adapter (`crates/difundi-storage`) performs only `PUT`, `GET`
       "Condition": {
         "StringLike": {
           "s3:prefix": [
-            "difundi/*"
+            "distribuk/*"
           ]
         }
       }
@@ -243,15 +243,15 @@ Difundi's SigV4 S3 adapter (`crates/difundi-storage`) performs only `PUT`, `GET`
 
 ### Why `--ha=false` (1 Machine) Is Enforced
 
-Difundi intentionally uses **zero databases** — all state is stored as PQ-encrypted plain files written atomically with `fs2` advisory file locks on `/data`. Running two Fly Machines simultaneously with separate Fly Volumes would cause split-brain state divergence. Always deploy with `--ha=false` and verify only 1 Machine is active:
+Distribuk intentionally uses **zero databases** — all state is stored as PQ-encrypted plain files written atomically with `fs2` advisory file locks on `/data`. Running two Fly Machines simultaneously with separate Fly Volumes would cause split-brain state divergence. Always deploy with `--ha=false` and verify only 1 Machine is active:
 
 ```bash
-fly machines list --app my-difundi-app
+fly machines list --app my-distribuk-app
 ```
 
 ### Auto-Stop vs Continuous Expiry Reaper
 
-`fly.toml` defaults to `auto_stop_machines = "off"` and `min_machines_running = 1` so Difundi's background expiry reaper runs continuously on schedule. If you prefer lower cost with scale-to-zero on idle traffic, edit `fly.toml`:
+`fly.toml` defaults to `auto_stop_machines = "off"` and `min_machines_running = 1` so Distribuk's background expiry reaper runs continuously on schedule. If you prefer lower cost with scale-to-zero on idle traffic, edit `fly.toml`:
 
 ```toml
 [http_service]
@@ -264,24 +264,24 @@ fly machines list --app my-difundi-app
 
 ### Backing Up Your Master Key (`keys/master.key.json`) & Volume Snapshots
 
-On first boot, Difundi generates its ML-KEM-1024 + X25519 + ML-DSA-65 master keypair at `/data/keys/master.key.json` (`0600`). **Without this key file, encrypted files on `/data` and S3 blobs cannot be decrypted.**
+On first boot, Distribuk generates its ML-KEM-1024 + X25519 + ML-DSA-65 master keypair at `/data/keys/master.key.json` (`0600`). **Without this key file, encrypted files on `/data` and S3 blobs cannot be decrypted.**
 
 1. **Automated Daily Volume Snapshots** (enabled by default by Fly.io for 5 days):
    ```bash
-   fly volumes list --app my-difundi-app
+   fly volumes list --app my-distribuk-app
    fly volumes snapshots list <volume-id>
    ```
 2. **Offline Encrypted Master Key Backup**:
    ```bash
    # Download master key over WireGuard-encrypted Fly SSH SFTP into a 0600 local file
    umask 077
-   fly ssh sftp get /data/keys/master.key.json ./master.key.json.backup --app my-difundi-app
+   fly ssh sftp get /data/keys/master.key.json ./master.key.json.backup --app my-distribuk-app
    ```
    Encrypt `./master.key.json.backup` with your offline password manager / hardware key (e.g. `age` or `gpg`) and securely delete the plaintext local copy immediately.
 3. **Restoring from a Volume Snapshot**:
    ```bash
-   fly volumes create difundi_data \
-     --app my-difundi-app \
+   fly volumes create distribuk_data \
+     --app my-distribuk-app \
      --region ams \
      --snapshot-id <snapshot-id> \
      --size 5
@@ -302,13 +302,13 @@ sh -n scripts/docker-entrypoint.sh
 bash -n scripts/fly-deploy.sh
 
 # Dry-run Local FS mode
-./scripts/fly-deploy.sh --dry-run --app difundi-test --region ams
+./scripts/fly-deploy.sh --dry-run --app distribuk-test --region ams
 
 # Dry-run Fly Tigris S3 mode
-./scripts/fly-deploy.sh --dry-run --app difundi-test --region fra --blob-backend s3 --s3-provider tigris
+./scripts/fly-deploy.sh --dry-run --app distribuk-test --region fra --blob-backend s3 --s3-provider tigris
 
 # Dry-run External AWS S3 / R2 mode
-./scripts/fly-deploy.sh --dry-run --app difundi-test --region iad --blob-backend s3 --s3-provider aws_s3 --s3-bucket my-bucket --s3-region us-east-1
+./scripts/fly-deploy.sh --dry-run --app distribuk-test --region iad --blob-backend s3 --s3-provider aws_s3 --s3-bucket my-bucket --s3-region us-east-1
 ```
 
 ### 2. Post-Deploy Health & PQ Cryptography Verification

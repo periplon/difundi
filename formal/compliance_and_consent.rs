@@ -1,4 +1,4 @@
-//! Formal Verification of Difundi Multi-Country Regulatory Compliance,
+//! Formal Verification of Distribuk Multi-Country Regulatory Compliance,
 //! Consent Management, Retention Ceilings, and DSAR Right-to-Erasure Invariants
 //!
 //! Covers regulatory regimes: GDPR / ePrivacy / TDDDG (`EuEea`), UK GDPR (`Uk`),
@@ -20,7 +20,7 @@ verus! {
 // Domain Types
 // ============================================================================
 
-/// Supported regulatory compliance jurisdictions in Difundi.
+/// Supported regulatory compliance jurisdictions in Distribuk.
 #[derive(PartialEq, Eq, Copy, Clone)]
 pub enum ComplianceJurisdiction {
     /// EU / EEA: GDPR, ePrivacy Directive, TDDDG, DSA (strict opt-in).

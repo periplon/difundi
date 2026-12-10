@@ -1,15 +1,15 @@
 /**
- * Difundi French (fr-FR) Locale Dictionary.
+ * Distribuk French (fr-FR) Locale Dictionary.
  */
 export const fr = {
   // Document & Skip Links
-  'meta.title': 'Difundi — Partage Sécurisé de Fichiers Post-Quantique',
+  'meta.title': 'Distribuk — Partage Sécurisé de Fichiers Post-Quantique',
   'skip.main': 'Aller au contenu principal',
   'skip.footer': 'Aller au pied de page légal et d’accessibilité',
-  'boot.loading': 'Initialisation de la session sécurisée Difundi…',
+  'boot.loading': 'Initialisation de la session sécurisée Distribuk…',
 
   // Common UI & Controls
-  'common.brandName': 'Difundi',
+  'common.brandName': 'Distribuk',
   'common.language': 'Langue',
   'common.accessibility': 'Accessibilité',
   'common.a11yShort': 'A11y',
@@ -42,8 +42,8 @@ export const fr = {
   'common.signOut': 'Se déconnecter',
   'common.signedOutToast': 'Déconnexion sécurisée effectuée',
   'common.signOutFailed': 'Échec de la déconnexion',
-  'common.homeAria': 'Accueil Difundi',
-  'common.goHome': 'Aller à l’accueil Difundi',
+  'common.homeAria': 'Accueil Distribuk',
+  'common.goHome': 'Aller à l’accueil Distribuk',
   'common.myVault': 'Mon coffre',
   'common.goToMyVault': 'Aller à mon coffre',
   'common.tryAgain': 'Réessayer',
@@ -92,12 +92,12 @@ export const fr = {
   'landing.brandTag': 'Coffre Post-Quantique',
   'landing.eyebrow': 'NIST FIPS 203 & FIPS 204 · Architecture Sans Base de Données',
   'landing.h1': 'Partagez vos fichiers sensibles avec un contrôle de coffre-fort et une garantie post-quantique.',
-  'landing.lead': 'Difundi chiffre chaque fichier et métadonnée au repos en cryptographie post-quantique hybride, applique atomiquement vos politiques d’accès et d’expiration, et signe chaque événement d’audit avec ML-DSA-65.',
+  'landing.lead': 'Distribuk chiffre chaque fichier et métadonnée au repos en cryptographie post-quantique hybride, applique atomiquement vos politiques d’accès et d’expiration, et signe chaque événement d’audit avec ML-DSA-65.',
   'landing.specAtRest': 'Au repos : {value}',
   'landing.specAuditSig': 'Signature audit : {value}',
   'landing.specMaxAsset': 'Fichier max : {value}',
   'landing.specBackend': 'Stockage : {value}',
-  'landing.signInTitle': 'Connexion à Difundi',
+  'landing.signInTitle': 'Connexion à Distribuk',
   'landing.signInSub': 'Authentifiez-vous avec Google via OAuth2 + PKCE (S256) pour gérer vos fichiers chiffrés, partages et preuves d’audit.',
   'landing.continueGoogle': 'Continuer avec Google',
   'landing.guarantee1': 'Cookies de session chiffrés HttpOnly et SameSite=Lax',
@@ -426,7 +426,7 @@ export const fr = {
   'security.maxAssetGroup': 'Groupe de Fichiers Max',
   'security.defaultUserQuota': 'Quota Utilisateur par Défaut',
   'security.postureTitle': 'Posture Cryptographique & Système',
-  'security.postureSub': 'Capacités en temps réel rapportées par le serveur Rust Difundi (/api/health).',
+  'security.postureSub': 'Capacités en temps réel rapportées par le serveur Rust Distribuk (/api/health).',
   'security.statusBadge': 'Statut : {status}',
   'security.postureKemLabel': 'Encapsulation de Clés (Au Repos)',
   'security.postureKemSub': 'Hybride NIST FIPS 203 + X25519 + AES-256-GCM',
@@ -581,7 +581,7 @@ export const fr = {
   // Cookie Consent Platform (Zero Dark Patterns) & GPC
   'consent.bannerAria': 'Préférences de cookies et confidentialité',
   'consent.bannerTitle': 'Vos choix de confidentialité et cookies',
-  'consent.bannerBody': 'Difundi n’utilise que des cookies strictement nécessaires à votre session chiffrée et zéro traceur publicitaire tiers. Les options non essentielles sont DÉSACTIVÉES par défaut.',
+  'consent.bannerBody': 'Distribuk n’utilise que des cookies strictement nécessaires à votre session chiffrée et zéro traceur publicitaire tiers. Les options non essentielles sont DÉSACTIVÉES par défaut.',
   'consent.rejectAll': 'Tout Refuser (Non Essentiels)',
   'consent.acceptAll': 'Tout Accepter',
   'consent.customize': 'Personnaliser',
@@ -627,7 +627,7 @@ export const fr = {
 
   // Legal Footer & Legal Center
   'footer.aria': 'Pied de page légal, confidentialité et accessibilité',
-  'footer.versionInfo': 'Difundi v{version} · Coffre Chiffré Sans Base de Données',
+  'footer.versionInfo': 'Distribuk v{version} · Coffre Chiffré Sans Base de Données',
   'footer.privacy': 'Politique de Confidentialité',
   'footer.terms': 'Conditions d’Utilisation',
   'footer.cookies': 'Politique de Cookies',
@@ -668,13 +668,13 @@ export const fr = {
   'legal.runtimeAudit': 'Signatures d’Audit',
   'legal.runtimeDb': 'Moteur de Base de Données',
   'legal.runtimeTrackers': 'Traceurs Tiers',
-  'legal.ccpaBanner': 'Difundi ne vend ni ne partage aucune donnée personnelle à des fins publicitaires et respecte automatiquement les signaux Global Privacy Control (Sec-GPC: 1).',
+  'legal.ccpaBanner': 'Distribuk ne vend ni ne partage aucune donnée personnelle à des fins publicitaires et respecte automatiquement les signaux Global Privacy Control (Sec-GPC: 1).',
 
   // Abuse Reporting (EU DSA Art. 16 / DMCA)
   'abuse.modalTitle': 'Signaler un Contenu Illicite ou un Abus (UE DSA Art. 16)',
   'abuse.modalSubtitle': 'Soumettez un signalement circonstancié pour contenu illicite, violation de droits d’auteur, vie privée ou logiciel malveillant.',
   'abuse.targetLabel': 'URL ou jeton du partage signalé',
-  'abuse.targetPlaceholder': 'https://difundi.example/s/… ou jeton',
+  'abuse.targetPlaceholder': 'https://distribuk.example/s/… ou jeton',
   'abuse.categoryLabel': 'Catégorie d’infraction',
   'abuse.cat.illegal_content': 'Contenu Illicite (UE DSA Art. 16)',
   'abuse.cat.copyright': 'Droits d’Auteur / Propriété Intellectuelle (DMCA)',
@@ -779,7 +779,7 @@ export const fr = {
 
   // Fly.io Self-Host Deployment Wizard
   'deploy.buttonLabel': 'Déployer sur Fly.io',
-  'deploy.modalTitle': 'Déployer Difundi sur Fly.io',
+  'deploy.modalTitle': 'Déployer Distribuk sur Fly.io',
   'deploy.modalSubtitle': 'Générez un fly.toml durci pour la production, l’URI OAuth2, la liste des secrets et les commandes CLI sans base de données.',
   'deploy.loadingDefaults': 'Chargement des paramètres Fly.io par défaut…',
   'deploy.loadDefaultsFailed': 'Impossible de charger les paramètres Fly.io depuis le serveur.',
@@ -787,7 +787,7 @@ export const fr = {
   'deploy.planFailed': 'Impossible de générer le plan de déploiement Fly.io.',
   'deploy.sectionApp': '1. Application, Région & Volume Chiffré',
   'deploy.appNameLabel': 'Nom de l’application Fly.io',
-  'deploy.appNamePlaceholder': 'difundi-vault',
+  'deploy.appNamePlaceholder': 'distribuk-vault',
   'deploy.appNameHint': '3 à 63 lettres minuscules ASCII, chiffres ou tirets simples.',
   'deploy.regionLabel': 'Région principale',
   'deploy.volumeLabel': 'Taille du volume chiffré (Go)',
@@ -820,13 +820,13 @@ export const fr = {
   'deploy.s3.custom_s3': 'S3 personnalisé (MinIO / Backblaze B2 / Scaleway)',
   'deploy.s3TigrisNotice': 'La commande « fly storage create --app {app} » provisionne automatiquement un bucket Tigris et injecte BUCKET_NAME, AWS_ENDPOINT_URL_S3, AWS_ACCESS_KEY_ID et AWS_SECRET_ACCESS_KEY comme secrets Fly.',
   'deploy.s3BucketLabel': 'Nom du bucket S3',
-  'deploy.s3BucketPlaceholder': 'mon-difundi-blobs',
+  'deploy.s3BucketPlaceholder': 'distribuk-prod-blobs',
   'deploy.s3RegionLabel': 'Région S3',
   'deploy.s3RegionPlaceholder': 'us-east-1 ou auto',
   'deploy.s3EndpointLabel': 'URL de endpoint S3 personnalisé (https://)',
   'deploy.s3EndpointPlaceholder': 'https://<account-id>.r2.cloudflarestorage.com',
   'deploy.s3PrefixLabel': 'Préfixe de clé objet',
-  'deploy.s3PrefixPlaceholder': 'difundi/',
+  'deploy.s3PrefixPlaceholder': 'distribuk/',
   'deploy.s3PathStyleLabel': 'Forcer l’adressage path-style',
   'deploy.s3PathStyleDesc': 'Activez pour MinIO ou les endpoints S3 sans sous-domaines virtual-hosted.',
   'deploy.generateBtn': 'Générer le Plan Fly.io',
@@ -863,7 +863,7 @@ export const fr = {
 
   // Dashboard Quota & Security Card
   'deploy.securityCardTitle': 'Déployer sur Fly.io (Auto-hébergement)',
-  'deploy.securityCardSub': 'Déployez votre propre coffre Difundi sans base de données sur un volume chiffré Fly.io avec stockage optionnel Fly.io Tigris, AWS S3, Cloudflare R2 ou S3 personnalisé.',
+  'deploy.securityCardSub': 'Déployez votre propre coffre Distribuk sans base de données sur un volume chiffré Fly.io avec stockage optionnel Fly.io Tigris, AWS S3, Cloudflare R2 ou S3 personnalisé.',
   'deploy.securityCardBadge': 'Sans BD · Volume Fly + S3/Tigris',
 
   // Secret Checklist Keys
@@ -883,7 +883,7 @@ export const fr = {
   'deploy.secret.s3_bucket.obtain': 'Utilisez le bucket créé sur AWS S3, Cloudflare R2, MinIO ou votre fournisseur S3.',
   'deploy.secret.s3_access_key.desc': 'ID de clé d’accès limité au bucket S3 cible.',
   'deploy.secret.s3_access_key.obtain': 'Créez un jeton IAM / R2 à privilèges minimaux (PutObject, GetObject, DeleteObject, HeadObject).',
-  'deploy.secret.s3_secret_key.desc': 'Clé secrète associée à DIFUNDI_S3_ACCESS_KEY_ID.',
+  'deploy.secret.s3_secret_key.desc': 'Clé secrète associée à DISTRIBUK_S3_ACCESS_KEY_ID.',
   'deploy.secret.s3_secret_key.obtain': 'Copiez la clé secrète générée avec votre clé d’accès S3 / R2.',
   'deploy.secret.s3_session_token.desc': 'Jeton de session temporaire AWS STS optionnel.',
   'deploy.secret.s3_session_token.obtain': 'Requis uniquement pour l’authentification via identifiants temporaires STS.',

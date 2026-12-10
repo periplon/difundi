@@ -1,15 +1,15 @@
 /**
- * Difundi Japanese (ja-JP) Locale Dictionary.
+ * Distribuk Japanese (ja-JP) Locale Dictionary.
  */
 export const ja = {
   // Document & Skip Links
-  'meta.title': 'Difundi — 耐量子暗号セキュア資産共有',
+  'meta.title': 'Distribuk — 耐量子暗号セキュア資産共有',
   'skip.main': 'メインコンテンツへスキップ',
   'skip.footer': '法務およびアクセシビリティフッターへスキップ',
-  'boot.loading': 'Difundi セキュアセッションを初期化しています…',
+  'boot.loading': 'Distribuk セキュアセッションを初期化しています…',
 
   // Common UI & Controls
-  'common.brandName': 'Difundi',
+  'common.brandName': 'Distribuk',
   'common.language': '言語',
   'common.accessibility': 'アクセシビリティ',
   'common.a11yShort': 'A11y',
@@ -42,8 +42,8 @@ export const ja = {
   'common.signOut': 'サインアウト',
   'common.signedOutToast': '安全にサインアウトしました',
   'common.signOutFailed': 'サインアウトに失敗しました',
-  'common.homeAria': 'Difundi ホーム',
-  'common.goHome': 'Difundi ホームへ移動',
+  'common.homeAria': 'Distribuk ホーム',
+  'common.goHome': 'Distribuk ホームへ移動',
   'common.myVault': 'マイ保管庫',
   'common.goToMyVault': 'マイ保管庫へ移動',
   'common.tryAgain': '再試行',
@@ -92,12 +92,12 @@ export const ja = {
   'landing.brandTag': '耐量子暗号ファイル保管庫',
   'landing.eyebrow': 'NIST FIPS 203 & FIPS 204 · ゼロデータベース構成',
   'landing.h1': '耐量子暗号と厳格な制御で機密ファイルを安全に共有。',
-  'landing.lead': 'Difundi はすべてのファイルとメタデータをハイブリッド耐量子暗号で保存時暗号化し、受信者制御・有効期限を原子的に適用し、すべての監査イベントを ML-DSA-65 で署名します。',
+  'landing.lead': 'Distribuk はすべてのファイルとメタデータをハイブリッド耐量子暗号で保存時暗号化し、受信者制御・有効期限を原子的に適用し、すべての監査イベントを ML-DSA-65 で署名します。',
   'landing.specAtRest': '保存暗号: {value}',
   'landing.specAuditSig': '監査署名: {value}',
   'landing.specMaxAsset': '最大ファイル: {value}',
   'landing.specBackend': 'ストレージ: {value}',
-  'landing.signInTitle': 'Difundi にサインイン',
+  'landing.signInTitle': 'Distribuk にサインイン',
   'landing.signInSub': 'Google アカウント（OAuth2 + PKCE S256）で認証し、暗号化ファイル・共有・監査証明を管理します。',
   'landing.continueGoogle': 'Google で続行',
   'landing.guarantee1': 'HttpOnly / SameSite=Lax の暗号化セッション Cookie',
@@ -426,7 +426,7 @@ export const ja = {
   'security.maxAssetGroup': 'グループ上限',
   'security.defaultUserQuota': '標準ユーザー上限',
   'security.postureTitle': '暗号・ランタイム状態',
-  'security.postureSub': 'Difundi Rust サーバー（/api/health）から取得したリアルタイム情報。',
+  'security.postureSub': 'Distribuk Rust サーバー（/api/health）から取得したリアルタイム情報。',
   'security.statusBadge': '状態: {status}',
   'security.postureKemLabel': '鍵カプセル化（保存時）',
   'security.postureKemSub': 'ハイブリッド NIST FIPS 203 + X25519 + AES-256-GCM',
@@ -581,7 +581,7 @@ export const ja = {
   // Cookie Consent Platform (Zero Dark Patterns) & GPC
   'consent.bannerAria': 'Cookie とプライバシー設定',
   'consent.bannerTitle': 'プライバシーと Cookie の選択',
-  'consent.bannerBody': 'Difundi は暗号化セッション維持に必要な必須 Cookie のみを使用し、第三者の広告・追跡 Cookie は一切使用しません。任意カテゴリは既定でオフです。',
+  'consent.bannerBody': 'Distribuk は暗号化セッション維持に必要な必須 Cookie のみを使用し、第三者の広告・追跡 Cookie は一切使用しません。任意カテゴリは既定でオフです。',
   'consent.rejectAll': '必須以外をすべて拒否',
   'consent.acceptAll': 'すべて同意',
   'consent.customize': '設定をカスタマイズ',
@@ -627,7 +627,7 @@ export const ja = {
 
   // Legal Footer & Legal Center
   'footer.aria': '法務・プライバシー・アクセシビリティフッター',
-  'footer.versionInfo': 'Difundi v{version} · ゼロデータベース暗号化保管庫',
+  'footer.versionInfo': 'Distribuk v{version} · ゼロデータベース暗号化保管庫',
   'footer.privacy': 'プライバシーポリシー',
   'footer.terms': '利用規約',
   'footer.cookies': 'Cookie ポリシー',
@@ -668,13 +668,13 @@ export const ja = {
   'legal.runtimeAudit': '監査署名',
   'legal.runtimeDb': 'データベースエンジン',
   'legal.runtimeTrackers': '第三者トラッカー',
-  'legal.ccpaBanner': 'Difundi は個人情報を広告目的で販売・共有せず、Global Privacy Control (Sec-GPC: 1) 信号を自動的に尊重します。',
+  'legal.ccpaBanner': 'Distribuk は個人情報を広告目的で販売・共有せず、Global Privacy Control (Sec-GPC: 1) 信号を自動的に尊重します。',
 
   // Abuse Reporting (EU DSA Art. 16 / DMCA)
   'abuse.modalTitle': '違法コンテンツまたは不正利用の通報 (EU DSA 第16条)',
   'abuse.modalSubtitle': '違法コンテンツ、著作権侵害、プライバシー侵害、マルウェアに関する通報を送信します。',
   'abuse.targetLabel': '対象の共有 URL またはトークン',
-  'abuse.targetPlaceholder': 'https://difundi.example/s/… またはトークン',
+  'abuse.targetPlaceholder': 'https://distribuk.example/s/… またはトークン',
   'abuse.categoryLabel': '違反カテゴリ',
   'abuse.cat.illegal_content': '違法コンテンツ (EU DSA 第16条)',
   'abuse.cat.copyright': '著作権・知的財産権侵害 (DMCA)',
@@ -779,7 +779,7 @@ export const ja = {
 
   // Fly.io Self-Host Deployment Wizard
   'deploy.buttonLabel': 'Fly.io にデプロイ',
-  'deploy.modalTitle': 'Difundi を Fly.io にデプロイ',
+  'deploy.modalTitle': 'Distribuk を Fly.io にデプロイ',
   'deploy.modalSubtitle': 'ゼロデータベース構成の本番硬化済み fly.toml、OAuth2 リダイレクト URI、シークレット一覧、CLI コマンドを生成します。',
   'deploy.loadingDefaults': 'Fly.io の既定設定を読み込んでいます…',
   'deploy.loadDefaultsFailed': 'サーバーから Fly.io の既定設定を取得できませんでした。',
@@ -787,7 +787,7 @@ export const ja = {
   'deploy.planFailed': 'Fly.io デプロイ計画を生成できませんでした。',
   'deploy.sectionApp': '1. アプリ・リージョン・暗号化ボリューム',
   'deploy.appNameLabel': 'Fly.io アプリ名',
-  'deploy.appNamePlaceholder': 'difundi-vault',
+  'deploy.appNamePlaceholder': 'distribuk-vault',
   'deploy.appNameHint': '3〜63 文字の半角英小文字・数字・単一ハイフン。',
   'deploy.regionLabel': 'プライマリリージョン',
   'deploy.volumeLabel': '暗号化ボリューム容量 (GB)',
@@ -820,13 +820,13 @@ export const ja = {
   'deploy.s3.custom_s3': 'カスタム S3 互換 (MinIO / Backblaze B2 / Scaleway)',
   'deploy.s3TigrisNotice': '「fly storage create --app {app}」を実行すると、Tigris バケットが自動作成され BUCKET_NAME・AWS_ENDPOINT_URL_S3・AWS_ACCESS_KEY_ID・AWS_SECRET_ACCESS_KEY が Fly シークレットとして自動設定されます。',
   'deploy.s3BucketLabel': 'S3 バケット名',
-  'deploy.s3BucketPlaceholder': 'my-difundi-blobs',
+  'deploy.s3BucketPlaceholder': 'distribuk-prod-blobs',
   'deploy.s3RegionLabel': 'S3 リージョン',
   'deploy.s3RegionPlaceholder': 'us-east-1 または auto',
   'deploy.s3EndpointLabel': 'カスタム S3 エンドポイント URL (https://)',
   'deploy.s3EndpointPlaceholder': 'https://<account-id>.r2.cloudflarestorage.com',
   'deploy.s3PrefixLabel': 'オブジェクトキープレフィックス',
-  'deploy.s3PrefixPlaceholder': 'difundi/',
+  'deploy.s3PrefixPlaceholder': 'distribuk/',
   'deploy.s3PathStyleLabel': 'パススタイルアクセスを強制',
   'deploy.s3PathStyleDesc': 'MinIO や仮想ホスト形式に非対応の S3 エンドポイントで有効にしてください。',
   'deploy.generateBtn': 'Fly.io プランを生成',
@@ -863,7 +863,7 @@ export const ja = {
 
   // Dashboard Quota & Security Card
   'deploy.securityCardTitle': 'Fly.io にデプロイ（セルフホスト）',
-  'deploy.securityCardSub': '単一の暗号化 Fly.io ボリュームと任意の Fly.io Tigris / AWS S3 / Cloudflare R2 / カスタム S3 でゼロデータベース Difundi 保管庫を立ち上げます。',
+  'deploy.securityCardSub': '単一の暗号化 Fly.io ボリュームと任意の Fly.io Tigris / AWS S3 / Cloudflare R2 / カスタム S3 でゼロデータベース Distribuk 保管庫を立ち上げます。',
   'deploy.securityCardBadge': 'ゼロDB · Fly ボリューム + S3/Tigris',
 
   // Secret Checklist Keys
@@ -883,7 +883,7 @@ export const ja = {
   'deploy.secret.s3_bucket.obtain': 'AWS S3、Cloudflare R2、MinIO 等で作成したバケット名を指定します。',
   'deploy.secret.s3_access_key.desc': '対象 S3 バケットにスコープされたアクセスキー ID。',
   'deploy.secret.s3_access_key.obtain': 'PutObject / GetObject / DeleteObject / HeadObject 権限の最小権限 IAM / R2 トークンを作成します。',
-  'deploy.secret.s3_secret_key.desc': 'DIFUNDI_S3_ACCESS_KEY_ID と対になるシークレットキー。',
+  'deploy.secret.s3_secret_key.desc': 'DISTRIBUK_S3_ACCESS_KEY_ID と対になるシークレットキー。',
   'deploy.secret.s3_secret_key.obtain': 'S3 / R2 アクセスキー ID と同時に生成されたシークレットキーをコピーします。',
   'deploy.secret.s3_session_token.desc': '任意の AWS STS 一時セッショントークン。',
   'deploy.secret.s3_session_token.obtain': '短寿命 STS 認証情報を使用する場合のみ必要です。',
