@@ -32,8 +32,14 @@
 - **Hexagonal Architecture (Ports & Adapters), SOLID & Clean Architecture**
   - 8-crate Cargo workspace (`difundi-domain`, `difundi-application`, `difundi-crypto`, `difundi-storage`, `difundi-email`, `difundi-auth`, `difundi-web`, `difundi-server`) with `unsafe_code = "forbid"`.
   - See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for full architecture and API reference.
+- **Internationalization (`i18n`) & Multi-Country Regulatory Compliance**
+  - **6 Locales** (`en`, `es`, `fr`, `de`, `ja`, `ar` with full CSS logical-property **Arabic RTL `dir="rtl"`** mirroring, BiDi-isolated numeric/byte readouts, localized 7×6 email templates, and localized 6×6 legal documents).
+  - **8 Regulatory Jurisdiction Profiles** (`eu_eea`, `uk`, `us_ca`, `br`, `jp`, `ch`, `ca`, `global_strict`) covering EU GDPR + ePrivacy/TDDDG §25 + DDG §5 Impressum + EU DSA Art. 16 + EAA/EN 301 549, UK GDPR + PECR, US CCPA/CPRA + **`Sec-GPC: 1` Global Privacy Control**, Brazil LGPD, Japan APPI, Swiss FADP, and Canada PIPEDA/Law 25.
+  - **Zero-Dark-Pattern CMP** (equal-prominence Reject All / Accept All, PQ-encrypted consent receipts, 1-click withdrawal), **Self-Service DSAR** (ML-DSA-65 signed personal data export, profile rectification, GDPR Art. 17 right to erasure preserving ML-DSA-65 audit chain integrity), **EU DSA Abuse Reporting**, and **Configurable Retention Ceilings**.
+  - **WCAG 2.2 AA/AAA Accessibility Preferences Drawer** (`Alt+A`: High-Contrast AAA, 100%–150% Text Scale, Dyslexia-Friendly Reading, Reduced Motion, Enhanced Focus Rings, ARIA `tablist` keyboard nav, modal focus traps).
+  - See [docs/COMPLIANCE_AND_I18N.md](docs/COMPLIANCE_AND_I18N.md) for the complete compliance specification.
 - **Formal Verification with Verus (`formal/`)**
-  - **84 verified proof obligations, 0 errors** under `verus --no-cheating` covering expiration & access control, per-recipient caps, overflow-safe quota enforcement, and 1-based tamper-proof audit chains.
+  - **116 verified proof obligations, 0 errors** under `verus --no-cheating` across 4 proof modules covering expiration & access control, per-recipient caps, overflow-safe quota enforcement, 1-based tamper-proof audit chains, opt-in prior consent soundness, `Sec-GPC: 1` dominance, retention upper bounds, and DSAR erasure soundness.
 
 ---
 

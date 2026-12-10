@@ -1,6 +1,7 @@
 /**
  * Difundi REST API Client.
- * Wired strictly to the endpoints defined in docs/ARCHITECTURE.md §9.3.
+ * Wired strictly to the endpoints defined in docs/ARCHITECTURE.md §9.3
+ * and docs/COMPLIANCE_AND_I18N.md §5.
  *
  * Security invariants:
  * - Every mutating request (POST, PUT, PATCH, DELETE) includes X-Difundi-CSRF: 1
@@ -8,6 +9,8 @@
  * - Share passphrases are sent exclusively via X-Share-Passphrase header or JSON body
  *   on /verify-passphrase — NEVER in URL query parameters.
  */
+
+import { t } from './i18n/index.js';
 
 let csrfToken = null;
 
@@ -21,7 +24,7 @@ export function getCsrfToken() {
 
 export class ApiError extends Error {
   constructor(status, code, message, details = null, retryAfter = null) {
-    super(message || 'Request failed');
+    super(message || t('error.GENERIC', { status: status || 0 }));
     this.name = 'ApiError';
     this.status = status;
     this.code = code || 'UNKNOWN_ERROR';
@@ -30,25 +33,32 @@ export class ApiError extends Error {
   }
 }
 
-const FRIENDLY_ERROR_MESSAGES = {
-  VALIDATION_ERROR: 'Please check your input fields and try again.',
-  AUTHENTICATION_REQUIRED: 'Sign in with Google to access this resource.',
-  PASSPHRASE_REQUIRED: 'A passphrase is required to unlock this share.',
-  ACCESS_DENIED: 'Your account is not authorized to access this share.',
-  INVALID_PASSPHRASE: 'Incorrect passphrase. Please try again.',
-  CSRF_REQUIRED: 'Security verification failed. Please refresh the page and retry.',
-  NOT_FOUND: 'The requested item could not be found.',
-  SHARE_REVOKED: 'This share was revoked by its owner and is no longer available.',
-  SHARE_EXPIRED: 'This share has expired and is no longer available.',
-  SHARE_EXHAUSTED: 'This share has reached its maximum download limit.',
-  SINGLE_ASSET_TOO_LARGE: 'This file exceeds the maximum allowed single-asset size.',
-  GROUP_QUOTA_EXCEEDED: 'Adding this file would exceed the maximum asset group size.',
-  USER_QUOTA_EXCEEDED: 'Upload exceeds your remaining storage quota.',
-  SHARE_NOT_YET_AVAILABLE: 'This share is scheduled for a future time and is not yet available.',
-  RATE_LIMITED: 'Too many requests. Please wait a moment before trying again.',
-  RECIPIENT_DOWNLOAD_LIMIT_REACHED: 'You have reached the per-recipient download limit for this share.',
-  INTERNAL_ERROR: 'An unexpected server error occurred. Please try again.',
-};
+const KNOWN_ERROR_CODES = new Set([
+  'VALIDATION_ERROR',
+  'AUTHENTICATION_REQUIRED',
+  'PASSPHRASE_REQUIRED',
+  'ACCESS_DENIED',
+  'INVALID_PASSPHRASE',
+  'CSRF_REQUIRED',
+  'NOT_FOUND',
+  'SHARE_REVOKED',
+  'SHARE_EXPIRED',
+  'SHARE_EXHAUSTED',
+  'SINGLE_ASSET_TOO_LARGE',
+  'GROUP_QUOTA_EXCEEDED',
+  'USER_QUOTA_EXCEEDED',
+  'SHARE_NOT_YET_AVAILABLE',
+  'RATE_LIMITED',
+  'RECIPIENT_DOWNLOAD_LIMIT_REACHED',
+  'INTERNAL_ERROR',
+]);
+
+function friendlyErrorMessage(code, status, fallbackKey = 'error.GENERIC') {
+  if (code && KNOWN_ERROR_CODES.has(code)) {
+    return t(`error.${code}`);
+  }
+  return t(fallbackKey, { status: status || 0 });
+}
 
 async function parseErrorResponse(res) {
   const retryAfter = res.headers.get('Retry-After');
@@ -76,7 +86,7 @@ async function parseErrorResponse(res) {
   }
 
   if (!message) {
-    message = FRIENDLY_ERROR_MESSAGES[code] || `Request failed (${res.status}).`;
+    message = friendlyErrorMessage(code, res.status);
   }
   return new ApiError(res.status, code, message, details, retryAfter);
 }
@@ -257,17 +267,17 @@ export function uploadAssetWithProgress(file, { groupId = null, onProgress = nul
         resolve(body);
       } else {
         const code = body?.error?.code || `HTTP_${xhr.status}`;
-        const msg = body?.error?.message || FRIENDLY_ERROR_MESSAGES[code] || `Upload failed (${xhr.status}).`;
+        const msg = body?.error?.message || friendlyErrorMessage(code, xhr.status, 'error.UPLOAD_FAILED');
         reject(new ApiError(xhr.status, code, msg, body?.error?.details || null));
       }
     });
 
     xhr.addEventListener('error', () => {
-      reject(new ApiError(0, 'NETWORK_ERROR', 'Network error while uploading file.'));
+      reject(new ApiError(0, 'NETWORK_ERROR', t('error.NETWORK_ERROR')));
     });
 
     xhr.addEventListener('abort', () => {
-      reject(new ApiError(0, 'ABORTED', 'Upload cancelled.'));
+      reject(new ApiError(0, 'ABORTED', t('error.ABORTED')));
     });
 
     const formData = new FormData();
@@ -426,4 +436,70 @@ export function listDevEmails() {
 
 export function clearDevEmails() {
   return request('DELETE', '/api/dev/emails');
+}
+
+// =========================================================================
+// Multi-Country Compliance, CMP, Legal Center, Abuse & DSAR Privacy APIs
+// =========================================================================
+
+export function getComplianceConfig({ lang = null, jurisdiction = null } = {}) {
+  const params = new URLSearchParams();
+  if (lang) params.set('lang', lang);
+  if (jurisdiction) params.set('jurisdiction', jurisdiction);
+  const qs = params.toString() ? `?${params.toString()}` : '';
+  return request('GET', `/api/compliance/config${qs}`);
+}
+
+export function getComplianceConsent() {
+  return request('GET', '/api/compliance/consent');
+}
+
+export function recordConsent({ preferences = false, diagnostics = false, jurisdiction = null, gpc_signal = false } = {}) {
+  const payload = {
+    preferences: Boolean(preferences),
+    diagnostics: Boolean(diagnostics),
+    gpc_signal: Boolean(gpc_signal),
+  };
+  if (jurisdiction) payload.jurisdiction = jurisdiction;
+  return request('POST', '/api/compliance/consent', { json: payload });
+}
+
+export function withdrawConsent() {
+  return request('POST', '/api/compliance/consent/withdraw', { json: {} });
+}
+
+export function getLegalDocument(doc, { lang = null, jurisdiction = null } = {}) {
+  const params = new URLSearchParams();
+  if (lang) params.set('lang', lang);
+  if (jurisdiction) params.set('jurisdiction', jurisdiction);
+  const qs = params.toString() ? `?${params.toString()}` : '';
+  return request('GET', `/api/compliance/legal/${encodeURIComponent(doc)}${qs}`);
+}
+
+export function submitAbuseReport({ target_url_or_token, category, description, reporter_email = null }) {
+  const payload = {
+    target_url_or_token,
+    category,
+    description,
+  };
+  if (reporter_email) payload.reporter_email = reporter_email;
+  return request('POST', '/api/compliance/abuse-reports', { json: payload });
+}
+
+export function exportPersonalData() {
+  return fetchAndDownload('/api/privacy/export', {
+    fallbackFilename: 'difundi-personal-data-export.json',
+  });
+}
+
+export function rectifyProfile(payload) {
+  return request('PATCH', '/api/privacy/profile', { json: payload });
+}
+
+export async function eraseAccount({ confirm_email, reason = null }) {
+  const payload = { confirm_email };
+  if (reason) payload.reason = reason;
+  const res = await request('POST', '/api/privacy/erasure', { json: payload });
+  setCsrfToken(null);
+  return res;
 }

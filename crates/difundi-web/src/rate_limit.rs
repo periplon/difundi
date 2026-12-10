@@ -14,6 +14,7 @@ pub struct RateLimitConfig {
     pub auth_per_minute: u32,
     pub download_per_minute: u32,
     pub passphrase_failures_per_15m: u32,
+    pub abuse_reports_per_15m: u32,
 }
 
 impl Default for RateLimitConfig {
@@ -23,6 +24,7 @@ impl Default for RateLimitConfig {
             auth_per_minute: 30,
             download_per_minute: 30,
             passphrase_failures_per_15m: 10,
+            abuse_reports_per_15m: 10,
         }
     }
 }

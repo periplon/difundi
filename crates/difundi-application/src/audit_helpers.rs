@@ -1,6 +1,7 @@
 use chrono::{DateTime, Utc};
 use difundi_domain::{
-    AuditEntry, CanonicalAuditPayload, CanonicalAuditProofBundlePayload, Sha256Hex,
+    AuditEntry, CanonicalAuditPayload, CanonicalAuditProofBundlePayload,
+    CanonicalPersonalDataExportPayload, PersonalDataExportArchive, Sha256Hex,
     SignedAuditProofBundle,
 };
 
@@ -13,8 +14,55 @@ pub const AUDIT_HASH_DOMAIN_PREFIX: &[u8] = b"difundi-audit-v1|";
 /// Domain separation prefix for canonical audit proof bundle SHA-256 hashing.
 pub const AUDIT_BUNDLE_DOMAIN_PREFIX: &[u8] = b"difundi-audit-bundle-v1|";
 
+/// Domain separation prefix for canonical DSAR personal data export SHA-256 hashing.
+pub const DSAR_EXPORT_DOMAIN_PREFIX: &[u8] = b"difundi-dsar-export-v1|";
+
 /// Post-quantum signature algorithm identifier stored on audit entries.
 pub const PQ_SIGNATURE_ALGORITHM: &str = "ML-DSA-65";
+
+/// Computes `SHA-256(b"difundi-dsar-export-v1|" || canonical_json(payload))`.
+pub fn compute_dsar_export_hash(
+    crypto: &dyn CryptoPort,
+    payload: &CanonicalPersonalDataExportPayload,
+) -> AppResult<([u8; 32], Sha256Hex)> {
+    let json_bytes = serde_json::to_vec(payload)
+        .map_err(|e| ApplicationError::Internal(format!("serialize dsar export payload: {e}")))?;
+    let mut preimage = Vec::with_capacity(DSAR_EXPORT_DOMAIN_PREFIX.len() + json_bytes.len());
+    preimage.extend_from_slice(DSAR_EXPORT_DOMAIN_PREFIX);
+    preimage.extend_from_slice(&json_bytes);
+    Ok((crypto.sha256_bytes(&preimage), crypto.sha256_hex(&preimage)))
+}
+
+/// Offline cryptographic verifier for a GDPR Art. 15/20 `PersonalDataExportArchive`.
+pub fn verify_personal_data_export(
+    crypto: &dyn CryptoPort,
+    archive: &PersonalDataExportArchive,
+) -> AppResult<bool> {
+    use base64::Engine;
+    use base64::engine::general_purpose::STANDARD;
+
+    let pubkey_bytes = STANDARD
+        .decode(&archive.ml_dsa_65_public_key_b64)
+        .map_err(|e| ApplicationError::Crypto(format!("invalid public key base64: {e}")))?;
+    let pubkey_hash = crypto.sha256_hex(&pubkey_bytes);
+    if archive.signer_key_id.as_str() != &pubkey_hash.as_str()[..32] {
+        return Ok(false);
+    }
+    let (raw_hash, hex_hash) = compute_dsar_export_hash(crypto, &archive.to_canonical_payload())?;
+    if hex_hash != archive.payload_sha256 {
+        return Ok(false);
+    }
+    let sig_bytes = STANDARD
+        .decode(&archive.export_signature_b64)
+        .map_err(|e| ApplicationError::Crypto(format!("invalid signature base64: {e}")))?;
+    let sig = PqSignature {
+        algorithm: archive.signature_alg.clone(),
+        signature_bytes: sig_bytes,
+        signature_b64: archive.export_signature_b64.clone(),
+        signer_key_id: archive.signer_key_id.clone(),
+    };
+    crypto.verify_pq(&raw_hash, &sig, &pubkey_bytes)
+}
 
 /// Computes `SHA-256(b"difundi-audit-v1|" || canonical_json(payload))` as both raw 32 bytes and lowercase hex.
 pub fn compute_audit_entry_hash(

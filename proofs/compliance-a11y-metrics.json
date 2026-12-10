@@ -1,0 +1,150 @@
+{
+  "generatedAt": "2026-12-10T06:30:09.685Z",
+  "cmpEqualProminence": {
+    "rejectHeight": 44,
+    "acceptHeight": 44,
+    "heightDiffPx": 0,
+    "bothAtLeast44px": true
+  },
+  "localesVisited": [
+    "en",
+    "es",
+    "de",
+    "fr",
+    "ja",
+    "ar"
+  ],
+  "missingI18nKeys": [],
+  "arabicRtl": {
+    "lang": "ar",
+    "dir": "rtl",
+    "overflow": {
+      "scrollWidth": 1280,
+      "clientWidth": 1280,
+      "hasHorizontalOverflow": false
+    },
+    "axeViolations": 0
+  },
+  "a11yHighContrast": {
+    "contrast": "high",
+    "fontScale": "125",
+    "dyslexia": "true",
+    "motion": "reduced",
+    "focusRing": "enhanced",
+    "axeViolations": 0
+  },
+  "textScale125Overflow": {
+    "scrollWidth": 1280,
+    "clientWidth": 1280,
+    "hasHorizontalOverflow": false
+  },
+  "keyboardNav": {
+    "modalFocusTrap": {
+      "stayedInsideModal": true,
+      "closedOnEscape": true,
+      "restoredFocusId": "footer-link-impressum"
+    },
+    "tablistArrows": {
+      "afterArrowRight": {
+        "activeId": "tab-shares",
+        "ariaSelected": "true"
+      },
+      "afterArrowLeft": {
+        "activeId": "tab-assets",
+        "ariaSelected": "true"
+      }
+    }
+  },
+  "gpc": {
+    "gpcDetected": true,
+    "gpcHonored": true,
+    "bannerSuppressed": true,
+    "switchesLocked": true,
+    "consentModalLiveBannerVisible": true,
+    "legalModalLiveBannerVisible": true,
+    "axeViolations": 0
+  },
+  "dsaAbuseReport": {
+    "receiptId": "38f892ab-dc45-4c4b-a1ea-ecd396525874",
+    "emailCaptured": true,
+    "openedFromFooter": true
+  },
+  "dsar": {
+    "rectificationVerified": true,
+    "exportVerified": true,
+    "consentWithdrawnVerified": true,
+    "erasureVerified": true,
+    "postErasureAuditValid": true,
+    "postErasureEntriesVerified": 17
+  },
+  "axeAudits": [
+    {
+      "view": "landing-with-consent-banner",
+      "passes": 25,
+      "violationCount": 0,
+      "violations": []
+    },
+    {
+      "view": "dashboard-arabic-rtl",
+      "passes": 28,
+      "violationCount": 0,
+      "violations": []
+    },
+    {
+      "view": "dashboard-high-contrast-a11y-drawer",
+      "passes": 21,
+      "violationCount": 0,
+      "violations": []
+    },
+    {
+      "view": "dashboard-privacy-dsar",
+      "passes": 28,
+      "violationCount": 0,
+      "violations": []
+    },
+    {
+      "view": "gpc-cookie-preferences-modal",
+      "passes": 25,
+      "violationCount": 0,
+      "violations": []
+    },
+    {
+      "view": "gpc-ccpa-disclosure",
+      "passes": 25,
+      "violationCount": 0,
+      "violations": []
+    }
+  ],
+  "diskAudit": {
+    "totalFiles": 36,
+    "dbFiles": [],
+    "encFileCount": 28,
+    "badMagic": [],
+    "plaintextLeaks": [],
+    "consentEncFiles": 2,
+    "abuseReportEncFiles": 1
+  },
+  "errors": {
+    "consoleErrors": [],
+    "pageErrors": [],
+    "serverErrors": []
+  },
+  "localePersistedAcrossOAuthLogin": true,
+  "summary": {
+    "totalAxeViolations": 0,
+    "missingI18nKeyCount": 0,
+    "localesVerified": 6,
+    "rtlOverflow": false,
+    "textScale125Overflow": false,
+    "cmpEqualProminencePassed": true,
+    "gpcHonored": true,
+    "dsarAllPassed": true,
+    "consentEncFiles": 2,
+    "abuseReportEncFiles": 1,
+    "plaintextLeaks": 0,
+    "dbFiles": 0,
+    "consoleErrorCount": 0,
+    "pageErrorCount": 0,
+    "serverErrorCount": 0
+  }
+}

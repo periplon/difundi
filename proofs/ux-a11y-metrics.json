@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-10T04:06:04.632Z",
+  "generatedAt": "2026-12-10T06:29:27.330Z",
   "views": [
     {
       "view": "landing-1440",
@@ -25,7 +25,7 @@
           "hierarchyValid": true
         },
         "tapTargets": {
-          "totalChecked": 1,
+          "totalChecked": 13,
           "below44Count": 0,
           "below44": []
         },
@@ -52,7 +52,7 @@
       },
       "axe": {
         "view": "landing-1440",
-        "passes": 17,
+        "passes": 25,
         "violationCount": 0,
         "violations": []
       },
@@ -82,7 +82,7 @@
           "hierarchyValid": true
         },
         "tapTargets": {
-          "totalChecked": 22,
+          "totalChecked": 35,
           "below44Count": 0,
           "below44": []
         },
@@ -133,7 +133,7 @@
       },
       "axe": {
         "view": "dashboard-assets-1440",
-        "passes": 29,
+        "passes": 30,
         "violationCount": 0,
         "violations": []
       },
@@ -163,7 +163,7 @@
           "hierarchyValid": true
         },
         "tapTargets": {
-          "totalChecked": 46,
+          "totalChecked": 59,
           "below44Count": 0,
           "below44": []
         },
@@ -214,7 +214,7 @@
       },
       "axe": {
         "view": "create-share-modal-1440",
-        "passes": 32,
+        "passes": 26,
         "violationCount": 0,
         "violations": []
       },
@@ -244,7 +244,7 @@
           "hierarchyValid": true
         },
         "tapTargets": {
-          "totalChecked": 28,
+          "totalChecked": 41,
           "below44Count": 0,
           "below44": []
         },
@@ -295,7 +295,7 @@
       },
       "axe": {
         "view": "shares-and-qr-1440",
-        "passes": 25,
+        "passes": 23,
         "violationCount": 0,
         "violations": []
       },
@@ -325,7 +325,7 @@
           "hierarchyValid": true
         },
         "tapTargets": {
-          "totalChecked": 21,
+          "totalChecked": 34,
           "below44Count": 0,
           "below44": []
         },
@@ -376,7 +376,7 @@
       },
       "axe": {
         "view": "shares-list-1440",
-        "passes": 24,
+        "passes": 26,
         "violationCount": 0,
         "violations": []
       },
@@ -406,7 +406,7 @@
           "hierarchyValid": true
         },
         "tapTargets": {
-          "totalChecked": 12,
+          "totalChecked": 25,
           "below44Count": 0,
           "below44": []
         },
@@ -457,7 +457,7 @@
       },
       "axe": {
         "view": "audit-log-1440",
-        "passes": 25,
+        "passes": 26,
         "violationCount": 0,
         "violations": []
       },
@@ -487,7 +487,7 @@
           "hierarchyValid": true
         },
         "tapTargets": {
-          "totalChecked": 13,
+          "totalChecked": 26,
           "below44Count": 0,
           "below44": []
         },
@@ -538,7 +538,7 @@
       },
       "axe": {
         "view": "quota-security-1440",
-        "passes": 27,
+        "passes": 28,
         "violationCount": 0,
         "violations": []
       },
@@ -568,7 +568,7 @@
           "hierarchyValid": true
         },
         "tapTargets": {
-          "totalChecked": 5,
+          "totalChecked": 17,
           "below44Count": 0,
           "below44": []
         },
@@ -607,7 +607,7 @@
       },
       "axe": {
         "view": "recipient-portal-1440",
-        "passes": 19,
+        "passes": 25,
         "violationCount": 0,
         "violations": []
       },
@@ -637,7 +637,7 @@
           "hierarchyValid": true
         },
         "tapTargets": {
-          "totalChecked": 21,
+          "totalChecked": 34,
           "below44Count": 0,
           "below44": []
         },
@@ -682,7 +682,7 @@
       },
       "axe": {
         "view": "dashboard-assets-768",
-        "passes": 29,
+        "passes": 30,
         "violationCount": 0,
         "violations": []
       },
@@ -712,7 +712,7 @@
           "hierarchyValid": true
         },
         "tapTargets": {
-          "totalChecked": 1,
+          "totalChecked": 13,
           "below44Count": 0,
           "below44": []
         },
@@ -728,18 +728,12 @@
             "ratio": 17.85,
             "fg": "rgb(15, 23, 42)",
             "bg": "rgb(255, 255, 255)"
-          },
-          {
-            "selector": ".badge-pq",
-            "ratio": 7.07,
-            "fg": "rgb(67, 56, 202)",
-            "bg": "rgb(238, 242, 255)"
           }
         ]
       },
       "axe": {
         "view": "landing-390",
-        "passes": 17,
+        "passes": 25,
         "violationCount": 0,
         "violations": []
       },
@@ -769,7 +763,7 @@
           "hierarchyValid": true
         },
         "tapTargets": {
-          "totalChecked": 21,
+          "totalChecked": 34,
           "below44Count": 0,
           "below44": []
         },
@@ -814,7 +808,7 @@
       },
       "axe": {
         "view": "dashboard-assets-390",
-        "passes": 29,
+        "passes": 30,
         "violationCount": 0,
         "violations": []
       },
@@ -844,7 +838,7 @@
           "hierarchyValid": true
         },
         "tapTargets": {
-          "totalChecked": 20,
+          "totalChecked": 33,
           "below44Count": 0,
           "below44": []
         },
@@ -889,7 +883,7 @@
       },
       "axe": {
         "view": "shares-390",
-        "passes": 24,
+        "passes": 26,
         "violationCount": 0,
         "violations": []
       },
@@ -919,7 +913,7 @@
           "hierarchyValid": true
         },
         "tapTargets": {
-          "totalChecked": 6,
+          "totalChecked": 18,
           "below44Count": 0,
           "below44": []
         },
@@ -943,12 +937,6 @@
             "bg": "rgb(255, 255, 255)"
           },
           {
-            "selector": ".badge-pq",
-            "ratio": 7.07,
-            "fg": "rgb(67, 56, 202)",
-            "bg": "rgb(238, 242, 255)"
-          },
-          {
             "selector": ".badge-success",
             "ratio": 5.21,
             "fg": "rgb(4, 120, 87)",
@@ -958,7 +946,7 @@
       },
       "axe": {
         "view": "recipient-portal-390",
-        "passes": 19,
+        "passes": 25,
         "violationCount": 0,
         "violations": []
       },
@@ -979,16 +967,25 @@
       {
         "tag": "a",
         "id": null,
-        "className": "btn btn-google btn-lg btn-block",
+        "className": "skip-link skip-link-secondary",
         "outlineStyle": "solid",
         "outlineWidth": "2px",
-        "boxShadow": "rgba(15, 23, 42, 0.05) 0px 1px 2px 0px",
+        "boxShadow": "none",
         "visibleIndicator": true
       },
       {
-        "tag": "a",
-        "id": null,
-        "className": "skip-link",
+        "tag": "select",
+        "id": "landing-lang-select",
+        "className": "input select lang-select",
+        "outlineStyle": "none",
+        "outlineWidth": "3px",
+        "boxShadow": "rgba(0, 0, 0, 0) 0px 0px 0px 0px",
+        "visibleIndicator": true
+      },
+      {
+        "tag": "button",
+        "id": "landing-a11y-btn",
+        "className": "btn btn-ghost btn-sm a11y-trigger-btn",
         "outlineStyle": "solid",
         "outlineWidth": "2px",
         "boxShadow": "none",

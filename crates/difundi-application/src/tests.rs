@@ -8,19 +8,25 @@ use base64::Engine;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use chrono::{DateTime, Duration, TimeZone, Utc};
 use difundi_domain::{
-    AccessPolicy, Asset, AssetGroup, AssetId, AuditEntry, AuditEntryDraft, AuditEntryId,
-    AuditEventType, AuditPage, AuditQueryFilter, AuditVerificationError, AuditVerificationReport,
-    AuthenticatedPrincipal, Domain, DomainError, Email, EmailCategory, EmailMessage,
-    ExpirationPolicy, GroupId, OAuthPendingState, QuotaConfig, QuotaOverride, Session, SessionId,
-    Sha256Hex, Share, ShareId, ShareLifecycleState, ShareTarget, ShareToken,
-    SignedAuditProofBundle, User, UserId,
+    AbuseReport, AbuseReportCategory, AbuseReportId, AccessPolicy, Asset, AssetGroup, AssetId,
+    AuditEntry, AuditEntryDraft, AuditEntryId, AuditEventType, AuditPage, AuditQueryFilter,
+    AuditVerificationError, AuditVerificationReport, AuthenticatedPrincipal,
+    ComplianceJurisdiction, ConsentId, ConsentRecord, DataControllerInfo, Domain, DomainError,
+    Email, EmailCategory, EmailMessage, ExpirationPolicy, GroupId, LegalDocumentKind, Locale,
+    OAuthPendingState, QuotaConfig, QuotaOverride, Session, SessionId, Sha256Hex, Share, ShareId,
+    ShareLifecycleState, ShareTarget, ShareToken, SignedAuditProofBundle, User, UserId,
 };
 use uuid::Uuid;
 use zip::ZipArchive;
 
 use crate::audit_helpers::{
     PQ_SIGNATURE_ALGORITHM, build_signed_proof_bundle, compute_audit_entry_hash, format_audit_csv,
-    verify_signed_proof_bundle,
+    verify_personal_data_export, verify_signed_proof_bundle,
+};
+use crate::email_templates::{
+    build_abuse_report_receipt_email, build_account_erased_email, build_download_receipt_email,
+    build_personal_data_exported_email, build_share_expired_email, build_share_invite_email,
+    build_unauthorized_access_email,
 };
 use crate::error::{AppResult, ApplicationError};
 use crate::ports::{
@@ -28,14 +34,15 @@ use crate::ports::{
     MetadataStorePort, OAuthProviderPort, OAuthUserInfo, PqSignature, ShareUpdater,
 };
 use crate::services::{
-    AssetService, AuditService, AuthService, AuthServiceConfig, DownloadService, ShareService,
-    UserQuotaService,
+    AssetService, AuditService, AuthService, AuthServiceConfig, ComplianceService,
+    ComplianceServiceConfig, DownloadService, ShareService, UserQuotaService,
 };
 use crate::use_cases::{
-    AssetUseCases, AuditUseCases, AuthUseCases, CreateGroupCommand, CreateShareCommand,
-    DownloadAssetCommand, DownloadGroupZipCommand, DownloadUseCases, InspectShareCommand,
-    ShareUseCases, UpdateGroupCommand, UploadAssetCommand, UserQuotaUseCases,
-    VerifyPassphraseCommand,
+    AssetUseCases, AuditUseCases, AuthUseCases, ComplianceUseCases, CreateGroupCommand,
+    CreateShareCommand, DownloadAssetCommand, DownloadGroupZipCommand, DownloadUseCases,
+    ExecuteErasureCommand, InspectShareCommand, RecordConsentCommand, RectifyProfileCommand,
+    ShareUseCases, SubmitAbuseReportCommand, UpdateGroupCommand, UploadAssetCommand,
+    UserQuotaUseCases, VerifyPassphraseCommand,
 };
 
 // ============================================================================
@@ -282,6 +289,8 @@ struct InMemoryMetadataStore {
     sessions: Mutex<HashMap<SessionId, Session>>,
     oauth_states: Mutex<HashMap<String, OAuthPendingState>>,
     quotas: Mutex<BTreeMap<Email, u64>>,
+    consents: Mutex<HashMap<ConsentId, ConsentRecord>>,
+    abuse_reports: Mutex<HashMap<AbuseReportId, AbuseReport>>,
 }
 
 #[async_trait]
@@ -313,6 +322,11 @@ impl MetadataStorePort for InMemoryMetadataStore {
             .values()
             .find(|u| &u.email == email)
             .cloned())
+    }
+
+    async fn delete_user(&self, id: UserId) -> AppResult<()> {
+        self.users.lock().unwrap().remove(&id);
+        Ok(())
     }
 
     async fn put_asset(&self, asset: &Asset) -> AppResult<()> {
@@ -437,6 +451,13 @@ impl MetadataStorePort for InMemoryMetadataStore {
         Ok(())
     }
 
+    async fn delete_sessions_for_user(&self, user_id: UserId) -> AppResult<u64> {
+        let mut guard = self.sessions.lock().unwrap();
+        let before = guard.len();
+        guard.retain(|_, s| s.user_id != user_id);
+        Ok((before - guard.len()) as u64)
+    }
+
     async fn purge_expired_sessions(&self, now: DateTime<Utc>) -> AppResult<u64> {
         let mut guard = self.sessions.lock().unwrap();
         let before = guard.len();
@@ -492,6 +513,57 @@ impl MetadataStorePort for InMemoryMetadataStore {
 
     async fn acquire_user_quota_lock(&self, _user_id: UserId) -> AppResult<Box<dyn LockGuard>> {
         Ok(Box::new(NoopLockGuard))
+    }
+
+    async fn save_consent(&self, record: &ConsentRecord) -> AppResult<()> {
+        self.consents
+            .lock()
+            .unwrap()
+            .insert(record.id, record.clone());
+        Ok(())
+    }
+
+    async fn get_consent(&self, id: ConsentId) -> AppResult<Option<ConsentRecord>> {
+        Ok(self.consents.lock().unwrap().get(&id).cloned())
+    }
+
+    async fn list_consents_by_user(&self, user_id: UserId) -> AppResult<Vec<ConsentRecord>> {
+        Ok(self
+            .consents
+            .lock()
+            .unwrap()
+            .values()
+            .filter(|c| c.subject_user_id == Some(user_id))
+            .cloned()
+            .collect())
+    }
+
+    async fn anonymize_consents_for_user(&self, user_id: UserId) -> AppResult<u64> {
+        let mut guard = self.consents.lock().unwrap();
+        let mut count = 0u64;
+        for rec in guard.values_mut() {
+            if rec.subject_user_id == Some(user_id) {
+                rec.subject_user_id = None;
+                count += 1;
+            }
+        }
+        Ok(count)
+    }
+
+    async fn save_abuse_report(&self, report: &AbuseReport) -> AppResult<()> {
+        self.abuse_reports
+            .lock()
+            .unwrap()
+            .insert(report.id, report.clone());
+        Ok(())
+    }
+
+    async fn get_abuse_report(&self, id: AbuseReportId) -> AppResult<Option<AbuseReport>> {
+        Ok(self.abuse_reports.lock().unwrap().get(&id).cloned())
+    }
+
+    async fn list_abuse_reports(&self) -> AppResult<Vec<AbuseReport>> {
+        Ok(self.abuse_reports.lock().unwrap().values().cloned().collect())
     }
 }
 
@@ -744,6 +816,7 @@ struct TestHarness {
     download_service: DownloadService,
     audit_service: AuditService,
     quota_service: UserQuotaService,
+    compliance_service: ComplianceService,
 }
 
 impl TestHarness {
@@ -810,6 +883,37 @@ impl TestHarness {
             crypto.clone(),
             quota_config,
         );
+        let compliance_service = ComplianceService::new(
+            metadata.clone(),
+            blobs.clone(),
+            crypto.clone(),
+            audit_log.clone(),
+            email.clone(),
+            clock.clone(),
+            ids.clone(),
+            ComplianceServiceConfig {
+                default_jurisdiction: ComplianceJurisdiction::GlobalStrict,
+                default_locale: Locale::En,
+                policy_version: 1,
+                terms_version: 2,
+                cookie_policy_version: 1,
+                effective_date: "2026-12-10".into(),
+                controller: DataControllerInfo {
+                    name: "Difundi Test Operator".into(),
+                    address: "Berlin, Germany".into(),
+                    registration_id: "HRB 1".into(),
+                    dpo_name: "DPO".into(),
+                    dpo_email: "dpo@difundi.test".into(),
+                    supervisory_authority: "BfDI".into(),
+                    data_residency_region: "eu-central-1".into(),
+                    retention_max_days: 365,
+                },
+                session_ttl_secs: 3600,
+                quota_config,
+                blob_backend_name: "in_memory_test".into(),
+                email_provider_name: "in_memory_test".into(),
+            },
+        );
 
         Self {
             clock,
@@ -824,6 +928,7 @@ impl TestHarness {
             download_service,
             audit_service,
             quota_service,
+            compliance_service,
         }
     }
 }
@@ -1617,4 +1722,507 @@ async fn security_regressions_csv_injection_group_reassignment_and_proof_bundle_
         !verify_signed_proof_bundle(h.crypto.as_ref(), &re_signed_tampered).unwrap(),
         "inner entry tampering MUST be rejected by verify_signed_proof_bundle"
     );
+}
+
+#[test]
+fn all_seven_email_templates_render_across_all_six_locales_with_rtl_and_html_escaping() {
+    let now = Utc.with_ymd_and_hms(2026, 12, 10, 12, 0, 0).unwrap();
+    let recip = Email::parse("user@example.com").unwrap();
+    let owner = Email::parse("owner@example.com").unwrap();
+    let xss = "<script>alert(1)</script>";
+    let mut invite_subjects = HashSet::new();
+
+    for locale in Locale::ALL {
+        let dir_attr = if locale == Locale::Ar {
+            "dir=\"rtl\""
+        } else {
+            "dir=\"ltr\""
+        };
+        let lang_attr = format!("lang=\"{}\"", locale.as_str());
+
+        let msgs = [
+            build_share_invite_email(
+                locale,
+                recip.clone(),
+                xss,
+                &owner,
+                xss,
+                "https://difundi.test/s/tok",
+                &ExpirationPolicy::default(),
+                true,
+            ),
+            build_download_receipt_email(locale, owner.clone(), xss, "anon", now, 1, Some(3)),
+            build_share_expired_email(locale, owner.clone(), xss, "exhausted", now),
+            build_unauthorized_access_email(locale, owner.clone(), xss, "bad_pw", "actor", now),
+            build_personal_data_exported_email(locale, recip.clone(), xss, now, "iphash", "sha"),
+            build_account_erased_email(locale, recip.clone(), xss, now, 2, 1, 1),
+            build_abuse_report_receipt_email(
+                locale,
+                recip.clone(),
+                AbuseReportId::from_uuid(Uuid::from_u128(99)),
+                AbuseReportCategory::IllegalContent,
+                now,
+            ),
+        ];
+
+        invite_subjects.insert(msgs[0].subject.clone());
+
+        for msg in msgs {
+            assert!(!msg.subject.is_empty());
+            assert!(!msg.text_body.is_empty());
+            assert!(msg.html_body.contains(&lang_attr));
+            assert!(msg.html_body.contains(dir_attr));
+            assert!(
+                !msg.html_body.contains("<script>"),
+                "HTML email must escape script tags for {locale:?}"
+            );
+        }
+    }
+    assert_eq!(invite_subjects.len(), 6, "all 6 locales must have distinct subjects");
+}
+
+#[tokio::test]
+async fn compliance_gpc_dsar_export_rectification_erasure_and_retention_ceiling() {
+    let h = TestHarness::new(QuotaConfig::default());
+
+    // 1. Login to create persisted user + session
+    let login_url = h.auth_service.start_google_login(None).await.unwrap();
+    let state = login_url.split("state=").nth(1).unwrap().split('&').next().unwrap();
+    let cb = h
+        .auth_service
+        .complete_google_callback("code-1", state, None, Some("10.0.0.5"))
+        .await
+        .unwrap();
+    let caller = cb.user.as_principal();
+
+    // 2. GPC dominance on record_consent forces non-essential categories to false
+    let receipt = h
+        .compliance_service
+        .record_consent(
+            Some(&caller),
+            RecordConsentCommand {
+                preferences: true,
+                diagnostics: true,
+                jurisdiction: ComplianceJurisdiction::UsCa,
+                gpc_signal: false,
+                client_ip: Some("10.0.0.5".into()),
+            },
+            true, // Sec-GPC: 1 detected!
+        )
+        .await
+        .unwrap();
+    assert!(receipt.preferences.necessary);
+    assert!(!receipt.preferences.preferences);
+    assert!(!receipt.preferences.diagnostics);
+    assert!(receipt.gpc_honored);
+
+    // 3. Rectify profile (marketing_opt_in: true rejected; valid rectification sets locale & terms)
+    let bad_mkt = h
+        .compliance_service
+        .rectify_profile(
+            &caller,
+            RectifyProfileCommand {
+                marketing_opt_in: Some(true),
+                ..Default::default()
+            },
+        )
+        .await;
+    assert!(matches!(bad_mkt, Err(ApplicationError::Domain(DomainError::Validation(_)))));
+
+    let rectified = h
+        .compliance_service
+        .rectify_profile(
+            &caller,
+            RectifyProfileCommand {
+                display_name: Some("Alice Localized".into()),
+                preferred_locale: Some(Locale::Ar),
+                marketing_opt_in: Some(false),
+                terms_accepted_version: Some(2),
+                jurisdiction: ComplianceJurisdiction::EuEea,
+                client_ip: Some("10.0.0.5".into()),
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(rectified.display_name, "Alice Localized");
+    assert_eq!(rectified.preferred_locale, Some(Locale::Ar));
+    assert_eq!(rectified.terms_accepted_version, Some(2));
+
+    // 4. Upload asset + create group + share, then test retention ceiling enforcement
+    let asset = h
+        .asset_service
+        .upload_asset(UploadAssetCommand {
+            caller: caller.clone(),
+            raw_filename: "personal.pdf".into(),
+            content_type: Some("application/pdf".into()),
+            group_id: None,
+            bytes: b"personal-doc-content".to_vec(),
+            client_ip: None,
+        })
+        .await
+        .unwrap();
+
+    let strict_share_svc = ShareService::new(
+        h.metadata.clone(),
+        h.crypto.clone(),
+        h.audit_log.clone(),
+        h.email.clone(),
+        h.clock.clone(),
+        Arc::new(FakeIdGenerator::new()),
+        "https://difundi.example.com".into(),
+    )
+    .with_retention_policy(30, false);
+
+    // Over-ceiling expiry rejected with RetentionLimitExceeded
+    let over_ret = strict_share_svc
+        .create_share(CreateShareCommand {
+            caller: caller.clone(),
+            target: ShareTarget::single_asset(asset.id),
+            title: Some("Too Long".into()),
+            access_policy: AccessPolicy::PublicLink,
+            passphrase: None,
+            expiration_policy: ExpirationPolicy {
+                expires_at: Some(h.clock.now() + Duration::days(31)),
+                ..Default::default()
+            },
+            notify_owner_on_download: false,
+            send_invite_emails: false,
+            client_ip: None,
+        })
+        .await;
+    assert!(matches!(
+        over_ret,
+        Err(ApplicationError::Domain(DomainError::RetentionLimitExceeded { max_retention_days: 30 }))
+    ));
+
+    // Open-ended share automatically capped to 30 days
+    let capped_share = strict_share_svc
+        .create_share(CreateShareCommand {
+            caller: caller.clone(),
+            target: ShareTarget::single_asset(asset.id),
+            title: Some("Capped Share".into()),
+            access_policy: AccessPolicy::PublicLink,
+            passphrase: Some("pw123".into()),
+            expiration_policy: ExpirationPolicy::default(),
+            notify_owner_on_download: false,
+            send_invite_emails: false,
+            client_ip: None,
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        capped_share.expiration_policy.expires_at,
+        Some(h.clock.now() + Duration::days(30))
+    );
+
+    // 5. DSAR signed data export verifies cryptographically and excludes passphrase_hash
+    let archive = h
+        .compliance_service
+        .export_personal_data(&caller, Locale::En, Some("10.0.0.5"))
+        .await
+        .unwrap();
+    assert!(verify_personal_data_export(h.crypto.as_ref(), &archive).unwrap());
+    assert_eq!(archive.profile.preferred_locale, Locale::Ar);
+    assert_eq!(archive.assets.len(), 1);
+    assert_eq!(archive.shares.len(), 1);
+    assert!(archive.shares[0].has_passphrase);
+    assert_eq!(archive.consents.len(), 1);
+
+    // 6. EU DSA Abuse Report submission & localized receipt email
+    let abuse = h
+        .compliance_service
+        .submit_abuse_report(
+            None,
+            SubmitAbuseReportCommand {
+                target_url_or_token: "https://difundi.example/s/abc".into(),
+                category: AbuseReportCategory::Copyright,
+                description: "Copyright infringement notice with full factual details.".into(),
+                reporter_email: Some("reporter@legal.org".into()),
+                client_ip: Some("203.0.113.1".into()),
+            },
+            Locale::De,
+        )
+        .await
+        .unwrap();
+    assert_eq!(abuse.status.as_str(), "received");
+    assert!(
+        h.email
+            .messages()
+            .iter()
+            .any(|m| m.category == EmailCategory::AbuseReportReceipt && m.html_body.contains("lang=\"de\""))
+    );
+
+    // 7. Legal document retrieval works for all 6 kinds
+    let privacy_doc = h
+        .compliance_service
+        .get_legal_document(LegalDocumentKind::Privacy, Locale::Ja, ComplianceJurisdiction::Jp)
+        .await
+        .unwrap();
+    assert_eq!(privacy_doc.title, "プライバシー通知");
+    assert!(!privacy_doc.sections.is_empty());
+
+    // 8. GDPR Art. 17 Erasure deletes all user data, anonymizes consents, keeps ML-DSA-65 chain 100% VALID!
+    let wrong_confirm = h
+        .compliance_service
+        .execute_erasure(
+            &caller,
+            ExecuteErasureCommand {
+                confirm_email: "wrong@acme.com".into(),
+                reason: None,
+                client_ip: None,
+            },
+            Locale::Ar,
+        )
+        .await;
+    assert!(wrong_confirm.is_err());
+
+    let erasure = h
+        .compliance_service
+        .execute_erasure(
+            &caller,
+            ExecuteErasureCommand {
+                confirm_email: "ADMIN@ACME.COM".into(),
+                reason: Some("Closing account".into()),
+                client_ip: Some("10.0.0.5".into()),
+            },
+            Locale::En,
+        )
+        .await
+        .unwrap();
+    assert!(erasure.erased);
+    assert_eq!(erasure.erased_assets, 1);
+    assert_eq!(erasure.erased_shares, 1);
+    assert_eq!(erasure.erased_sessions, 1);
+    assert!(erasure.confirmation_email_sent);
+
+    // User, asset, blob, share, session are all GONE; consent record is anonymized (subject_user_id = None)
+    assert!(h.metadata.get_user_by_id(caller.user_id).await.unwrap().is_none());
+    assert!(h.metadata.list_assets_by_owner(caller.user_id).await.unwrap().is_empty());
+    assert!(!h.blobs.exists_blob(&asset.blob_key).await.unwrap());
+    assert!(h.metadata.list_shares_by_owner(caller.user_id).await.unwrap().is_empty());
+    assert!(h.metadata.get_session(&cb.session.id).await.unwrap().is_none());
+    assert!(h.metadata.list_consents_by_user(caller.user_id).await.unwrap().is_empty());
+    let stored_consent = h.metadata.get_consent(receipt.consent_id).await.unwrap().unwrap();
+    assert_eq!(stored_consent.subject_user_id, None);
+
+    // ML-DSA-65 audit chain remains 100% VALID and PersonalDataErased entry carries actor_email = None!
+    let verify_after = h.audit_log.verify_chain().await.unwrap();
+    assert!(verify_after.valid);
+    let erased_entry = h
+        .audit_log
+        .entries
+        .lock()
+        .unwrap()
+        .iter()
+        .find(|e| e.event_type == AuditEventType::PersonalDataErased)
+        .cloned()
+        .unwrap();
+    assert!(erased_entry.actor_email.is_none());
+}
+
+#[tokio::test]
+async fn consent_subject_ownership_blocks_cross_user_read_and_withdrawal() {
+    let h = TestHarness::new(QuotaConfig::default());
+    let user_a = user_principal(101, "alice@acme.com", false);
+    let user_b = user_principal(102, "bob@acme.com", false);
+
+    // User A records consent with preferences=true, diagnostics=true
+    let receipt_a = h
+        .compliance_service
+        .record_consent(
+            Some(&user_a),
+            RecordConsentCommand {
+                preferences: true,
+                diagnostics: true,
+                jurisdiction: ComplianceJurisdiction::EuEea,
+                gpc_signal: false,
+                client_ip: Some("10.0.0.1".into()),
+            },
+            false,
+        )
+        .await
+        .unwrap();
+    assert!(receipt_a.preferences.preferences);
+    assert!(receipt_a.preferences.diagnostics);
+
+    // User B passing User A's consent_id cookie MUST NOT see User A's consent record
+    let state_b = h
+        .compliance_service
+        .get_consent_state(
+            Some(&user_b),
+            Some(receipt_a.consent_id),
+            ComplianceJurisdiction::EuEea,
+            false,
+        )
+        .await
+        .unwrap();
+    assert!(!state_b.has_record);
+    assert_eq!(state_b.consent_id, None);
+    assert!(!state_b.preferences.preferences);
+    assert!(!state_b.preferences.diagnostics);
+
+    // Anonymous caller passing User A's consent_id cookie MUST NOT see User A's consent record
+    let state_anon = h
+        .compliance_service
+        .get_consent_state(
+            None,
+            Some(receipt_a.consent_id),
+            ComplianceJurisdiction::EuEea,
+            false,
+        )
+        .await
+        .unwrap();
+    assert!(!state_anon.has_record);
+    assert_eq!(state_anon.consent_id, None);
+
+    // User B attempting withdraw_consent with User A's consent_id creates a separate record for User B
+    // and MUST leave User A's consent record untouched and unwithdrawn!
+    let withdraw_b = h
+        .compliance_service
+        .withdraw_consent(
+            Some(&user_b),
+            Some(receipt_a.consent_id),
+            ComplianceJurisdiction::EuEea,
+            false,
+            Some("10.0.0.2"),
+        )
+        .await
+        .unwrap();
+    assert_ne!(withdraw_b.consent_id, receipt_a.consent_id);
+
+    // Anonymous caller attempting withdraw_consent with User A's consent_id also leaves User A untouched!
+    let withdraw_anon = h
+        .compliance_service
+        .withdraw_consent(
+            None,
+            Some(receipt_a.consent_id),
+            ComplianceJurisdiction::EuEea,
+            false,
+            Some("10.0.0.3"),
+        )
+        .await
+        .unwrap();
+    assert_ne!(withdraw_anon.consent_id, receipt_a.consent_id);
+
+    let stored_a = h
+        .metadata
+        .get_consent(receipt_a.consent_id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(!stored_a.withdrawn);
+    assert!(stored_a.preferences);
+    assert!(stored_a.diagnostics);
+    assert_eq!(stored_a.subject_user_id, Some(user_a.user_id));
+
+    // User A can still read their own intact consent
+    let state_a = h
+        .compliance_service
+        .get_consent_state(
+            Some(&user_a),
+            Some(receipt_a.consent_id),
+            ComplianceJurisdiction::EuEea,
+            false,
+        )
+        .await
+        .unwrap();
+    assert!(state_a.has_record);
+    assert_eq!(state_a.consent_id, Some(receipt_a.consent_id));
+    assert!(!state_a.withdrawn);
+    assert!(state_a.preferences.preferences);
+}
+
+#[tokio::test]
+async fn all_six_legal_documents_localized_across_all_six_locales_and_cookie_catalog_accurate() {
+    let h = TestHarness::new(QuotaConfig::default());
+
+    // Verify cookie catalog accuracy
+    let cfg = h
+        .compliance_service
+        .get_compliance_config(ComplianceJurisdiction::EuEea, Locale::En, false)
+        .await
+        .unwrap();
+    let a11y_entry = cfg
+        .cookie_catalog
+        .iter()
+        .find(|c| c.name == "difundi_a11y_prefs")
+        .expect("difundi_a11y_prefs must be in cookie catalog");
+    assert_eq!(a11y_entry.storage, "local_storage");
+    assert_eq!(a11y_entry.category, "necessary");
+
+    let juris_entry = cfg
+        .cookie_catalog
+        .iter()
+        .find(|c| c.name == "difundi_jurisdiction")
+        .expect("difundi_jurisdiction must be in cookie catalog");
+    assert_eq!(juris_entry.storage, "cookie");
+    assert_eq!(juris_entry.category, "necessary");
+    assert_eq!(juris_entry.max_age_secs, Some(31_536_000));
+
+    // Verify all 6 legal docs x 6 locales have fully localized, distinct headings & body paragraphs
+    for doc in [
+        LegalDocumentKind::Privacy,
+        LegalDocumentKind::Terms,
+        LegalDocumentKind::Cookies,
+        LegalDocumentKind::Impressum,
+        LegalDocumentKind::Accessibility,
+        LegalDocumentKind::Subprocessors,
+    ] {
+        let mut distinct_headings = HashSet::new();
+        let mut distinct_first_paragraphs = HashSet::new();
+        for locale in Locale::ALL {
+            let view = h
+                .compliance_service
+                .get_legal_document(doc, locale, ComplianceJurisdiction::EuEea)
+                .await
+                .unwrap();
+            assert!(!view.title.is_empty());
+            assert!(!view.sections.is_empty());
+            assert_eq!(view.dir, locale.dir());
+            for sec in &view.sections {
+                assert!(!sec.heading.is_empty());
+                assert!(!sec.paragraphs.is_empty());
+                assert!(sec.paragraphs.iter().all(|p| !p.is_empty()));
+            }
+            distinct_headings.insert(view.sections[0].heading.clone());
+            distinct_first_paragraphs.insert(view.sections[0].paragraphs[0].clone());
+        }
+        assert_eq!(
+            distinct_headings.len(),
+            6,
+            "all 6 locales must have distinct localized section headings for {doc:?}"
+        );
+        assert_eq!(
+            distinct_first_paragraphs.len(),
+            6,
+            "all 6 locales must have distinct localized body paragraphs for {doc:?}"
+        );
+    }
+
+    // Spot-check German Impressum & Arabic Privacy Policy native prose
+    let de_impressum = h
+        .compliance_service
+        .get_legal_document(
+            LegalDocumentKind::Impressum,
+            Locale::De,
+            ComplianceJurisdiction::EuEea,
+        )
+        .await
+        .unwrap();
+    assert_eq!(de_impressum.title, "Impressum (DDG §5)");
+    assert!(de_impressum.sections[0].heading.contains("Anbieterkennzeichnung"));
+    assert!(de_impressum.sections[0].paragraphs[0].starts_with("Diensteanbieter:"));
+
+    let ar_privacy = h
+        .compliance_service
+        .get_legal_document(
+            LegalDocumentKind::Privacy,
+            Locale::Ar,
+            ComplianceJurisdiction::GlobalStrict,
+        )
+        .await
+        .unwrap();
+    assert_eq!(ar_privacy.title, "إشعار الخصوصية");
+    assert!(ar_privacy.sections[0].heading.contains("مراقب البيانات"));
+    assert!(ar_privacy.sections[0].paragraphs[0].contains("مراقب البيانات:"));
 }

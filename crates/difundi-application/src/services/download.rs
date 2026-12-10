@@ -7,7 +7,7 @@ use async_trait::async_trait;
 use chrono::{DateTime, Duration, Utc};
 use difundi_domain::{
     Asset, AuditActor, AuditEntryDraft, AuditEventType, AuditOutcome, AuthenticatedPrincipal,
-    DomainError, Share, ShareId, ShareLifecycleState, ShareTarget,
+    DomainError, Locale, Share, ShareId, ShareLifecycleState, ShareTarget,
 };
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipWriter};
@@ -116,6 +116,16 @@ impl DownloadService {
         true
     }
 
+    async fn resolve_owner_locale(&self, owner_id: difundi_domain::UserId) -> Locale {
+        self.metadata
+            .get_user_by_id(owner_id)
+            .await
+            .ok()
+            .flatten()
+            .and_then(|u| u.preferred_locale)
+            .unwrap_or(Locale::En)
+    }
+
     async fn record_unauthorized_event(
         &self,
         share: &Share,
@@ -145,7 +155,9 @@ impl DownloadService {
                 .clone()
                 .unwrap_or_else(|| format!("Share {}", share.id));
             let actor_label = Self::downloader_label(caller);
+            let owner_locale = self.resolve_owner_locale(share.owner_id).await;
             let msg = build_unauthorized_access_email(
+                owner_locale,
                 share.owner_email.clone(),
                 &title,
                 reason,
@@ -358,9 +370,11 @@ impl DownloadService {
         now: DateTime<Utc>,
         newly_exhausted: bool,
     ) {
+        let owner_locale = self.resolve_owner_locale(share.owner_id).await;
         if share.notify_owner_on_download {
             let downloader = Self::downloader_label(caller);
             let msg = build_download_receipt_email(
+                owner_locale,
                 share.owner_email.clone(),
                 resource_name,
                 &downloader,
@@ -390,7 +404,13 @@ impl DownloadService {
                 .title
                 .clone()
                 .unwrap_or_else(|| resource_name.to_owned());
-            let msg = build_share_expired_email(share.owner_email.clone(), &title, "exhausted", now);
+            let msg = build_share_expired_email(
+                owner_locale,
+                share.owner_email.clone(),
+                &title,
+                "exhausted",
+                now,
+            );
             let _ = self.email.send(msg).await;
         }
     }

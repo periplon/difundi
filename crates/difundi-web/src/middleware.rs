@@ -96,6 +96,12 @@ pub async fn rate_limit(
         state
             .rate_limiter
             .check_and_record(&format!("auth:{ip}"), cfg.auth_per_minute, 60)
+    } else if path == "/api/compliance/abuse-reports" && *req.method() == Method::POST {
+        state.rate_limiter.check_and_record(
+            &format!("abuse:{ip}"),
+            cfg.abuse_reports_per_15m,
+            15 * 60,
+        )
     } else if is_share_portal_api_path(path) {
         state
             .rate_limiter

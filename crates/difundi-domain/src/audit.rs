@@ -26,6 +26,13 @@ pub enum AuditEventType {
     QuotaOverrideUpdated,
     AuditVerified,
     AuditExported,
+    ConsentRecorded,
+    ConsentWithdrawn,
+    PersonalDataExported,
+    PersonalDataErased,
+    ProfileRectified,
+    TermsAccepted,
+    AbuseReportSubmitted,
 }
 
 impl AuditEventType {
@@ -48,6 +55,13 @@ impl AuditEventType {
             Self::QuotaOverrideUpdated => "quota_override_updated",
             Self::AuditVerified => "audit_verified",
             Self::AuditExported => "audit_exported",
+            Self::ConsentRecorded => "consent_recorded",
+            Self::ConsentWithdrawn => "consent_withdrawn",
+            Self::PersonalDataExported => "personal_data_exported",
+            Self::PersonalDataErased => "personal_data_erased",
+            Self::ProfileRectified => "profile_rectified",
+            Self::TermsAccepted => "terms_accepted",
+            Self::AbuseReportSubmitted => "abuse_report_submitted",
         }
     }
 }

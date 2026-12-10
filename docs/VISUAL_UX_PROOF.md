@@ -13,25 +13,30 @@ All walkthroughs were recorded in Chromium via Playwright against the real compi
 2. **Recipient Portal Security & Expiration Walkthrough (`1280×800`)**: [`proofs/videos/recipient-portal-walkthrough.webm`](../proofs/videos/recipient-portal-walkthrough.webm)
    - Unauthorized user (`eve@outsider.test`) blocked with **`403 Access Restricted`** → **Switch Google Account** to `bob@acme.test` → Wrong passphrase inline error feedback → Correct Argon2id passphrase unlock & verified **ZIP bundle download** → Burn-After-Read single download → Reload showing **`410 Download Limit Reached` (Exhausted)** → Revoked share showing **`410 Revoked`**.
 3. **Mobile Responsive Walkthrough (`390×844`)**: [`proofs/videos/mobile-responsive-walkthrough.webm`](../proofs/videos/mobile-responsive-walkthrough.webm)
-   - Smooth scrolled tour across mobile Landing, 2×2 mobile tab navigation + compact 2×2 KPI grid on Assets & Groups, Managed Shares, Audit Log, Quota & Security, and the Recipient Share Portal with zero horizontal overflow.
+   - Smooth scrolled tour across mobile Landing, `2+2+1` 5-tab navigation + compact 2×2 KPI grid on Assets & Groups, Managed Shares, Audit Log, Privacy & Rights, Quota & Security, persistent Legal Footer, and the Recipient Share Portal with zero horizontal overflow.
+4. **i18n, Multi-Country Compliance & WCAG 2.2 AA/AAA Walkthrough (`1280×800`)**: [`proofs/videos/compliance-i18n-a11y-walkthrough.webm`](../proofs/videos/compliance-i18n-a11y-walkthrough.webm)
+   - Equal-prominence zero-dark-pattern Cookie Consent Banner → live switching across German (`de`, including DDG §5 Impressum), Japanese (`ja`), and Arabic (`ar`, full RTL mirroring with BiDi-isolated byte readouts & locale persistence across Google OAuth2 sign-in) → WCAG 2.2 AAA Accessibility Preferences Drawer (High-Contrast AAA, 125% Text Scaling, Dyslexia-Friendly spacing, Reduced Motion, Enhanced Focus Rings) → EU DSA Art. 16 Abuse Report submission & UUID receipt → DSAR Privacy & Rights Center (Profile Rectification, ML-DSA-65 Signed Personal Data Export, Consent Withdrawal, and GDPR Art. 17 Right to Erasure preserving 100% ML-DSA-65 audit chain integrity).
 
 ---
 
-## 2. Automated UX, Accessibility & Responsive Proof Metrics
+## 2. Automated UX, Accessibility, Compliance & Responsive Proof Metrics
 
-Source: [`proofs/ux-a11y-metrics.json`](../proofs/ux-a11y-metrics.json) (captured across **13 distinct views** spanning `1440×900`, `768×1024`, and `390×844`):
+Sources: [`proofs/ux-a11y-metrics.json`](../proofs/ux-a11y-metrics.json) (13 baseline views across `1440×900`, `768×1024`, `390×844`) and [`proofs/compliance-a11y-metrics.json`](../proofs/compliance-a11y-metrics.json) (6 compliance/RTL/High-Contrast/GPC views):
 
 | Metric | Measured Result | Threshold / Standard | Status |
 |---|---|---|---|
-| Views Audited | **13** | All core views & viewports | PASS |
+| Total Views Audited | **19** (13 baseline + 6 compliance/RTL/AAA/GPC) | All core views, locales & viewports | PASS |
 | `@axe-core/playwright` Violations (`wcag2a`, `wcag2aa`, `wcag21aa`) | **0** | `0` violations | PASS |
-| Horizontal Overflow (`scrollWidth > clientWidth`) | **0 views** | `0` at 1440px, 768px, 390px | PASS |
+| 6-Locale Translation Key Parity (`en`, `es`, `fr`, `de`, `ja`, `ar`) | **725 keys × 6 locales, 0 missing** | `0` missing / `0` mismatched placeholders | PASS |
+| Horizontal Overflow (`1440px`, `768px`, `390px`, Arabic RTL, `125%` scale) | **0 views** | `0px` overflow | PASS |
 | Fitts's Law Interactive Tap Targets `< 44px` | **0 controls** | `100%` >= 44px | PASS |
+| Zero-Dark-Pattern CMP Equal Prominence (`Reject All` vs `Accept All`) | **`44px` vs `44px` (`heightDiffPx: 0`)** | Equal visual weight & height | PASS |
+| Global Privacy Control (`Sec-GPC: 1`) Auto-Enforcement | **Detected & Honored (non-essential locked OFF)** | Unconditional GPC dominance | PASS |
 | Typography Hierarchy Failures (`H1 > H2 > Body >= 14px`, `h1Count == 1`) | **0** | `0` failures | PASS |
-| Color Contrast (WCAG AA/AAA) | **5.21:1 – 17.85:1** | `>= 4.5:1` text / `>= 3:1` UI | PASS |
-| Keyboard Navigation (`Escape` closes modal, `:focus-visible`) | **Verified** | Full keyboard access | PASS |
+| Color Contrast (WCAG AA/AAA) | **5.21:1 – 17.85:1** (+ `#000`/`#fff` AAA High Contrast) | `>= 4.5:1` AA / `>= 7:1` AAA | PASS |
+| Keyboard Navigation (ARIA `tablist` Arrows, Modal Focus Trap, `Escape`, `tabindex="0"` scrollable modals) | **Verified** | Full keyboard access | PASS |
 | Console Errors / Page Errors / Unexpected `5xx` | **0 / 0 / 0** | `0` | PASS |
-| Disk Encryption Audit (Zero DB, Zero Plaintext, `DFND` Magic) | **46/46 `.enc` valid, 0 DB, 0 leaks** | 100% PQ-encrypted | PASS |
+| Disk Encryption Audit (Zero DB, Zero Plaintext, `DFND` Magic — incl. `consents/*.enc` & `abuse_reports/*.enc`) | **100% `.enc` valid `DFND`, 0 DB, 0 leaks** | 100% PQ-encrypted | PASS |
 
 ---
 
@@ -43,4 +48,7 @@ Source: [`proofs/ux-a11y-metrics.json`](../proofs/ux-a11y-metrics.json) (capture
 | **Hick's Law (Progressive Disclosure)** | Clean 4-tab navigation and step-structured Share Modal separating target selection, recipient access policies, and collapsible advanced expiration controls. | [`03-create-share-modal.png`](../proofs/screenshots/03-create-share-modal.png) |
 | **Gestalt Principles (Proximity & Common Region)** | Cohesive card elevation, semantic icon+label status badges (never color-only), crisp modal figure-ground separation, and scannable QR sharing modal. | [`04-shares-and-qr.png`](../proofs/screenshots/04-shares-and-qr.png) |
 | **Nielsen's Usability Heuristics** | Visibility of system status (live quota bar, PQ encryption posture badge, live `ML-DSA-65` chain verification matching exact tip sequence `#1–#N`, confirmation dialogs, clear recovery states). | [`05-recipient-portal.png`](../proofs/screenshots/05-recipient-portal.png), [`06-audit-log-verified.png`](../proofs/screenshots/06-audit-log-verified.png), [`07-quota-security-emails.png`](../proofs/screenshots/07-quota-security-emails.png) |
-| **Fitts's Law & Responsive Ergonomics** | `100%` of interactive controls >= `44px`; tablet layout (`768px`) with untruncated identity pill; mobile layout (`390px`) with always-visible 2×2 nav grid, compact 2×2 KPI grid, non-breaking byte units, and single-line badges/chips. | [`08-tablet-768.png`](../proofs/screenshots/08-tablet-768.png), [`09-mobile-390.png`](../proofs/screenshots/09-mobile-390.png) |
+| **Fitts's Law & Responsive Ergonomics** | `100%` of interactive controls >= `44px`; tablet layout (`768px`) with all 5 tabs fitting cleanly on one row; mobile layout (`390px`) with always-visible `2+2+1` 5-tab grid, compact 2×2 KPI grid, non-breaking byte units, and stacked Legal Footer. | [`08-tablet-768.png`](../proofs/screenshots/08-tablet-768.png), [`09-mobile-390.png`](../proofs/screenshots/09-mobile-390.png) |
+| **Zero-Dark-Pattern CMP & `Sec-GPC: 1` Enforcement** | Equal-prominence `Reject All Non-Essential` and `Accept All` (`44px` each, `heightDiffPx: 0`), live `Global Privacy Control (Sec-GPC: 1) Honored` banner, non-essential toggles locked OFF under GPC, full Cookie & Local Storage Catalog. | [`10-cookie-consent-banner.png`](../proofs/screenshots/10-cookie-consent-banner.png), [`11-gpc-honored-ccpa.png`](../proofs/screenshots/11-gpc-honored-ccpa.png) |
+| **6-Locale i18n, Arabic RTL & Localized Legal Disclosures** | Full CSS logical-property RTL mirroring (`dir="rtl"`) with BiDi-isolated byte/quota readouts (`127 B / 512 KiB`) and authentic localized legal prose (German DDG §5 Impressum). | [`12-i18n-arabic-rtl.png`](../proofs/screenshots/12-i18n-arabic-rtl.png), [`13-i18n-german-impressum.png`](../proofs/screenshots/13-i18n-german-impressum.png) |
+| **Self-Service DSAR, WCAG 2.2 AAA Drawer & EU DSA Reporting** | GDPR Art. 15–21 / CCPA / LGPD Privacy & Rights tab (Rectification, ML-DSA-65 Signed Export, Consent Withdrawal, Right to Erasure), WCAG AAA High-Contrast / 125% Scale / Dyslexia-Friendly drawer, and PQ-encrypted EU DSA Art. 16 abuse report receipt. | [`14-privacy-dsar-center.png`](../proofs/screenshots/14-privacy-dsar-center.png), [`15-accessibility-high-contrast.png`](../proofs/screenshots/15-accessibility-high-contrast.png), [`16-dsa-abuse-report.png`](../proofs/screenshots/16-dsa-abuse-report.png) |

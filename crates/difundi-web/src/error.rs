@@ -172,6 +172,14 @@ impl From<DomainError> for ApiError {
                 "added_bytes": added_bytes,
                 "limit_bytes": limit_bytes
             })),
+            DomainError::RetentionLimitExceeded { max_retention_days } => Self::new(
+                StatusCode::BAD_REQUEST,
+                "RETENTION_LIMIT_EXCEEDED",
+                format!(
+                    "Share expiration exceeds maximum legal retention period of {max_retention_days} days."
+                ),
+            )
+            .with_details(json!({ "max_retention_days": max_retention_days })),
             DomainError::ArithmeticOverflow => Self::new(
                 StatusCode::INTERNAL_ERROR_OR_400_SAFE,
                 "INTERNAL_ERROR",

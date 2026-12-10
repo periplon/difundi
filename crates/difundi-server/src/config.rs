@@ -8,7 +8,8 @@ use difundi_auth::{
     DEFAULT_GOOGLE_AUTH_URL, DEFAULT_GOOGLE_TOKEN_URL, DEFAULT_GOOGLE_USERINFO_URL,
 };
 use difundi_domain::{
-    DEFAULT_MAX_GROUP_BYTES, DEFAULT_MAX_SINGLE_ASSET_BYTES, DEFAULT_USER_QUOTA_BYTES, QuotaConfig,
+    ComplianceJurisdiction, DEFAULT_MAX_GROUP_BYTES, DEFAULT_MAX_SINGLE_ASSET_BYTES,
+    DEFAULT_USER_QUOTA_BYTES, DataControllerInfo, Locale, QuotaConfig,
 };
 use difundi_web::RateLimitConfig;
 use serde::Deserialize;
@@ -23,6 +24,7 @@ pub struct DifundiConfig {
     pub quotas: QuotasConfig,
     pub email: EmailConfig,
     pub rate_limits: RateLimitsConfig,
+    pub compliance: ComplianceConfig,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -370,6 +372,7 @@ pub struct RateLimitsConfig {
     pub auth_per_minute: u32,
     pub download_per_minute: u32,
     pub passphrase_failures_per_15m: u32,
+    pub abuse_reports_per_15m: u32,
 }
 
 impl Default for RateLimitsConfig {
@@ -380,6 +383,7 @@ impl Default for RateLimitsConfig {
             auth_per_minute: d.auth_per_minute,
             download_per_minute: d.download_per_minute,
             passphrase_failures_per_15m: d.passphrase_failures_per_15m,
+            abuse_reports_per_15m: d.abuse_reports_per_15m,
         }
     }
 }
@@ -391,6 +395,83 @@ impl RateLimitsConfig {
             auth_per_minute: self.auth_per_minute,
             download_per_minute: self.download_per_minute,
             passphrase_failures_per_15m: self.passphrase_failures_per_15m,
+            abuse_reports_per_15m: self.abuse_reports_per_15m,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default)]
+pub struct ComplianceConfig {
+    pub default_jurisdiction: String,
+    pub default_locale: String,
+    pub policy_version: u32,
+    pub terms_version: u32,
+    pub cookie_policy_version: u32,
+    pub effective_date: String,
+    pub max_retention_days: u64,
+    pub auto_clamp_retention: bool,
+    pub controller_name: String,
+    pub controller_address: String,
+    #[serde(alias = "controller_registration_id")]
+    pub imprint_registration_id: String,
+    pub dpo_name: String,
+    pub dpo_email: String,
+    pub supervisory_authority: String,
+    pub data_residency_region: String,
+}
+
+impl Default for ComplianceConfig {
+    fn default() -> Self {
+        Self {
+            default_jurisdiction: "global_strict".into(),
+            default_locale: "en".into(),
+            policy_version: 1,
+            terms_version: 1,
+            cookie_policy_version: 1,
+            effective_date: "2026-12-10".into(),
+            max_retention_days: 365,
+            auto_clamp_retention: false,
+            controller_name: "Difundi Self-Hosted Operator".into(),
+            controller_address: "Configure in difundi.toml".into(),
+            imprint_registration_id: String::new(),
+            dpo_name: "Data Protection Officer".into(),
+            dpo_email: "privacy@difundi.local".into(),
+            supervisory_authority: "Local Data Protection Authority".into(),
+            data_residency_region: "local".into(),
+        }
+    }
+}
+
+impl ComplianceConfig {
+    pub fn parsed_jurisdiction(&self) -> Result<ComplianceJurisdiction, String> {
+        ComplianceJurisdiction::parse(&self.default_jurisdiction).ok_or_else(|| {
+            format!(
+                "invalid compliance.default_jurisdiction '{}'",
+                self.default_jurisdiction
+            )
+        })
+    }
+
+    pub fn parsed_locale(&self) -> Result<Locale, String> {
+        Locale::from_code(&self.default_locale).ok_or_else(|| {
+            format!(
+                "invalid compliance.default_locale '{}' (expected en|es|fr|de|ja|ar)",
+                self.default_locale
+            )
+        })
+    }
+
+    pub fn to_controller_info(&self) -> DataControllerInfo {
+        DataControllerInfo {
+            name: self.controller_name.clone(),
+            address: self.controller_address.clone(),
+            registration_id: self.imprint_registration_id.clone(),
+            dpo_name: self.dpo_name.clone(),
+            dpo_email: self.dpo_email.clone(),
+            supervisory_authority: self.supervisory_authority.clone(),
+            data_residency_region: self.data_residency_region.clone(),
+            retention_max_days: self.max_retention_days,
         }
     }
 }
@@ -535,6 +616,69 @@ impl DifundiConfig {
             "DIFUNDI_RATE_LIMIT_PASSPHRASE_FAIL_15M",
             &mut self.rate_limits.passphrase_failures_per_15m,
         )?;
+        env_u32(
+            "DIFUNDI_RATE_LIMIT_ABUSE_PER_15M",
+            &mut self.rate_limits.abuse_reports_per_15m,
+        )?;
+
+        // [compliance]
+        env_string(
+            "DIFUNDI_COMPLIANCE_DEFAULT_JURISDICTION",
+            &mut self.compliance.default_jurisdiction,
+        );
+        env_string(
+            "DIFUNDI_COMPLIANCE_DEFAULT_LOCALE",
+            &mut self.compliance.default_locale,
+        );
+        env_u32(
+            "DIFUNDI_COMPLIANCE_POLICY_VERSION",
+            &mut self.compliance.policy_version,
+        )?;
+        env_u32(
+            "DIFUNDI_COMPLIANCE_TERMS_VERSION",
+            &mut self.compliance.terms_version,
+        )?;
+        env_u32(
+            "DIFUNDI_COMPLIANCE_COOKIE_POLICY_VERSION",
+            &mut self.compliance.cookie_policy_version,
+        )?;
+        env_string(
+            "DIFUNDI_COMPLIANCE_EFFECTIVE_DATE",
+            &mut self.compliance.effective_date,
+        );
+        env_u64(
+            "DIFUNDI_COMPLIANCE_MAX_RETENTION_DAYS",
+            &mut self.compliance.max_retention_days,
+        )?;
+        if let Some(b) = env_bool("DIFUNDI_COMPLIANCE_AUTO_CLAMP_RETENTION")? {
+            self.compliance.auto_clamp_retention = b;
+        }
+        env_string(
+            "DIFUNDI_COMPLIANCE_CONTROLLER_NAME",
+            &mut self.compliance.controller_name,
+        );
+        env_string(
+            "DIFUNDI_COMPLIANCE_CONTROLLER_ADDRESS",
+            &mut self.compliance.controller_address,
+        );
+        env_string(
+            "DIFUNDI_COMPLIANCE_CONTROLLER_REG_ID",
+            &mut self.compliance.imprint_registration_id,
+        );
+        env_string(
+            "DIFUNDI_COMPLIANCE_IMPRINT_REGISTRATION_ID",
+            &mut self.compliance.imprint_registration_id,
+        );
+        env_string("DIFUNDI_COMPLIANCE_DPO_NAME", &mut self.compliance.dpo_name);
+        env_string("DIFUNDI_COMPLIANCE_DPO_EMAIL", &mut self.compliance.dpo_email);
+        env_string(
+            "DIFUNDI_COMPLIANCE_SUPERVISORY_AUTHORITY",
+            &mut self.compliance.supervisory_authority,
+        );
+        env_string(
+            "DIFUNDI_COMPLIANCE_DATA_RESIDENCY_REGION",
+            &mut self.compliance.data_residency_region,
+        );
 
         Ok(())
     }

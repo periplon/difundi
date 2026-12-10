@@ -7,6 +7,7 @@
 pub mod audit_helpers;
 pub mod email_templates;
 pub mod error;
+pub mod legal_texts;
 pub mod ports;
 pub mod services;
 pub mod use_cases;
@@ -19,15 +20,18 @@ pub use ports::{
     run_blocking_task,
 };
 pub use services::{
-    AssetService, AuditService, AuthService, AuthServiceConfig, DownloadService, ShareService,
-    UserQuotaService,
+    AssetService, AuditService, AuthService, AuthServiceConfig, ComplianceService,
+    ComplianceServiceConfig, DownloadService, ShareService, UserQuotaService,
 };
 pub use use_cases::{
-    AssetUseCases, AuditUseCases, AuthCallbackResult, AuthUseCases, CreateGroupCommand,
-    CreateShareCommand, DownloadAssetCommand, DownloadGroupZipCommand, DownloadUseCases,
-    DownloadedFile, GroupWithAssets, InspectShareCommand, PublicShareInfo, ShareUseCases,
-    SharedAssetSummary, UpdateGroupCommand, UploadAssetCommand, UserQuotaUseCases,
-    VerifyPassphraseCommand,
+    AbuseReportReceiptView, AssetUseCases, AuditUseCases, AuthCallbackResult, AuthUseCases,
+    ComplianceConfigView, ComplianceUseCases, ConsentReceiptView, ConsentStateView,
+    CreateGroupCommand, CreateShareCommand, DownloadAssetCommand, DownloadGroupZipCommand,
+    DownloadUseCases, DownloadedFile, ErasureReceiptView, ExecuteErasureCommand, GroupWithAssets,
+    InspectShareCommand, LegalDocumentSection, LegalDocumentView, PublicShareInfo,
+    RecordConsentCommand, RectifyProfileCommand, RuntimeDisclosures, ShareUseCases,
+    SharedAssetSummary, SubmitAbuseReportCommand, UpdateGroupCommand, UploadAssetCommand,
+    UserQuotaUseCases, VerifyPassphraseCommand, WithdrawConsentView,
 };
 
 #[cfg(test)]

@@ -1,7 +1,10 @@
 /**
- * Shared DOM helpers, SVG icon builder, formatters, validators,
- * accessible modal/dialog manager, toast notifications, and live countdown registry.
+ * Shared DOM helpers, SVG icon builder, locale-aware formatters, validators,
+ * accessible modal/dialog manager (with inert + focus trap + focus restoration),
+ * toast notifications, and live countdown registry.
  */
+
+import { t, getBcp47, isRtl } from './i18n/index.js';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
@@ -176,6 +179,11 @@ const ICON_PATHS = {
     ['path', { d: 'M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2' }],
     ['circle', { cx: '12', cy: '7', r: '4' }],
   ],
+  userCheck: [
+    ['path', { d: 'M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2' }],
+    ['circle', { cx: '8.5', cy: '7', r: '4' }],
+    ['polyline', { points: '17 11 19 13 23 9' }],
+  ],
   users: [
     ['path', { d: 'M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2' }],
     ['circle', { cx: '9', cy: '7', r: '4' }],
@@ -241,12 +249,49 @@ const ICON_PATHS = {
     ['circle', { cx: '11', cy: '11', r: '8' }],
     ['line', { x1: '21', y1: '21', x2: '16.65', y2: '16.65' }],
   ],
+  accessibility: [
+    ['circle', { cx: '12', cy: '12', r: '10' }],
+    ['circle', { cx: '12', cy: '7.5', r: '1.2' }],
+    ['path', { d: 'M7.5 10.5h9' }],
+    ['path', { d: 'M12 10.5v4.2' }],
+    ['path', { d: 'M9.5 18l2.5-3.3 2.5 3.3' }],
+  ],
+  sliders: [
+    ['line', { x1: '4', y1: '21', x2: '4', y2: '14' }],
+    ['line', { x1: '4', y1: '10', x2: '4', y2: '3' }],
+    ['line', { x1: '12', y1: '21', x2: '12', y2: '12' }],
+    ['line', { x1: '12', y1: '8', x2: '12', y2: '3' }],
+    ['line', { x1: '20', y1: '21', x2: '20', y2: '16' }],
+    ['line', { x1: '20', y1: '12', x2: '20', y2: '3' }],
+    ['line', { x1: '1', y1: '14', x2: '7', y2: '14' }],
+    ['line', { x1: '9', y1: '8', x2: '15', y2: '8' }],
+    ['line', { x1: '17', y1: '16', x2: '23', y2: '16' }],
+  ],
+  flag: [
+    ['path', { d: 'M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z' }],
+    ['line', { x1: '4', y1: '22', x2: '4', y2: '15' }],
+  ],
+  scale: [
+    ['line', { x1: '12', y1: '3', x2: '12', y2: '21' }],
+    ['path', { d: 'M5 7h14' }],
+    ['path', { d: 'M5 7l-2.5 7h5L5 7z' }],
+    ['path', { d: 'M19 7l-2.5 7h5L19 7z' }],
+    ['line', { x1: '8', y1: '21', x2: '16', y2: '21' }],
+  ],
+  arrowLeft: [
+    ['line', { x1: '19', y1: '12', x2: '5', y2: '12' }],
+    ['polyline', { points: '12 19 5 12 12 5' }],
+  ],
+  arrowRight: [
+    ['line', { x1: '5', y1: '12', x2: '19', y2: '12' }],
+    ['polyline', { points: '12 5 19 12 12 19' }],
+  ],
 };
 
 /**
  * Builds an inline SVG icon element using DOM APIs.
  */
-export function icon(name, { size = 18, className = '', label = '' } = {}) {
+export function icon(name, { size = 18, className = '', label = '', directional = false } = {}) {
   const svg = document.createElementNS(SVG_NS, 'svg');
   svg.setAttribute('viewBox', '0 0 24 24');
   svg.setAttribute('width', String(size));
@@ -256,7 +301,10 @@ export function icon(name, { size = 18, className = '', label = '' } = {}) {
   svg.setAttribute('stroke-width', '2');
   svg.setAttribute('stroke-linecap', 'round');
   svg.setAttribute('stroke-linejoin', 'round');
-  if (className) svg.setAttribute('class', className);
+
+  const classes = [className, directional ? 'icon-directional' : ''].filter(Boolean).join(' ');
+  if (classes) svg.setAttribute('class', classes);
+
   if (label) {
     svg.setAttribute('role', 'img');
     svg.setAttribute('aria-label', label);
@@ -338,13 +386,28 @@ export function brandEmblem(size = 28) {
 }
 
 // =========================================================================
-// Formatters & Validators
+// Locale-Aware Formatters & Validators
 // =========================================================================
+
+export function formatNumber(value, options = undefined) {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return '0';
+  try {
+    return new Intl.NumberFormat(getBcp47(), options).format(n);
+  } catch {
+    return String(n);
+  }
+}
 
 export function formatBytes(bytes) {
   const n = Number(bytes);
-  if (!Number.isFinite(n) || n < 0) return '0\u00A0B';
-  if (n < 1024) return `${Math.round(n)}\u00A0B`;
+  const bcp47 = getBcp47();
+  const wrapBidi = (text) => (isRtl() ? `\u2066${text}\u2069` : text);
+  if (!Number.isFinite(n) || n < 0) return wrapBidi(`0\u00A0B`);
+  if (n < 1024) {
+    const formatted = new Intl.NumberFormat(bcp47, { maximumFractionDigits: 0 }).format(Math.round(n));
+    return wrapBidi(`${formatted}\u00A0B`);
+  }
   const units = ['KiB', 'MiB', 'GiB', 'TiB'];
   let val = n / 1024;
   let idx = 0;
@@ -353,14 +416,18 @@ export function formatBytes(bytes) {
     idx++;
   }
   const decimals = val >= 100 ? 0 : val >= 10 ? 1 : 2;
-  return `${val.toFixed(decimals)}\u00A0${units[idx]}`;
+  const formatted = new Intl.NumberFormat(bcp47, {
+    minimumFractionDigits: decimals,
+    maximumFractionDigits: decimals,
+  }).format(val);
+  return wrapBidi(`${formatted}\u00A0${units[idx]}`);
 }
 
 export function formatDateTime(iso) {
   if (!iso) return '—';
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return String(iso);
-  return new Intl.DateTimeFormat(undefined, {
+  return new Intl.DateTimeFormat(getBcp47(), {
     year: 'numeric',
     month: 'short',
     day: '2-digit',
@@ -374,7 +441,7 @@ export function formatDateTimeShort(iso) {
   if (!iso) return '—';
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return String(iso);
-  return new Intl.DateTimeFormat(undefined, {
+  return new Intl.DateTimeFormat(getBcp47(), {
     month: 'short',
     day: '2-digit',
     hour: '2-digit',
@@ -412,17 +479,17 @@ export function formatDurationSeconds(totalSecs) {
   if (!Number.isFinite(s) || s <= 0) return '—';
   if (s % 86400 === 0) {
     const d = s / 86400;
-    return `${d} ${d === 1 ? 'day' : 'days'}`;
+    return t(d === 1 ? 'time.dayOne' : 'time.dayMany', { count: formatNumber(d) });
   }
   if (s % 3600 === 0) {
     const h = s / 3600;
-    return `${h} ${h === 1 ? 'hour' : 'hours'}`;
+    return t(h === 1 ? 'time.hourOne' : 'time.hourMany', { count: formatNumber(h) });
   }
   if (s % 60 === 0) {
     const m = s / 60;
-    return `${m} ${m === 1 ? 'minute' : 'minutes'}`;
+    return t(m === 1 ? 'time.minuteOne' : 'time.minuteMany', { count: formatNumber(m) });
   }
-  return `${s}s`;
+  return t('time.secondsShort', { count: formatNumber(s) });
 }
 
 export function truncateHash(hash, prefixLen = 12, suffixLen = 6) {
@@ -475,7 +542,7 @@ export function validateDomain(raw) {
  * snake_case strings, PascalCase strings, or tagged enums.
  */
 export function normalizeLifecycle(state) {
-  if (!state) return { key: 'active', label: 'Active', tone: 'success', icon: 'checkCircle' };
+  if (!state) return { key: 'active', label: t('lifecycle.active'), tone: 'success', icon: 'checkCircle' };
 
   let raw = '';
   if (typeof state === 'string') {
@@ -492,22 +559,22 @@ export function normalizeLifecycle(state) {
   }
 
   if (raw === 'active') {
-    return { key: 'active', label: 'Active', tone: 'success', icon: 'checkCircle' };
+    return { key: 'active', label: t('lifecycle.active'), tone: 'success', icon: 'checkCircle' };
   }
   if (raw.includes('schedul')) {
-    return { key: 'scheduled', label: 'Scheduled', tone: 'warning', icon: 'clock' };
+    return { key: 'scheduled', label: t('lifecycle.scheduled'), tone: 'warning', icon: 'clock' };
   }
   if (raw.includes('revok')) {
-    return { key: 'revoked', label: 'Revoked', tone: 'danger', icon: 'ban' };
+    return { key: 'revoked', label: t('lifecycle.revoked'), tone: 'danger', icon: 'ban' };
   }
   if (raw.includes('exhaust')) {
-    return { key: 'exhausted', label: 'Exhausted', tone: 'neutral', icon: 'flame' };
+    return { key: 'exhausted', label: t('lifecycle.exhausted'), tone: 'neutral', icon: 'flame' };
   }
   if (raw.includes('inactiv')) {
-    return { key: 'expired_by_inactivity', label: 'Expired (Inactivity)', tone: 'danger', icon: 'clock' };
+    return { key: 'expired_by_inactivity', label: t('lifecycle.expiredByInactivity'), tone: 'danger', icon: 'clock' };
   }
   if (raw.includes('expir')) {
-    return { key: 'expired_by_time', label: 'Expired', tone: 'danger', icon: 'clock' };
+    return { key: 'expired_by_time', label: t('lifecycle.expired'), tone: 'danger', icon: 'clock' };
   }
   return { key: raw, label: raw, tone: 'neutral', icon: 'alert' };
 }
@@ -542,18 +609,18 @@ export function describeAccessPolicy(policy, fallbackType) {
 
   const normalized = String(type || 'public_link').toLowerCase().replace(/[^a-z_]/g, '');
   if (normalized === 'publiclink' || normalized === 'public_link') {
-    return { type: 'public_link', label: 'Public Link', icon: 'globe', detail: 'Anyone with link', emails: [], domains: [] };
+    return { type: 'public_link', label: t('policy.publicLink'), icon: 'globe', detail: t('policy.publicLinkDetail'), emails: [], domains: [] };
   }
   if (normalized === 'authenticatedany' || normalized === 'authenticated_any') {
-    return { type: 'authenticated_any', label: 'Authenticated', icon: 'user', detail: 'Any Google user', emails: [], domains: [] };
+    return { type: 'authenticated_any', label: t('policy.authenticated'), icon: 'user', detail: t('policy.authenticatedDetail'), emails: [], domains: [] };
   }
   if (normalized === 'specificemails' || normalized === 'specific_emails') {
     const count = emails.length;
     return {
       type: 'specific_emails',
-      label: count > 0 ? `Specific Emails (${count})` : 'Specific Emails',
+      label: count > 0 ? t('policy.specificEmailsCount', { count: formatNumber(count) }) : t('policy.specificEmails'),
       icon: 'mail',
-      detail: count > 0 ? emails.join(', ') : 'Listed emails only',
+      detail: count > 0 ? emails.join(', ') : t('policy.specificEmailsDetail'),
       emails,
       domains: [],
     };
@@ -562,14 +629,14 @@ export function describeAccessPolicy(policy, fallbackType) {
     const count = domains.length;
     return {
       type: 'allowed_domains',
-      label: count > 0 ? `Domains (${count})` : 'Allowed Domains',
+      label: count > 0 ? t('policy.allowedDomainsCount', { count: formatNumber(count) }) : t('policy.allowedDomains'),
       icon: 'users',
-      detail: count > 0 ? domains.map((d) => `@${d}`).join(', ') : 'Listed domains only',
+      detail: count > 0 ? domains.map((d) => `@${d}`).join(', ') : t('policy.allowedDomainsDetail'),
       emails: [],
       domains,
     };
   }
-  return { type: normalized, label: normalized || 'Restricted', icon: 'lock', detail: '', emails, domains };
+  return { type: normalized, label: normalized || t('policy.restricted'), icon: 'lock', detail: '', emails, domains };
 }
 
 export function extractShareTarget(target) {
@@ -596,7 +663,7 @@ export function getShareUrl(share) {
 }
 
 export function formatEventTypeLabel(eventType) {
-  if (!eventType) return 'Unknown';
+  if (!eventType) return t('common.unknown');
   return String(eventType)
     .replace(/([a-z])([A-Z])/g, '$1 $2')
     .replace(/_/g, ' ')
@@ -604,7 +671,7 @@ export function formatEventTypeLabel(eventType) {
     .replace(/\b\w/g, (c) => c.toUpperCase());
 }
 
-export async function copyToClipboard(text, successMsg = 'Copied to clipboard') {
+export async function copyToClipboard(text, successMsg = null) {
   try {
     if (navigator.clipboard && navigator.clipboard.writeText) {
       await navigator.clipboard.writeText(String(text));
@@ -619,10 +686,10 @@ export async function copyToClipboard(text, successMsg = 'Copied to clipboard') 
       document.execCommand('copy');
       document.body.removeChild(ta);
     }
-    showToast(successMsg, 'success');
+    showToast(successMsg || t('common.copied'), 'success');
     return true;
   } catch {
-    showToast('Unable to copy automatically — please copy manually.', 'warning');
+    showToast(t('common.copyFailed'), 'warning');
     return false;
   }
 }
@@ -679,7 +746,7 @@ export function showToast(message, tone = 'info', durationMs = undefined) {
     {
       type: 'button',
       className: 'toast-close',
-      'aria-label': 'Dismiss notification',
+      'aria-label': t('common.dismissNotification'),
     },
     icon('x', { size: 16 }),
   );
@@ -720,17 +787,30 @@ export function showToast(message, tone = 'info', durationMs = undefined) {
 }
 
 // =========================================================================
-// Accessible Modal Manager (Focus Trap + Escape + Return Focus)
+// Focus Trap, Background Inert & Accessible Modal Manager
 // =========================================================================
 
 let activeModalState = null;
 
-function getFocusableElements(container) {
+export function getFocusableElements(container) {
   return Array.from(
     container.querySelectorAll(
       'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), [tabindex]:not([tabindex="-1"])',
     ),
   ).filter((node) => node.offsetParent !== null);
+}
+
+export function setBackgroundInert(isInert) {
+  const appEl = document.getElementById('app');
+  const bannerEl = document.getElementById('consent-banner-root');
+  if (appEl) {
+    if (isInert) appEl.setAttribute('inert', '');
+    else appEl.removeAttribute('inert');
+  }
+  if (bannerEl) {
+    if (isInert) bannerEl.setAttribute('inert', '');
+    else bannerEl.removeAttribute('inert');
+  }
 }
 
 function handleModalKeydown(e) {
@@ -771,7 +851,7 @@ export function openModal({ title, subtitle = '', body, footer = null, size = 'm
     {
       type: 'button',
       className: 'icon-btn modal-close-btn',
-      'aria-label': 'Close dialog',
+      'aria-label': t('common.closeDialog'),
       onClick: () => closeModal(),
     },
     icon('x', { size: 20 }),
@@ -789,7 +869,7 @@ export function openModal({ title, subtitle = '', body, footer = null, size = 'm
     closeBtn,
   );
 
-  const bodyWrap = el('div', { className: 'modal-body' }, body);
+  const bodyWrap = el('div', { className: 'modal-body', tabindex: '0' }, body);
   const footerWrap = footer ? el('div', { className: 'modal-footer' }, footer) : null;
 
   const dialog = el(
@@ -821,6 +901,7 @@ export function openModal({ title, subtitle = '', body, footer = null, size = 'm
   root.appendChild(backdrop);
   root.hidden = false;
   document.body.classList.add('modal-open');
+  setBackgroundInert(true);
 
   activeModalState = { dialog, triggerEl, onClose };
   document.addEventListener('keydown', handleModalKeydown);
@@ -847,6 +928,11 @@ export function closeModal() {
   root.hidden = true;
   clear(root);
 
+  const drawerRoot = document.getElementById('a11y-drawer-root');
+  if (!drawerRoot || drawerRoot.hidden) {
+    setBackgroundInert(false);
+  }
+
   if (typeof onClose === 'function') {
     onClose();
   }
@@ -861,8 +947,8 @@ export function closeModal() {
 export function confirmDialog({
   title,
   message,
-  confirmLabel = 'Confirm',
-  cancelLabel = 'Cancel',
+  confirmLabel = null,
+  cancelLabel = null,
   tone = 'danger',
   extraBody = null,
 }) {
@@ -892,7 +978,7 @@ export function confirmDialog({
           className: 'btn btn-secondary',
           onClick: () => finish(false),
         },
-        cancelLabel,
+        cancelLabel || t('common.cancel'),
       ),
       el(
         'button',
@@ -901,7 +987,7 @@ export function confirmDialog({
           className: `btn btn-${tone}`,
           onClick: () => finish(true),
         },
-        confirmLabel,
+        confirmLabel || t('common.confirm'),
       ),
     );
 

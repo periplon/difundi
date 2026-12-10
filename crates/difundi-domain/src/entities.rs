@@ -4,6 +4,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
 use crate::error::DomainError;
+use crate::i18n::Locale;
 use crate::policy::{AccessPolicy, ExpirationPolicy};
 use crate::value_objects::{
     AssetId, Email, GroupId, SafeFilename, SessionId, Sha256Hex, ShareId, ShareToken, UserId,
@@ -20,9 +21,34 @@ pub struct User {
     pub is_admin: bool,
     pub created_at: DateTime<Utc>,
     pub last_login_at: DateTime<Utc>,
+    #[serde(default)]
+    pub preferred_locale: Option<Locale>,
+    #[serde(default)]
+    pub marketing_opt_in: bool,
+    #[serde(default)]
+    pub terms_accepted_version: Option<u32>,
+    #[serde(default)]
+    pub terms_accepted_at: Option<DateTime<Utc>>,
+    #[serde(default)]
+    pub privacy_accepted_version: Option<u32>,
 }
 
 impl User {
+    pub fn validate_display_name(raw: &str) -> Result<String, DomainError> {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() || trimmed.chars().count() > 120 {
+            return Err(DomainError::Validation(
+                "display_name must be 1..=120 characters".into(),
+            ));
+        }
+        if trimmed.chars().any(char::is_control) {
+            return Err(DomainError::Validation(
+                "display_name cannot contain control characters".into(),
+            ));
+        }
+        Ok(trimmed.to_owned())
+    }
+
     pub fn as_principal(&self) -> AuthenticatedPrincipal {
         AuthenticatedPrincipal {
             user_id: self.id,

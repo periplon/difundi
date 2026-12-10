@@ -2,10 +2,10 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use difundi_application::{
-    AssetUseCases, AuditUseCases, AuthUseCases, ClockPort, DownloadUseCases, EmailCaptureReadPort,
-    ShareUseCases, UserQuotaUseCases,
+    AssetUseCases, AuditUseCases, AuthUseCases, ClockPort, ComplianceUseCases, DownloadUseCases,
+    EmailCaptureReadPort, ShareUseCases, UserQuotaUseCases,
 };
-use difundi_domain::QuotaConfig;
+use difundi_domain::{ComplianceJurisdiction, Locale, QuotaConfig};
 
 use crate::extractors::TrustedProxyCidr;
 use crate::rate_limit::{RateLimitConfig, ShardedRateLimiter};
@@ -23,6 +23,8 @@ pub struct WebConfig {
     pub rate_limits: RateLimitConfig,
     pub trusted_proxies: Vec<String>,
     pub enable_dev_email_api: bool,
+    pub default_jurisdiction: ComplianceJurisdiction,
+    pub default_locale: Locale,
 }
 
 /// Shared Axum router state holding strictly inbound use-case trait objects and read ports.
@@ -35,6 +37,7 @@ pub struct AppState {
     pub downloads: Arc<dyn DownloadUseCases>,
     pub audit: Arc<dyn AuditUseCases>,
     pub quotas: Arc<dyn UserQuotaUseCases>,
+    pub compliance: Arc<dyn ComplianceUseCases>,
     pub clock: Arc<dyn ClockPort>,
     pub email_capture: Option<Arc<dyn EmailCaptureReadPort>>,
     pub config: Arc<WebConfig>,
@@ -51,6 +54,7 @@ impl AppState {
         downloads: Arc<dyn DownloadUseCases>,
         audit: Arc<dyn AuditUseCases>,
         quotas: Arc<dyn UserQuotaUseCases>,
+        compliance: Arc<dyn ComplianceUseCases>,
         clock: Arc<dyn ClockPort>,
         email_capture: Option<Arc<dyn EmailCaptureReadPort>>,
         config: WebConfig,
@@ -74,6 +78,7 @@ impl AppState {
             downloads,
             audit,
             quotas,
+            compliance,
             clock,
             email_capture,
             config: Arc::new(config),

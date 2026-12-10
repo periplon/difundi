@@ -7,8 +7,9 @@ use axum::Router;
 use difundi_application::{
     AppResult, ApplicationError, AssetService, AuditLogPort, AuditService, AuthService,
     AuthServiceConfig, AuthUseCases, BlobStoragePort, BlockingExecutorPort, BlockingJob,
-    ClockPort, CryptoPort, DownloadService, EmailCaptureReadPort, EmailPort, IdGeneratorPort,
-    MetadataStorePort, OAuthProviderPort, ShareService, ShareUseCases, UserQuotaService,
+    ClockPort, ComplianceService, ComplianceServiceConfig, CryptoPort, DownloadService,
+    EmailCaptureReadPort, EmailPort, IdGeneratorPort, MetadataStorePort, OAuthProviderPort,
+    ShareService, ShareUseCases, UserQuotaService,
 };
 use difundi_auth::{GoogleOAuth2Adapter, GoogleOAuth2Config, RandomIdGenerator, SystemClock};
 use difundi_crypto::PqCryptoAdapter;
@@ -67,6 +68,8 @@ pub async fn compose_application(config: DifundiConfig) -> Result<ComposedApp, B
         "sessions",
         "oauth_states",
         "quotas",
+        "consents",
+        "abuse_reports",
         "audit",
         "audit/entries",
     ] {
@@ -251,7 +254,11 @@ pub async fn compose_application(config: DifundiConfig) -> Result<ComposedApp, B
             Arc::clone(&ids),
             config.server.public_base_url.clone(),
         )
-        .with_blocking_executor(Arc::clone(&blocking)),
+        .with_blocking_executor(Arc::clone(&blocking))
+        .with_retention_policy(
+            config.compliance.max_retention_days,
+            config.compliance.auto_clamp_retention,
+        ),
     );
 
     let download_service = Arc::new(
@@ -263,7 +270,7 @@ pub async fn compose_application(config: DifundiConfig) -> Result<ComposedApp, B
             Arc::clone(&email),
             Arc::clone(&clock),
         )
-        .with_blocking_executor(blocking),
+        .with_blocking_executor(Arc::clone(&blocking)),
     );
 
     let audit_service = Arc::new(AuditService::new(
@@ -279,6 +286,34 @@ pub async fn compose_application(config: DifundiConfig) -> Result<ComposedApp, B
         quota_config,
     ));
 
+    let default_jurisdiction = config.compliance.parsed_jurisdiction()?;
+    let default_locale = config.compliance.parsed_locale()?;
+    let compliance_service = Arc::new(
+        ComplianceService::new(
+            Arc::clone(&metadata),
+            Arc::clone(&blobs),
+            Arc::clone(&crypto),
+            Arc::clone(&audit_log),
+            Arc::clone(&email),
+            Arc::clone(&clock),
+            Arc::clone(&ids),
+            ComplianceServiceConfig {
+                default_jurisdiction,
+                default_locale,
+                policy_version: config.compliance.policy_version,
+                terms_version: config.compliance.terms_version,
+                cookie_policy_version: config.compliance.cookie_policy_version,
+                effective_date: config.compliance.effective_date.clone(),
+                controller: config.compliance.to_controller_info(),
+                session_ttl_secs: config.auth.session_ttl_secs,
+                quota_config,
+                blob_backend_name: blob_backend.clone(),
+                email_provider_name: email_provider.clone(),
+            },
+        )
+        .with_blocking_executor(blocking),
+    );
+
     // 10. Wire inbound HTTP router (`difundi-web`).
     let web_config = WebConfig {
         public_base_url: config.server.public_base_url.clone(),
@@ -291,6 +326,8 @@ pub async fn compose_application(config: DifundiConfig) -> Result<ComposedApp, B
         rate_limits: config.rate_limits.to_web_config(),
         trusted_proxies: config.server.trusted_proxies.clone(),
         enable_dev_email_api: config.server.enable_dev_email_api,
+        default_jurisdiction,
+        default_locale,
     };
 
     let state = AppState::new(
@@ -300,6 +337,7 @@ pub async fn compose_application(config: DifundiConfig) -> Result<ComposedApp, B
         download_service,
         audit_service,
         quota_service,
+        compliance_service,
         clock,
         email_capture,
         web_config,

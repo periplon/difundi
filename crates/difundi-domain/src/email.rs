@@ -12,6 +12,9 @@ pub enum EmailCategory {
     DownloadReceipt,
     ShareExpiredAlert,
     UnauthorizedAccessAlert,
+    PersonalDataExportedNotice,
+    AccountErasedNotice,
+    AbuseReportReceipt,
 }
 
 /// Outbound email message dispatched through `EmailPort`.

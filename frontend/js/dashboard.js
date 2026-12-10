@@ -1,14 +1,22 @@
 /**
  * Difundi Authenticated Dashboard.
- * 4 focused views (Hick's Law):
+ * 5 focused views:
  *   1. Assets & Groups
  *   2. Shares
  *   3. Audit Log
- *   4. Quota & Security (including Admin Quota Overrides + Dev Email Outbox Preview)
+ *   4. Privacy & Rights (GDPR / CCPA / LGPD / APPI / FADP / PIPEDA Self-Service DSAR)
+ *   5. Quota & Security (including Admin Quota Overrides + Dev Email Outbox Preview)
  */
 
 import * as api from './api.js';
 import { createQrSvgElement, generateQrSvgString } from './qr.js';
+import { t, onLocaleChange, renderLanguageSwitcher } from './i18n/index.js';
+import { renderA11yTrigger, wireTablistKeyboard } from './a11y.js';
+import {
+  onComplianceChange,
+  renderComplianceFooter,
+  renderPrivacyRightsView,
+} from './compliance.js';
 import {
   el,
   clear,
@@ -19,6 +27,7 @@ import {
   formatDateTimeShort,
   formatCountdown,
   formatDurationSeconds,
+  formatNumber,
   truncateHash,
   toLocalDatetimeInputValue,
   validateEmail,
@@ -56,6 +65,13 @@ const AUDIT_EVENT_TYPES = [
   'quota_override_updated',
   'audit_log_verified',
   'audit_log_exported',
+  'consent_recorded',
+  'consent_withdrawn',
+  'personal_data_exported',
+  'personal_data_erased',
+  'profile_rectified',
+  'terms_accepted',
+  'abuse_report_submitted',
 ];
 
 const DEFAULT_CONFIG = {
@@ -67,6 +83,22 @@ const DEFAULT_CONFIG = {
 
 export async function renderDashboard(root, { user, publicConfig, health, onSignedOut }) {
   clearAllCountdowns();
+
+  const unsubscribers = [];
+  let unmounted = false;
+
+  function cleanup() {
+    unmounted = true;
+    clearAllCountdowns();
+    for (const unsub of unsubscribers) {
+      try {
+        unsub();
+      } catch {
+        // ignore
+      }
+    }
+    unsubscribers.length = 0;
+  }
 
   const state = {
     tab: resolveInitialTab(),
@@ -114,12 +146,18 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
 
   function resolveInitialTab() {
     const hash = (window.location.hash || '').replace(/^#\/?/, '').toLowerCase();
-    if (['assets', 'shares', 'audit', 'security'].includes(hash)) return hash;
+    if (['assets', 'shares', 'audit', 'privacy', 'security'].includes(hash)) return hash;
     return 'assets';
   }
 
-  function setTab(nextTab) {
-    if (state.tab === nextTab) return;
+  function setTab(nextTab, { focusTab = false } = {}) {
+    if (state.tab === nextTab) {
+      if (focusTab) {
+        const elTab = document.getElementById(`tab-${nextTab}`);
+        if (elTab) elTab.focus();
+      }
+      return;
+    }
     state.tab = nextTab;
     try {
       window.history.replaceState(null, '', `#${nextTab}`);
@@ -132,16 +170,21 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
       loadSecurityExtras();
     }
     render();
-    announce(`Switched to ${tabTitle(nextTab)} tab`);
+    if (focusTab) {
+      const elTab = document.getElementById(`tab-${nextTab}`);
+      if (elTab) elTab.focus();
+    }
+    announce(t('dash.tabSwitched', { tab: tabTitle(nextTab) }));
   }
 
   function tabTitle(tab) {
     switch (tab) {
-      case 'assets': return 'Assets & Groups';
-      case 'shares': return 'Shares';
-      case 'audit': return 'Audit Log';
-      case 'security': return 'Quota & Security';
-      default: return 'Dashboard';
+      case 'assets': return t('dash.tab.assets');
+      case 'shares': return t('dash.tab.shares');
+      case 'audit': return t('dash.tab.audit');
+      case 'privacy': return t('dash.tab.privacy');
+      case 'security': return t('dash.tab.security');
+      default: return t('common.brandName');
     }
   }
 
@@ -164,6 +207,7 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
   }
 
   async function refreshCoreData({ silent = false } = {}) {
+    if (unmounted) return;
     if (!silent) {
       state.loadingCore = true;
       render();
@@ -176,6 +220,7 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
       ensureAuditVerified(),
     ]);
 
+    if (unmounted) return;
     if (quotaRes.status === 'fulfilled' && quotaRes.value) state.quota = quotaRes.value;
     if (assetsRes.status === 'fulfilled' && assetsRes.value) {
       state.assets = Array.isArray(assetsRes.value.assets) ? assetsRes.value.assets : [];
@@ -201,6 +246,7 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
   }
 
   async function loadAuditData() {
+    if (unmounted) return;
     state.auditLoading = true;
     render();
     try {
@@ -223,44 +269,47 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
           // Preserve existing verification state if re-verify fails transiently
         }
       }
+      if (unmounted) return;
       state.auditEntries = Array.isArray(listData.entries) ? listData.entries : [];
       state.auditTotal = Number(listData.total ?? state.auditEntries.length);
       state.auditSignerKeyId = listData.signer_key_id || state.auditSignerKeyId;
     } catch (err) {
-      showToast(err?.message || 'Failed to load audit log', 'danger');
+      showToast(err?.message || t('audit.loadFailed'), 'danger');
     } finally {
       state.auditLoading = false;
-      render();
+      if (!unmounted) render();
     }
   }
 
   async function reverifyAuditChain() {
+    if (unmounted) return;
     state.auditVerifying = true;
     render();
     try {
       state.auditVerify = await api.verifyAudit();
       if (state.auditVerify?.valid) {
-        showToast(`Audit chain verified (${state.auditVerify.entries_verified} entries · ML-DSA-65)`, 'success');
+        showToast(t('audit.verifiedToast', { count: formatNumber(state.auditVerify.entries_verified ?? 0) }), 'success');
       } else {
-        showToast('Audit chain verification detected an issue!', 'danger');
+        showToast(t('audit.tamperToast'), 'danger');
       }
-      // Refresh audit list since AuditVerified event was appended
       const listData = await api.listAudit({
         limit: state.auditLimit,
         offset: state.auditOffset,
         event_type: state.auditEventType,
       });
+      if (unmounted) return;
       state.auditEntries = Array.isArray(listData.entries) ? listData.entries : [];
       state.auditTotal = Number(listData.total ?? state.auditEntries.length);
     } catch (err) {
-      showToast(err.message || 'Verification failed', 'danger');
+      showToast(err.message || t('audit.verifyFailed'), 'danger');
     } finally {
       state.auditVerifying = false;
-      render();
+      if (!unmounted) render();
     }
   }
 
   async function loadSecurityExtras() {
+    if (unmounted) return;
     const tasks = [
       api.getQuota().then((q) => { state.quota = q; }).catch(() => {}),
       api.getHealth().then((h) => { state.health = h; }).catch(() => {}),
@@ -273,7 +322,7 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
           .then((res) => {
             state.adminOverrides = Array.isArray(res?.overrides) ? res.overrides : [];
           })
-          .catch((err) => showToast(err.message || 'Failed to load quota overrides', 'danger'))
+          .catch((err) => showToast(err.message || t('security.adminLoadFailed'), 'danger'))
           .finally(() => { state.adminLoading = false; }),
       );
     }
@@ -290,7 +339,7 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
     }
     render();
     await Promise.all(tasks);
-    render();
+    if (!unmounted) render();
   }
 
   // =========================================================================
@@ -338,28 +387,39 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
     let runningGroupSize = targetGroup ? Number(targetGroup.total_size_bytes || 0) : 0;
 
     for (const file of files) {
-      // Pre-flight validation (Nielsen: Error Prevention)
       if (file.size === 0) {
-        showToast(`"${file.name}" is empty (0 B) and cannot be uploaded.`, 'warning');
+        showToast(t('assets.emptyFileWarn', { name: file.name }), 'warning');
         continue;
       }
       if (file.size > limits.maxSingle) {
         showToast(
-          `"${file.name}" (${formatBytes(file.size)}) exceeds the single-asset limit of ${formatBytes(limits.maxSingle)}.`,
+          t('assets.exceedsSingleLimit', {
+            name: file.name,
+            size: formatBytes(file.size),
+            limit: formatBytes(limits.maxSingle),
+          }),
           'danger',
         );
         continue;
       }
       if (file.size > runningRemaining) {
         showToast(
-          `"${file.name}" (${formatBytes(file.size)}) exceeds your remaining quota (${formatBytes(runningRemaining)}).`,
+          t('assets.exceedsQuota', {
+            name: file.name,
+            size: formatBytes(file.size),
+            remaining: formatBytes(runningRemaining),
+          }),
           'danger',
         );
         continue;
       }
       if (targetGroup && runningGroupSize + file.size > limits.maxGroup) {
         showToast(
-          `Adding "${file.name}" would exceed the group limit of ${formatBytes(limits.maxGroup)} for "${targetGroup.name}".`,
+          t('assets.exceedsGroupLimit', {
+            name: file.name,
+            limit: formatBytes(limits.maxGroup),
+            group: targetGroup.name,
+          }),
           'danger',
         );
         continue;
@@ -392,20 +452,20 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
         uploadItem.status = 'done';
         runningRemaining = Math.max(0, runningRemaining - file.size);
         runningGroupSize += file.size;
-        showToast(`Encrypted & stored "${file.name}"`, 'success');
+        showToast(t('assets.storedToast', { name: file.name }), 'success');
       } catch (err) {
         uploadItem.status = err.code === 'ABORTED' ? 'cancelled' : 'error';
-        uploadItem.error = err.message || 'Upload failed';
+        uploadItem.error = err.message || t('assets.uploadFailed');
         if (err.code !== 'ABORTED') {
           showToast(uploadItem.error, 'danger');
         }
       }
-      render();
+      if (!unmounted) render();
     }
 
     await refreshCoreData({ silent: true });
-    // Auto-clear completed items after a short moment
     window.setTimeout(() => {
+      if (unmounted) return;
       state.uploads = state.uploads.filter((u) => u.status === 'uploading' || u.status === 'error');
       render();
     }, 3000);
@@ -426,8 +486,8 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
     const isEdit = Boolean(existingGroup);
     const limits = effectiveLimits();
     const selectedIds = new Set(existingGroup?.asset_ids || []);
-    let nameVal = existingGroup?.name || '';
-    let descVal = existingGroup?.description || '';
+    const nameVal = existingGroup?.name || '';
+    const descVal = existingGroup?.description || '';
     let saving = false;
 
     const errorBanner = el('div', { className: 'inline-alert inline-alert-danger', role: 'alert', hidden: true });
@@ -436,7 +496,7 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
       id: 'group-name-input',
       type: 'text',
       className: 'input',
-      placeholder: 'e.g. Q4 Board Pack',
+      placeholder: t('groups.namePlaceholder'),
       maxlength: '120',
       required: true,
       value: nameVal,
@@ -447,7 +507,7 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
       className: 'input textarea',
       rows: '2',
       maxlength: '1000',
-      placeholder: 'Optional notes about this asset bundle…',
+      placeholder: t('groups.descPlaceholder'),
     });
     descInput.value = descVal;
 
@@ -471,17 +531,17 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
       meterBarFill.className = `progress-fill ${over ? 'fill-danger' : pct > 80 ? 'fill-warning' : 'fill-primary'}`;
       meterText.textContent = `${formatBytes(total)} / ${formatBytes(limits.maxGroup)}`;
       meterStatus.textContent = over
-        ? `Exceeds max group size by ${formatBytes(total - limits.maxGroup)}`
-        : `${selectedIds.size} ${selectedIds.size === 1 ? 'asset' : 'assets'} selected`;
+        ? t('groups.exceedsBudget', { delta: formatBytes(total - limits.maxGroup) })
+        : t(selectedIds.size === 1 ? 'groups.selectedOne' : 'groups.selectedMany', { count: formatNumber(selectedIds.size) });
       meterStatus.className = over ? 'text-danger caption-strong' : 'caption-muted';
       submitBtn.disabled = saving || over;
     }
 
     const assetChecklist = el(
       'div',
-      { className: 'asset-picker-list', role: 'group', 'aria-label': 'Select assets for group' },
+      { className: 'asset-picker-list', role: 'group', 'aria-label': t('groups.selectAssetsAria') },
       state.assets.length === 0
-        ? el('p', { className: 'caption-muted pad-3' }, 'Upload assets first to bundle them into a group.')
+        ? el('p', { className: 'caption-muted pad-3' }, t('groups.uploadFirst'))
         : state.assets.map((asset) => {
             const cbId = `grp-asset-${asset.id}`;
             const cb = el('input', {
@@ -498,11 +558,7 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
               'label',
               { for: cbId, className: 'asset-picker-row' },
               cb,
-              el(
-                'span',
-                { className: 'asset-picker-name truncate' },
-                asset.filename,
-              ),
+              el('span', { className: 'asset-picker-name truncate bidi-ltr' }, asset.filename),
               el('span', { className: 'mono tabular caption-muted' }, formatBytes(asset.size_bytes)),
             );
           }),
@@ -512,7 +568,7 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
       'button',
       { type: 'submit', className: 'btn btn-primary' },
       icon('folder', { size: 16 }),
-      isEdit ? 'Save Group' : 'Create Group',
+      isEdit ? t('groups.saveBtn') : t('groups.createBtn'),
     );
 
     const form = el(
@@ -525,13 +581,13 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
           if (saving) return;
           const trimmedName = nameInput.value.trim();
           if (!trimmedName) {
-            errorBanner.textContent = 'Group name is required.';
+            errorBanner.textContent = t('groups.nameRequired');
             errorBanner.hidden = false;
             nameInput.focus();
             return;
           }
           if (computeSelectedBytes() > limits.maxGroup) {
-            errorBanner.textContent = `Total selected size exceeds ${formatBytes(limits.maxGroup)}.`;
+            errorBanner.textContent = t('groups.totalExceedsMax', { max: formatBytes(limits.maxGroup) });
             errorBanner.hidden = false;
             return;
           }
@@ -548,17 +604,17 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
             };
             if (isEdit) {
               await api.updateGroup(existingGroup.id, payload);
-              showToast(`Updated group "${trimmedName}"`, 'success');
+              showToast(t('groups.updatedToast', { name: trimmedName }), 'success');
             } else {
               await api.createGroup(payload);
-              showToast(`Created group "${trimmedName}"`, 'success');
+              showToast(t('groups.createdToast', { name: trimmedName }), 'success');
             }
             closeModal();
             await refreshCoreData({ silent: true });
           } catch (err) {
             saving = false;
             updateGroupMeter();
-            errorBanner.textContent = err.message || 'Failed to save group.';
+            errorBanner.textContent = err.message || t('groups.saveFailed');
             errorBanner.hidden = false;
           }
         },
@@ -567,13 +623,13 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
       el(
         'div',
         { className: 'field' },
-        el('label', { for: 'group-name-input', className: 'field-label' }, 'Group Name'),
+        el('label', { for: 'group-name-input', className: 'field-label' }, t('groups.nameLabel')),
         nameInput,
       ),
       el(
         'div',
         { className: 'field' },
-        el('label', { for: 'group-desc-input', className: 'field-label' }, 'Description (optional)'),
+        el('label', { for: 'group-desc-input', className: 'field-label' }, t('groups.descLabel')),
         descInput,
       ),
       el(
@@ -582,7 +638,7 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
         el(
           'div',
           { className: 'field-label-row' },
-          el('span', { className: 'field-label' }, 'Group Size Budget'),
+          el('span', { className: 'field-label' }, t('groups.budgetLabel')),
           meterText,
         ),
         el('div', { className: 'progress-track' }, meterBarFill),
@@ -591,7 +647,7 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
       el(
         'div',
         { className: 'field' },
-        el('span', { className: 'field-label' }, 'Select Assets'),
+        el('span', { className: 'field-label' }, t('groups.selectAssetsLabel')),
         assetChecklist,
       ),
     );
@@ -599,18 +655,16 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
     const footer = el(
       'div',
       { className: 'modal-actions' },
-      el('button', { type: 'button', className: 'btn btn-secondary', onClick: () => closeModal() }, 'Cancel'),
+      el('button', { type: 'button', className: 'btn btn-secondary', onClick: () => closeModal() }, t('common.cancel')),
       submitBtn,
     );
 
-    // Wire footer submit button to form
     submitBtn.setAttribute('form', 'group-modal-form');
-
     updateGroupMeter();
 
     openModal({
-      title: isEdit ? `Edit Group · ${existingGroup.name}` : 'Create Asset Group',
-      subtitle: 'Bundle multiple encrypted assets into a single shareable collection with ZIP download support.',
+      title: isEdit ? t('groups.modalEditTitle', { name: existingGroup.name }) : t('groups.modalCreateTitle'),
+      subtitle: t('groups.modalSubtitle'),
       body: form,
       footer,
       size: 'md',
@@ -621,7 +675,7 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
     const shareUrl = getShareUrl(share);
     const policy = describeAccessPolicy(share.access_policy, share.access_policy_type);
     const hasPass = Boolean(share.has_passphrase || share.requires_passphrase || share.passphrase_hash);
-    const qrSvg = createQrSvgElement(shareUrl, { pixelSize: 220 });
+    const qrSvg = createQrSvgElement(shareUrl, { pixelSize: 220, label: t('qr.svgAria') });
 
     const downloadSvg = () => {
       const svgText = generateQrSvgString(shareUrl, { pixelSize: 320 });
@@ -646,31 +700,27 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
             'div',
             { className: 'inline-alert inline-alert-success' },
             icon('checkCircle', { size: 18 }),
-            el('span', null, 'Share link created and encrypted. Share the URL or QR code below with your recipients.'),
+            el('span', null, t('qr.createdAlert')),
           )
         : null,
-      el(
-        'div',
-        { className: 'qr-frame' },
-        qrSvg,
-      ),
+      el('div', { className: 'qr-frame' }, qrSvg),
       el(
         'div',
         { className: 'badge-row center-row' },
         el('span', { className: 'badge badge-neutral' }, icon(policy.icon, { size: 14 }), policy.label),
-        hasPass ? el('span', { className: 'badge badge-pq' }, icon('key', { size: 14 }), 'Passphrase Protected') : null,
+        hasPass ? el('span', { className: 'badge badge-pq' }, icon('key', { size: 14 }), t('qr.passphraseProtected')) : null,
       ),
       el(
         'div',
         { className: 'field' },
-        el('label', { for: 'qr-share-url', className: 'field-label' }, 'Share Link'),
+        el('label', { for: 'qr-share-url', className: 'field-label' }, t('qr.shareLinkLabel')),
         el(
           'div',
           { className: 'input-group' },
           el('input', {
             id: 'qr-share-url',
             type: 'text',
-            className: 'input mono',
+            className: 'input mono bidi-ltr',
             value: shareUrl,
             readonly: true,
             onClick: (e) => e.target.select(),
@@ -680,10 +730,10 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
             {
               type: 'button',
               className: 'btn btn-primary',
-              onClick: () => copyToClipboard(shareUrl, 'Share link copied to clipboard'),
+              onClick: () => copyToClipboard(shareUrl, t('qr.linkCopied')),
             },
             icon('copy', { size: 16 }),
-            'Copy',
+            t('common.copy'),
           ),
         ),
       ),
@@ -696,7 +746,7 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
         'button',
         { type: 'button', className: 'btn btn-secondary', onClick: downloadSvg },
         icon('download', { size: 16 }),
-        'Download QR SVG',
+        t('qr.downloadSvg'),
       ),
       el(
         'div',
@@ -710,15 +760,15 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
             className: 'btn btn-secondary',
           },
           icon('external', { size: 16 }),
-          'Open Portal',
+          t('common.openPortal'),
         ),
-        el('button', { type: 'button', className: 'btn btn-primary', onClick: () => closeModal() }, 'Done'),
+        el('button', { type: 'button', className: 'btn btn-primary', onClick: () => closeModal() }, t('common.done')),
       ),
     );
 
     openModal({
-      title: newlyCreated ? 'Share Ready' : (share.title || 'Share Link & QR Code'),
-      subtitle: 'Offline pure-SVG QR code — zero external services contacted.',
+      title: newlyCreated ? t('qr.readyTitle') : (share.title || t('qr.defaultTitle')),
+      subtitle: t('qr.subtitle'),
       body,
       footer,
       size: 'sm',
@@ -727,7 +777,7 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
 
   function openCreateShareModal({ targetKind = 'asset', targetId = '' } = {}) {
     if (state.assets.length === 0 && state.groups.length === 0) {
-      showToast('Upload at least one asset before creating a share.', 'warning');
+      showToast(t('shares.uploadBeforeShare'), 'warning');
       return;
     }
 
@@ -744,7 +794,6 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
 
     const errorBanner = el('div', { className: 'inline-alert inline-alert-danger', role: 'alert', hidden: true });
 
-    // Target selector controls
     const targetSelect = el('select', { id: 'share-target-select', className: 'input select' });
     const kindAssetBtn = el('button', {
       type: 'button',
@@ -755,7 +804,7 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
         selectedTargetId = state.assets[0]?.id || '';
         refreshTargetOptions();
       },
-    }, icon('file', { size: 15 }), `Single Asset (${state.assets.length})`);
+    }, icon('file', { size: 15 }), t('shareModal.singleAssetCount', { count: formatNumber(state.assets.length) }));
 
     const kindGroupBtn = el('button', {
       type: 'button',
@@ -766,7 +815,7 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
         selectedTargetId = state.groups[0]?.id || '';
         refreshTargetOptions();
       },
-    }, icon('folder', { size: 15 }), `Asset Group (${state.groups.length})`);
+    }, icon('folder', { size: 15 }), t('shareModal.assetGroupCount', { count: formatNumber(state.groups.length) }));
 
     function refreshTargetOptions() {
       kindAssetBtn.classList.toggle('active', selectedKind === 'asset');
@@ -776,7 +825,11 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
       for (const item of list) {
         const label = selectedKind === 'asset'
           ? `${item.filename} (${formatBytes(item.size_bytes)})`
-          : `${item.name} (${(item.asset_ids || []).length} files · ${formatBytes(item.total_size_bytes)})`;
+          : t('shareModal.groupOptionLabel', {
+              name: item.name,
+              count: formatNumber((item.asset_ids || []).length),
+              size: formatBytes(item.total_size_bytes),
+            });
         const opt = el('option', { value: item.id }, label);
         if (item.id === selectedTargetId) opt.selected = true;
         targetSelect.appendChild(opt);
@@ -796,15 +849,14 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
       type: 'text',
       className: 'input',
       maxlength: '120',
-      placeholder: 'Optional label shown to recipients (e.g. Q4 Security Review)',
+      placeholder: t('shareModal.shareTitlePlaceholder'),
     });
 
-    // Access Control (4 cards + interactive chip inputs for emails / domains)
     const policyOptions = [
-      { id: 'public_link', title: 'Public Link', desc: 'Anyone with the secret link', icon: 'globe' },
-      { id: 'authenticated_any', title: 'Any Signed-In User', desc: 'Requires Google sign-in', icon: 'user' },
-      { id: 'specific_emails', title: 'Specific Emails', desc: 'Only listed email addresses', icon: 'mail' },
-      { id: 'allowed_domains', title: 'Allowed Domains', desc: 'e.g. acme.com, partner.org', icon: 'users' },
+      { id: 'public_link', title: t('policy.publicLink'), desc: t('policy.publicLinkCardDesc'), icon: 'globe' },
+      { id: 'authenticated_any', title: t('policy.authenticatedAnyTitle'), desc: t('policy.authenticatedCardDesc'), icon: 'user' },
+      { id: 'specific_emails', title: t('policy.specificEmails'), desc: t('policy.specificEmailsCardDesc'), icon: 'mail' },
+      { id: 'allowed_domains', title: t('policy.allowedDomains'), desc: t('policy.allowedDomainsCardDesc'), icon: 'users' },
     ];
 
     const emailPanel = el('div', { className: 'subpanel', hidden: true });
@@ -812,8 +864,8 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
     const emailEntryInput = el('input', {
       id: 'share-email-input',
       type: 'text',
-      className: 'input',
-      placeholder: 'alice@example.com, bob@example.com (press Enter or comma)',
+      className: 'input bidi-ltr',
+      placeholder: t('shareModal.emailsPlaceholder'),
     });
     const emailValidationMsg = el('p', { className: 'field-error', hidden: true });
 
@@ -822,8 +874,8 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
     const domainEntryInput = el('input', {
       id: 'share-domain-input',
       type: 'text',
-      className: 'input',
-      placeholder: 'acme.com, partner.io (press Enter or comma)',
+      className: 'input bidi-ltr',
+      placeholder: t('shareModal.domainsPlaceholder'),
     });
     const domainValidationMsg = el('p', { className: 'field-error', hidden: true });
 
@@ -833,14 +885,14 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
         listNode.appendChild(
           el(
             'span',
-            { className: 'chip mono' },
+            { className: 'chip mono bidi-ltr' },
             el('span', null, `${prefix}${item}`),
             el(
               'button',
               {
                 type: 'button',
                 className: 'chip-remove',
-                'aria-label': `Remove ${item}`,
+                'aria-label': t('shareModal.removeItemAria', { item }),
                 onClick: () => onRemove(item),
               },
               icon('x', { size: 13 }),
@@ -864,7 +916,7 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
         }
       }
       if (bad.length > 0) {
-        emailValidationMsg.textContent = `Invalid email address: ${bad.join(', ')}`;
+        emailValidationMsg.textContent = t('shareModal.invalidEmails', { list: bad.join(', ') });
         emailValidationMsg.hidden = false;
         emailEntryInput.value = bad.join(', ');
       } else {
@@ -900,7 +952,7 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
         }
       }
       if (bad.length > 0) {
-        domainValidationMsg.textContent = `Invalid domain: ${bad.join(', ')}`;
+        domainValidationMsg.textContent = t('shareModal.invalidDomains', { list: bad.join(', ') });
         domainValidationMsg.hidden = false;
         domainEntryInput.value = bad.join(', ');
       } else {
@@ -928,24 +980,24 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
     domainEntryInput.addEventListener('blur', () => commitDomainInput());
 
     emailPanel.append(
-      el('label', { for: 'share-email-input', className: 'field-label' }, 'Authorized Recipient Emails'),
+      el('label', { for: 'share-email-input', className: 'field-label' }, t('shareModal.emailsLabel')),
       el(
         'div',
         { className: 'input-group' },
         emailEntryInput,
-        el('button', { type: 'button', className: 'btn btn-secondary', onClick: () => commitEmailInput() }, 'Add'),
+        el('button', { type: 'button', className: 'btn btn-secondary', onClick: () => commitEmailInput() }, t('common.add')),
       ),
       emailValidationMsg,
       emailChipList,
     );
 
     domainPanel.append(
-      el('label', { for: 'share-domain-input', className: 'field-label' }, 'Authorized Email Domains'),
+      el('label', { for: 'share-domain-input', className: 'field-label' }, t('shareModal.domainsLabel')),
       el(
         'div',
         { className: 'input-group' },
         domainEntryInput,
-        el('button', { type: 'button', className: 'btn btn-secondary', onClick: () => commitDomainInput() }, 'Add'),
+        el('button', { type: 'button', className: 'btn btn-secondary', onClick: () => commitDomainInput() }, t('common.add')),
       ),
       domainValidationMsg,
       domainChipList,
@@ -959,8 +1011,8 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
       el(
         'span',
         { className: 'toggle-copy' },
-        el('span', { className: 'toggle-title' }, 'Send invite emails to recipients'),
-        el('span', { className: 'toggle-desc' }, 'Dispatches a ShareInvite email to each listed address (passphrase is never emailed).'),
+        el('span', { className: 'toggle-title' }, t('shareModal.sendInvitesTitle')),
+        el('span', { className: 'toggle-desc' }, t('shareModal.sendInvitesDesc')),
       ),
     );
 
@@ -978,7 +1030,7 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
           updatePolicyUI();
         },
       });
-      const card = el(
+      return el(
         'label',
         { for: radioId, className: `policy-card ${policyType === opt.id ? 'selected' : ''}`, dataset: { policy: opt.id } },
         radio,
@@ -990,7 +1042,6 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
           el('span', { className: 'caption-muted' }, opt.desc),
         ),
       );
-      return card;
     });
 
     function updatePolicyUI() {
@@ -1004,7 +1055,6 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
       if (policyType !== 'specific_emails') inviteCheckbox.checked = false;
     }
 
-    // Passphrase progressive disclosure
     const passToggle = el('input', {
       id: 'share-use-passphrase',
       type: 'checkbox',
@@ -1019,7 +1069,7 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
       id: 'share-passphrase-input',
       type: 'password',
       className: 'input mono',
-      placeholder: 'Enter a strong passphrase',
+      placeholder: t('shareModal.passphrasePlaceholder'),
       autocomplete: 'new-password',
     });
 
@@ -1028,11 +1078,11 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
       {
         type: 'button',
         className: 'icon-btn input-adornment-btn',
-        'aria-label': 'Show passphrase',
+        'aria-label': t('shareModal.showPassphrase'),
         onClick: () => {
           showPass = !showPass;
           passInput.type = showPass ? 'text' : 'password';
-          passEyeBtn.setAttribute('aria-label', showPass ? 'Hide passphrase' : 'Show passphrase');
+          passEyeBtn.setAttribute('aria-label', showPass ? t('shareModal.hidePassphrase') : t('shareModal.showPassphrase'));
           clear(passEyeBtn);
           passEyeBtn.appendChild(icon(showPass ? 'eyeOff' : 'eye', { size: 18 }));
         },
@@ -1043,12 +1093,11 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
     const passPanel = el(
       'div',
       { className: 'subpanel', hidden: true },
-      el('label', { for: 'share-passphrase-input', className: 'field-label' }, 'Passphrase'),
+      el('label', { for: 'share-passphrase-input', className: 'field-label' }, t('shareModal.passphraseLabel')),
       el('div', { className: 'input-group' }, passInput, passEyeBtn),
-      el('p', { className: 'field-hint' }, 'Hashed with Argon2id on the server. Share out-of-band; never included in URLs or invite emails.'),
+      el('p', { className: 'field-hint' }, t('shareModal.passphraseHint')),
     );
 
-    // Expiration controls + presets (Hick's Law)
     const expiresAtInput = el('input', {
       id: 'share-expires-at',
       type: 'datetime-local',
@@ -1060,7 +1109,7 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
       min: '1',
       step: '1',
       className: 'input mono',
-      placeholder: 'Unlimited',
+      placeholder: t('common.unlimited'),
     });
     const burnToggle = el('input', {
       id: 'share-burn-toggle',
@@ -1083,7 +1132,7 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
       min: '1',
       step: '1',
       className: 'input mono',
-      placeholder: 'Unlimited',
+      placeholder: t('common.unlimited'),
     });
     const inactivityValInput = el('input', {
       id: 'share-inactivity-val',
@@ -1091,14 +1140,14 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
       min: '1',
       step: '1',
       className: 'input mono',
-      placeholder: 'None',
+      placeholder: t('common.none'),
     });
     const inactivityUnitSelect = el(
       'select',
-      { id: 'share-inactivity-unit', className: 'input select', 'aria-label': 'Inactivity timeout unit' },
-      el('option', { value: '60' }, 'Minutes'),
-      el('option', { value: '3600', selected: true }, 'Hours'),
-      el('option', { value: '86400' }, 'Days'),
+      { id: 'share-inactivity-unit', className: 'input select', 'aria-label': t('shareModal.inactivityUnitAria') },
+      el('option', { value: '60' }, t('time.minutes')),
+      el('option', { value: '3600', selected: true }, t('time.hours')),
+      el('option', { value: '86400' }, t('time.days')),
     );
     const availableFromInput = el('input', {
       id: 'share-available-from',
@@ -1107,12 +1156,12 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
     });
 
     const presets = [
-      { id: 'none', label: 'No expiry' },
-      { id: '1h', label: '1 hour' },
-      { id: '24h', label: '24 hours' },
-      { id: '7d', label: '7 days' },
-      { id: 'burn', label: 'Burn After Read' },
-      { id: 'custom', label: 'Custom' },
+      { id: 'none', label: t('shareModal.presetNone') },
+      { id: '1h', label: t('shareModal.preset1h') },
+      { id: '24h', label: t('shareModal.preset24h') },
+      { id: '7d', label: t('shareModal.preset7d') },
+      { id: 'burn', label: t('shareModal.presetBurn') },
+      { id: 'custom', label: t('shareModal.presetCustom') },
     ];
 
     const presetButtons = presets.map((p) =>
@@ -1182,7 +1231,7 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
       'button',
       { type: 'submit', className: 'btn btn-primary', form: 'create-share-form' },
       icon('share', { size: 16 }),
-      'Create Encrypted Share',
+      t('shareModal.submitBtn'),
     );
 
     const form = el(
@@ -1196,7 +1245,7 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
           errorBanner.hidden = true;
 
           if (!selectedTargetId) {
-            errorBanner.textContent = 'Please choose an asset or group to share.';
+            errorBanner.textContent = t('shareModal.errChooseTarget');
             errorBanner.hidden = false;
             return;
           }
@@ -1204,7 +1253,7 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
           if (policyType === 'specific_emails') {
             if (!commitEmailInput()) return;
             if (emailChips.length === 0) {
-              errorBanner.textContent = 'Add at least one recipient email address for Specific Emails access.';
+              errorBanner.textContent = t('shareModal.errNeedEmail');
               errorBanner.hidden = false;
               emailEntryInput.focus();
               return;
@@ -1213,7 +1262,7 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
           if (policyType === 'allowed_domains') {
             if (!commitDomainInput()) return;
             if (domainChips.length === 0) {
-              errorBanner.textContent = 'Add at least one allowed email domain.';
+              errorBanner.textContent = t('shareModal.errNeedDomain');
               errorBanner.hidden = false;
               domainEntryInput.focus();
               return;
@@ -1224,14 +1273,13 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
           if (usePassphrase) {
             passphraseVal = passInput.value;
             if (!passphraseVal || passphraseVal.length < 4) {
-              errorBanner.textContent = 'Passphrase must be at least 4 characters.';
+              errorBanner.textContent = t('shareModal.errPassphraseLen');
               errorBanner.hidden = false;
               passInput.focus();
               return;
             }
           }
 
-          // Parse expiration policy and validate domain invariants
           const availableFromIso = availableFromInput.value ? new Date(availableFromInput.value).toISOString() : null;
           const expiresAtIso = expiresAtInput.value ? new Date(expiresAtInput.value).toISOString() : null;
           const maxDownloads = burnAfterRead
@@ -1243,27 +1291,27 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
             : null;
 
           if (availableFromIso && expiresAtIso && new Date(availableFromIso) >= new Date(expiresAtIso)) {
-            errorBanner.textContent = 'Scheduled start time ("Available From") must be earlier than expiration time.';
+            errorBanner.textContent = t('shareModal.errStartAfterExpiry');
             errorBanner.hidden = false;
             return;
           }
           if (maxDownloads !== null && (!Number.isInteger(maxDownloads) || maxDownloads < 1)) {
-            errorBanner.textContent = 'Max downloads must be at least 1.';
+            errorBanner.textContent = t('shareModal.errMaxDlMin');
             errorBanner.hidden = false;
             return;
           }
           if (maxPerRecip !== null && (!Number.isInteger(maxPerRecip) || maxPerRecip < 1)) {
-            errorBanner.textContent = 'Max downloads per recipient must be at least 1.';
+            errorBanner.textContent = t('shareModal.errPerRecipMin');
             errorBanner.hidden = false;
             return;
           }
           if (maxDownloads !== null && maxPerRecip !== null && maxPerRecip > maxDownloads) {
-            errorBanner.textContent = 'Max downloads per recipient cannot exceed max total downloads.';
+            errorBanner.textContent = t('shareModal.errPerRecipExceedsTotal');
             errorBanner.hidden = false;
             return;
           }
           if (inactivitySecs !== null && (!Number.isInteger(inactivitySecs) || inactivitySecs < 1)) {
-            errorBanner.textContent = 'Inactivity timeout must be at least 1 second.';
+            errorBanner.textContent = t('shareModal.errInactivityMin');
             errorBanner.hidden = false;
             return;
           }
@@ -1300,42 +1348,40 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
           try {
             const created = await api.createShare(payload);
             closeModal();
-            showToast('Share created successfully', 'success');
+            showToast(t('shareModal.createdToast'), 'success');
             await refreshCoreData({ silent: true });
             openQrModal(created, { newlyCreated: true });
           } catch (err) {
             submitting = false;
             submitBtn.disabled = false;
-            errorBanner.textContent = err.message || 'Failed to create share.';
+            errorBanner.textContent = err.message || t('shareModal.createFailed');
             errorBanner.hidden = false;
           }
         },
       },
       errorBanner,
-      // Section 1: Target
       el(
         'fieldset',
         { className: 'form-section' },
-        el('legend', { className: 'form-section-title' }, '1. What are you sharing?'),
+        el('legend', { className: 'form-section-title' }, t('shareModal.step1')),
         el('div', { className: 'segmented-control' }, kindAssetBtn, kindGroupBtn),
         el(
           'div',
           { className: 'field' },
-          el('label', { for: 'share-target-select', className: 'field-label' }, 'Select Target'),
+          el('label', { for: 'share-target-select', className: 'field-label' }, t('shareModal.selectTarget')),
           targetSelect,
         ),
         el(
           'div',
           { className: 'field' },
-          el('label', { for: 'share-title-input', className: 'field-label' }, 'Share Title (optional)'),
+          el('label', { for: 'share-title-input', className: 'field-label' }, t('shareModal.shareTitleLabel')),
           titleInput,
         ),
       ),
-      // Section 2: Access Control
       el(
         'fieldset',
         { className: 'form-section' },
-        el('legend', { className: 'form-section-title' }, '2. Who can download?'),
+        el('legend', { className: 'form-section-title' }, t('shareModal.step2')),
         el('div', { className: 'policy-grid' }, policyCards),
         emailPanel,
         domainPanel,
@@ -1346,31 +1392,30 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
           el(
             'span',
             { className: 'toggle-copy' },
-            el('span', { className: 'toggle-title' }, 'Require Passphrase (Argon2id)'),
-            el('span', { className: 'toggle-desc' }, 'Combinable with any access policy above for two-factor share protection.'),
+            el('span', { className: 'toggle-title' }, t('shareModal.requirePassphraseTitle')),
+            el('span', { className: 'toggle-desc' }, t('shareModal.requirePassphraseDesc')),
           ),
         ),
         passPanel,
       ),
-      // Section 3: Expiration Controls
       el(
         'fieldset',
         { className: 'form-section' },
-        el('legend', { className: 'form-section-title' }, '3. Expiration & Download Limits'),
-        el('div', { className: 'preset-row', role: 'group', 'aria-label': 'Expiration presets' }, presetButtons),
+        el('legend', { className: 'form-section-title' }, t('shareModal.step3')),
+        el('div', { className: 'preset-row', role: 'group', 'aria-label': t('shareModal.presetsAria') }, presetButtons),
         el(
           'div',
           { className: 'grid-2' },
           el(
             'div',
             { className: 'field' },
-            el('label', { for: 'share-expires-at', className: 'field-label' }, 'Expires At'),
+            el('label', { for: 'share-expires-at', className: 'field-label' }, t('shareModal.expiresAtLabel')),
             expiresAtInput,
           ),
           el(
             'div',
             { className: 'field' },
-            el('label', { for: 'share-max-dl', className: 'field-label' }, 'Max Total Downloads'),
+            el('label', { for: 'share-max-dl', className: 'field-label' }, t('shareModal.maxDlLabel')),
             maxDlInput,
           ),
         ),
@@ -1381,8 +1426,8 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
           el(
             'span',
             { className: 'toggle-copy' },
-            el('span', { className: 'toggle-title' }, 'Burn After Read (1 download)'),
-            el('span', { className: 'toggle-desc' }, 'Atomically exhausts the share immediately after the first completed download.'),
+            el('span', { className: 'toggle-title' }, t('shareModal.burnToggleTitle')),
+            el('span', { className: 'toggle-desc' }, t('shareModal.burnToggleDesc')),
           ),
         ),
         el(
@@ -1391,7 +1436,7 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
           el(
             'summary',
             { className: 'disclosure-summary' },
-            el('span', null, 'Advanced Expiration Controls (Per-Recipient, Inactivity, Scheduled Start)'),
+            el('span', null, t('shareModal.advancedSummary')),
             icon('chevronDown', { size: 16 }),
           ),
           el(
@@ -1403,33 +1448,32 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
               el(
                 'div',
                 { className: 'field' },
-                el('label', { for: 'share-max-per-recip', className: 'field-label' }, 'Max Downloads Per Recipient'),
+                el('label', { for: 'share-max-per-recip', className: 'field-label' }, t('shareModal.maxPerRecipLabel')),
                 perRecipientInput,
-                el('p', { className: 'field-hint' }, 'Tracked per authenticated email or salted IP hash.'),
+                el('p', { className: 'field-hint' }, t('shareModal.maxPerRecipHint')),
               ),
               el(
                 'div',
                 { className: 'field' },
-                el('label', { for: 'share-inactivity-val', className: 'field-label' }, 'Inactivity Timeout'),
+                el('label', { for: 'share-inactivity-val', className: 'field-label' }, t('shareModal.inactivityLabel')),
                 el('div', { className: 'input-group' }, inactivityValInput, inactivityUnitSelect),
-                el('p', { className: 'field-hint' }, 'Expires if no download occurs within this duration.'),
+                el('p', { className: 'field-hint' }, t('shareModal.inactivityHint')),
               ),
             ),
             el(
               'div',
               { className: 'field' },
-              el('label', { for: 'share-available-from', className: 'field-label' }, 'Scheduled Start (Available From)'),
+              el('label', { for: 'share-available-from', className: 'field-label' }, t('shareModal.availableFromLabel')),
               availableFromInput,
-              el('p', { className: 'field-hint' }, 'Recipients see a countdown until this timestamp unlocks.'),
+              el('p', { className: 'field-hint' }, t('shareModal.availableFromHint')),
             ),
           ),
         ),
       ),
-      // Section 4: Notifications
       el(
         'fieldset',
         { className: 'form-section' },
-        el('legend', { className: 'form-section-title' }, '4. Email Notifications'),
+        el('legend', { className: 'form-section-title' }, t('shareModal.step4')),
         el(
           'label',
           { for: 'share-notify-owner', className: 'toggle-row' },
@@ -1437,8 +1481,8 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
           el(
             'span',
             { className: 'toggle-copy' },
-            el('span', { className: 'toggle-title' }, 'Notify me on download'),
-            el('span', { className: 'toggle-desc' }, 'Sends a download receipt with recipient identity and remaining count.'),
+            el('span', { className: 'toggle-title' }, t('shareModal.notifyOwnerTitle')),
+            el('span', { className: 'toggle-desc' }, t('shareModal.notifyOwnerDesc')),
           ),
         ),
         inviteRow,
@@ -1450,13 +1494,13 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
     const footer = el(
       'div',
       { className: 'modal-actions' },
-      el('button', { type: 'button', className: 'btn btn-secondary', onClick: () => closeModal() }, 'Cancel'),
+      el('button', { type: 'button', className: 'btn btn-secondary', onClick: () => closeModal() }, t('common.cancel')),
       submitBtn,
     );
 
     openModal({
-      title: 'Create Secure Share',
-      subtitle: 'Configure recipient access, optional Argon2id passphrase, and multi-mode expiration (logical AND).',
+      title: t('shareModal.title'),
+      subtitle: t('shareModal.subtitle'),
       body: form,
       footer,
       size: 'lg',
@@ -1468,19 +1512,21 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
       id: 'revoke-reason-input',
       type: 'text',
       className: 'input',
-      placeholder: 'Optional reason (recorded in audit log)',
+      placeholder: t('shares.revokeReasonPlaceholder'),
       maxlength: '200',
     });
 
     const confirmed = await confirmDialog({
-      title: 'Revoke Share Permanently?',
-      message: `Anyone attempting to open "${share.title || 'this share'}" will immediately receive 410 Gone. This action cannot be undone.`,
-      confirmLabel: 'Revoke Share',
+      title: t('shares.revokeConfirmTitle'),
+      message: t('shares.revokeConfirmMessage', {
+        title: share.title || t('shares.revokeConfirmFallbackTitle'),
+      }),
+      confirmLabel: t('shares.revokeConfirmBtn'),
       tone: 'danger',
       extraBody: el(
         'div',
         { className: 'field mt-3' },
-        el('label', { for: 'revoke-reason-input', className: 'field-label' }, 'Revocation Reason (optional)'),
+        el('label', { for: 'revoke-reason-input', className: 'field-label' }, t('shares.revokeReasonLabel')),
         reasonInput,
       ),
     });
@@ -1488,37 +1534,40 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
     if (!confirmed) return;
     try {
       await api.revokeShare(share.id, reasonInput.value.trim() || null);
-      showToast('Share revoked permanently', 'success');
+      showToast(t('shares.revokedToast'), 'success');
       await refreshCoreData({ silent: true });
     } catch (err) {
-      showToast(err.message || 'Failed to revoke share', 'danger');
+      showToast(err.message || t('shares.revokeFailed'), 'danger');
     }
   }
 
   async function handleDeleteAsset(asset) {
     const confirmed = await confirmDialog({
-      title: 'Delete Encrypted Asset?',
-      message: `Permanently delete "${asset.filename}" (${formatBytes(asset.size_bytes)})? Its encrypted blob will be erased and any single-asset shares pointing to it will be revoked.`,
-      confirmLabel: 'Delete Asset',
+      title: t('assets.deleteConfirmTitle'),
+      message: t('assets.deleteConfirmMessage', {
+        name: asset.filename,
+        size: formatBytes(asset.size_bytes),
+      }),
+      confirmLabel: t('assets.deleteConfirmBtn'),
       tone: 'danger',
     });
     if (!confirmed) return;
 
     try {
       await api.deleteAsset(asset.id);
-      showToast(`Deleted "${asset.filename}"`, 'success');
+      showToast(t('assets.deletedToast', { name: asset.filename }), 'success');
       await refreshCoreData({ silent: true });
     } catch (err) {
-      showToast(err.message || 'Failed to delete asset', 'danger');
+      showToast(err.message || t('assets.deleteFailed'), 'danger');
     }
   }
 
   async function handleDeleteGroup(group) {
     const delAssetsCb = el('input', { id: 'del-group-assets-cb', type: 'checkbox', checked: false });
     const confirmed = await confirmDialog({
-      title: `Delete Group "${group.name}"?`,
-      message: 'Remove this asset group container. By default, individual assets remain safely in your vault.',
-      confirmLabel: 'Delete Group',
+      title: t('groups.deleteConfirmTitle', { name: group.name }),
+      message: t('groups.deleteConfirmMessage'),
+      confirmLabel: t('groups.deleteConfirmBtn'),
       tone: 'danger',
       extraBody: el(
         'label',
@@ -1527,8 +1576,15 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
         el(
           'span',
           { className: 'toggle-copy' },
-          el('span', { className: 'toggle-title' }, 'Also permanently delete all contained assets'),
-          el('span', { className: 'toggle-desc' }, `Deletes ${(group.asset_ids || []).length} asset(s) and frees ${formatBytes(group.total_size_bytes)} of quota.`),
+          el('span', { className: 'toggle-title' }, t('groups.deleteAlsoAssets')),
+          el(
+            'span',
+            { className: 'toggle-desc' },
+            t('groups.deleteAlsoAssetsDesc', {
+              count: formatNumber((group.asset_ids || []).length),
+              size: formatBytes(group.total_size_bytes),
+            }),
+          ),
         ),
       ),
     });
@@ -1536,15 +1592,15 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
 
     try {
       await api.deleteGroup(group.id, { deleteAssets: delAssetsCb.checked });
-      showToast(`Deleted group "${group.name}"`, 'success');
+      showToast(t('groups.deletedToast', { name: group.name }), 'success');
       await refreshCoreData({ silent: true });
     } catch (err) {
-      showToast(err.message || 'Failed to delete group', 'danger');
+      showToast(err.message || t('groups.deleteFailed'), 'danger');
     }
   }
 
   // =========================================================================
-  // Top Bar, Navigation, and KPI Summary Strip
+  // Top Bar, Navigation (5 Tabs + Roving Tabindex), and KPI Summary Strip
   // =========================================================================
 
   function renderTopBar() {
@@ -1568,7 +1624,7 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
 
     return el(
       'header',
-      { className: 'topbar' },
+      { className: 'topbar', role: 'banner' },
       el(
         'div',
         { className: 'topbar-inner' },
@@ -1589,15 +1645,15 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
             el(
               'span',
               { className: 'brand-text' },
-              el('span', { className: 'brand-name' }, 'Difundi'),
-              el('span', { className: 'brand-tag' }, 'Post-Quantum Vault'),
+              el('span', { className: 'brand-name' }, t('common.brandName')),
+              el('span', { className: 'brand-tag' }, t('dash.brandTag')),
             ),
           ),
           el(
             'span',
-            { className: 'badge badge-pq topbar-pq-pill', title: 'All blobs & metadata encrypted at rest with ML-KEM-1024 + X25519 + AES-256-GCM' },
+            { className: 'badge badge-pq topbar-pq-pill bidi-ltr', title: t('dash.pqPillTitle') },
             icon('shieldCheck', { size: 14 }),
-            el('span', null, 'ML-KEM-1024 + AES-256-GCM'),
+            el('span', null, t('dash.pqPillText')),
           ),
         ),
         el(
@@ -1608,13 +1664,15 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
             {
               type: 'button',
               className: 'quota-pill-btn',
-              title: 'View storage quota & security posture',
+              title: t('dash.quotaPillTitle'),
               onClick: () => setTab('security'),
             },
             icon('gauge', { size: 15 }),
-            el('span', { className: 'mono tabular' }, `${formatBytes(limits.userUsed)} / ${formatBytes(limits.userLimit)}`),
-            el('span', { className: `quota-pct ${quotaPct >= 90 ? 'text-danger' : ''}` }, `${quotaPct}%`),
+            el('span', { className: 'quota-pill-text mono tabular bidi-ltr' }, `${formatBytes(limits.userUsed)} / ${formatBytes(limits.userLimit)}`),
+            el('span', { className: `quota-pct bidi-ltr ${quotaPct >= 90 ? 'text-danger' : ''}` }, `${quotaPct}%`),
           ),
+          renderLanguageSwitcher({ id: 'dashboard-lang-select' }),
+          renderA11yTrigger({ id: 'dashboard-a11y-btn', compact: true }),
           el(
             'div',
             { className: 'user-chip' },
@@ -1622,8 +1680,8 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
             el(
               'div',
               { className: 'user-meta' },
-              el('span', { className: 'user-email truncate', title: state.user.email }, state.user.email),
-              state.user.is_admin ? el('span', { className: 'badge badge-pq badge-xs' }, 'Admin') : null,
+              el('span', { className: 'user-email truncate bidi-ltr', title: state.user.email }, state.user.email),
+              state.user.is_admin ? el('span', { className: 'badge badge-pq badge-xs' }, t('common.admin')) : null,
             ),
           ),
           el(
@@ -1631,19 +1689,20 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
             {
               type: 'button',
               className: 'btn btn-ghost btn-sm',
-              'aria-label': 'Sign Out',
+              'aria-label': t('common.signOut'),
               onClick: async () => {
                 try {
                   await api.logout();
-                  showToast('Signed out securely', 'info');
-                  onSignedOut();
+                  showToast(t('common.signedOutToast'), 'info');
+                  cleanup();
+                  onSignedOut({ erased: false });
                 } catch (err) {
-                  showToast(err.message || 'Sign out failed', 'danger');
+                  showToast(err.message || t('common.signOutFailed'), 'danger');
                 }
               },
             },
-            icon('logout', { size: 16 }),
-            el('span', { className: 'hide-xs' }, 'Sign Out'),
+            icon('logout', { size: 16, directional: true }),
+            el('span', { className: 'hide-xs' }, t('common.signOut')),
           ),
         ),
       ),
@@ -1653,37 +1712,43 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
   function renderNavTabs() {
     const activeSharesCount = state.shares.filter((s) => normalizeLifecycle(s.lifecycle_state).key === 'active').length;
     const tabs = [
-      { id: 'assets', label: 'Assets & Groups', icon: 'folder', count: state.assets.length },
-      { id: 'shares', label: 'Shares', icon: 'share', count: activeSharesCount },
-      { id: 'audit', label: 'Audit Log', icon: 'scroll', count: null },
-      { id: 'security', label: 'Quota & Security', icon: 'shieldCheck', count: null },
+      { id: 'assets', label: t('dash.tab.assets'), icon: 'folder', count: state.assets.length },
+      { id: 'shares', label: t('dash.tab.shares'), icon: 'share', count: activeSharesCount },
+      { id: 'audit', label: t('dash.tab.audit'), icon: 'scroll', count: null },
+      { id: 'privacy', label: t('dash.tab.privacy'), icon: 'scale', count: null },
+      { id: 'security', label: t('dash.tab.security'), icon: 'shieldCheck', count: null },
     ];
 
-    return el(
-      'nav',
-      { className: 'primary-nav', 'aria-label': 'Workspace views' },
-      el(
-        'div',
-        { className: 'primary-nav-inner', role: 'tablist' },
-        tabs.map((t) => {
-          const isActive = state.tab === t.id;
-          return el(
-            'button',
-            {
-              type: 'button',
-              role: 'tab',
-              id: `tab-${t.id}`,
-              'aria-selected': String(isActive),
-              className: `nav-tab ${isActive ? 'active' : ''}`,
-              onClick: () => setTab(t.id),
-            },
-            icon(t.icon, { size: 17 }),
-            el('span', null, t.label),
-            t.count !== null ? el('span', { className: 'nav-count mono tabular' }, String(t.count)) : null,
-          );
-        }),
-      ),
+    const tablist = el(
+      'div',
+      { className: 'primary-nav-inner', role: 'tablist', 'aria-label': t('dash.navAria') },
+      tabs.map((tabItem) => {
+        const isActive = state.tab === tabItem.id;
+        return el(
+          'button',
+          {
+            type: 'button',
+            role: 'tab',
+            id: `tab-${tabItem.id}`,
+            'aria-selected': String(isActive),
+            'aria-controls': `panel-${tabItem.id}`,
+            tabindex: isActive ? '0' : '-1',
+            dataset: { tabId: tabItem.id },
+            className: `nav-tab ${isActive ? 'active' : ''}`,
+            onClick: () => setTab(tabItem.id),
+          },
+          icon(tabItem.icon, { size: 17 }),
+          el('span', null, tabItem.label),
+          tabItem.count !== null ? el('span', { className: 'nav-count mono tabular' }, formatNumber(tabItem.count)) : null,
+        );
+      }),
     );
+
+    wireTablistKeyboard(tablist, {
+      onActivate: (tabId, opts) => setTab(tabId, opts),
+    });
+
+    return el('nav', { className: 'primary-nav', 'aria-label': t('dash.navAria') }, tablist);
   }
 
   function renderKpiBar() {
@@ -1694,26 +1759,30 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
 
     return el(
       'section',
-      { className: 'kpi-grid', 'aria-label': 'Vault overview' },
+      { className: 'kpi-grid', 'aria-label': t('kpi.overviewAria') },
       el(
         'div',
         { className: 'kpi-card' },
-        el('div', { className: 'kpi-label' }, 'Encrypted Assets'),
-        el('div', { className: 'kpi-value mono tabular' }, String(state.assets.length)),
-        el('div', { className: 'kpi-sub' }, `${state.groups.length} asset ${state.groups.length === 1 ? 'group' : 'groups'}`),
+        el('div', { className: 'kpi-label' }, t('kpi.encryptedAssets')),
+        el('div', { className: 'kpi-value mono tabular' }, formatNumber(state.assets.length)),
+        el(
+          'div',
+          { className: 'kpi-sub' },
+          t(state.groups.length === 1 ? 'kpi.assetGroupOne' : 'kpi.assetGroupMany', { count: formatNumber(state.groups.length) }),
+        ),
       ),
       el(
         'div',
         { className: 'kpi-card' },
-        el('div', { className: 'kpi-label' }, 'Active Shares'),
-        el('div', { className: 'kpi-value mono tabular' }, String(activeShares)),
-        el('div', { className: 'kpi-sub' }, `${state.shares.length} total shares created`),
+        el('div', { className: 'kpi-label' }, t('kpi.activeShares')),
+        el('div', { className: 'kpi-value mono tabular' }, formatNumber(activeShares)),
+        el('div', { className: 'kpi-sub' }, t('kpi.totalSharesCreated', { count: formatNumber(state.shares.length) })),
       ),
       el(
         'div',
         { className: 'kpi-card' },
-        el('div', { className: 'kpi-label' }, 'Vault Quota Used'),
-        el('div', { className: 'kpi-value mono tabular' }, `${formatBytes(limits.userUsed)}`),
+        el('div', { className: 'kpi-label' }, t('kpi.vaultQuotaUsed')),
+        el('div', { className: 'kpi-value mono tabular bidi-ltr' }, formatBytes(limits.userUsed)),
         el(
           'div',
           { className: 'kpi-progress-wrap' },
@@ -1725,28 +1794,32 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
               style: { width: `${quotaPct.toFixed(1)}%` },
             }),
           ),
-          el('span', { className: 'kpi-sub mono tabular' }, `${formatBytes(limits.userRemaining)} left of ${formatBytes(limits.userLimit)}`),
+          el(
+            'span',
+            { className: 'kpi-sub mono tabular' },
+            t('kpi.quotaLeftOf', { remaining: formatBytes(limits.userRemaining), limit: formatBytes(limits.userLimit) }),
+          ),
         ),
       ),
       el(
         'div',
         { className: 'kpi-card' },
-        el('div', { className: 'kpi-label' }, 'Audit Chain Posture'),
+        el('div', { className: 'kpi-label' }, t('kpi.auditChainPosture')),
         el(
           'div',
           { className: 'kpi-status-line' },
           auditOk === true
-            ? el('span', { className: 'badge badge-success' }, icon('shieldCheck', { size: 14 }), 'Chain Verified')
+            ? el('span', { className: 'badge badge-success' }, icon('shieldCheck', { size: 14 }), t('kpi.chainVerified'))
             : auditOk === false
-              ? el('span', { className: 'badge badge-danger' }, icon('shieldAlert', { size: 14 }), 'Tamper Detected')
-              : el('span', { className: 'badge badge-pq' }, icon('shield', { size: 14 }), 'ML-DSA-65 Signed'),
+              ? el('span', { className: 'badge badge-danger' }, icon('shieldAlert', { size: 14 }), t('kpi.tamperDetected'))
+              : el('span', { className: 'badge badge-pq' }, icon('shield', { size: 14 }), t('kpi.mldsaSigned')),
         ),
         el(
           'div',
           { className: 'kpi-sub mono tabular' },
           state.auditVerify
-            ? `${state.auditVerify.entries_verified ?? 0} signed entries`
-            : `${state.health.pq_sig || 'ML-DSA-65'} active`,
+            ? t('kpi.signedEntries', { count: formatNumber(state.auditVerify.entries_verified ?? 0) })
+            : t('kpi.sigActive', { sig: state.health.pq_sig || 'ML-DSA-65' }),
         ),
       ),
     );
@@ -1776,12 +1849,12 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
       {
         id: 'upload-group-select',
         className: 'input select select-sm',
-        'aria-label': 'Optional destination group for uploads',
+        'aria-label': t('assets.uploadGroupAria'),
         onChange: (e) => {
           state.uploadGroupId = e.target.value;
         },
       },
-      el('option', { value: '' }, 'No group (standalone asset)'),
+      el('option', { value: '' }, t('assets.noGroupStandalone')),
       state.groups.map((g) => {
         const opt = el('option', { value: g.id }, `${g.name} (${formatBytes(g.total_size_bytes)} / ${formatBytes(limits.maxGroup)})`);
         if (g.id === state.uploadGroupId) opt.selected = true;
@@ -1795,7 +1868,7 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
         className: 'dropzone',
         tabindex: '0',
         role: 'region',
-        'aria-label': 'Encrypted file upload dropzone',
+        'aria-label': t('assets.dropzoneAria'),
         onDragOver: (e) => {
           e.preventDefault();
           dropzone.classList.add('dragover');
@@ -1816,11 +1889,14 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
       el(
         'div',
         { className: 'dropzone-copy' },
-        el('h2', { className: 'dropzone-title' }, 'Drop files to encrypt & store'),
+        el('h2', { className: 'dropzone-title' }, t('assets.dropzoneTitle')),
         el(
           'p',
           { className: 'dropzone-sub' },
-          `Encrypted immediately on ingest with ML-KEM-1024 + AES-256-GCM. Max single asset ${formatBytes(limits.maxSingle)} · ${formatBytes(limits.userRemaining)} quota remaining.`,
+          t('assets.dropzoneSub', {
+            maxSingle: formatBytes(limits.maxSingle),
+            remaining: formatBytes(limits.userRemaining),
+          }),
         ),
       ),
       el(
@@ -1831,12 +1907,11 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
           'label',
           { for: 'asset-file-input', className: 'btn btn-primary' },
           icon('upload', { size: 16 }),
-          'Select Files',
+          t('assets.selectFiles'),
         ),
       ),
     );
 
-    // Live upload queue
     const uploadQueue = state.uploads.length > 0
       ? el(
           'div',
@@ -1848,12 +1923,22 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
               el(
                 'div',
                 { className: 'upload-row-top' },
-                el('span', { className: 'upload-filename truncate' }, u.name),
+                el('span', { className: 'upload-filename truncate bidi-ltr' }, u.name),
                 el(
                   'span',
                   { className: 'upload-meta mono tabular' },
                   `${formatBytes(u.size)} · `,
-                  el('span', { dataset: { uploadPct: u.id } }, u.status === 'done' ? 'Encrypted ✓' : u.status === 'error' ? 'Failed' : u.status === 'cancelled' ? 'Cancelled' : `${u.percent}%`),
+                  el(
+                    'span',
+                    { dataset: { uploadPct: u.id } },
+                    u.status === 'done'
+                      ? t('assets.uploadEncrypted')
+                      : u.status === 'error'
+                        ? t('assets.uploadFailed')
+                        : u.status === 'cancelled'
+                          ? t('assets.uploadCancelled')
+                          : `${u.percent}%`,
+                  ),
                 ),
                 u.status === 'uploading'
                   ? el(
@@ -1863,7 +1948,7 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
                         className: 'btn btn-ghost btn-xs',
                         onClick: () => u.abort && u.abort(),
                       },
-                      'Cancel',
+                      t('common.cancel'),
                     )
                   : null,
               ),
@@ -1882,7 +1967,6 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
         )
       : null;
 
-    // Filter assets
     const searchTerm = state.assetSearch.trim().toLowerCase();
     const filteredAssets = state.assets.filter((a) => {
       if (state.assetGroupFilter && a.group_id !== state.assetGroupFilter) return false;
@@ -1896,8 +1980,8 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
     const assetSearchInput = el('input', {
       type: 'search',
       className: 'input search-input',
-      placeholder: 'Search assets by filename, MIME, or SHA-256…',
-      'aria-label': 'Search assets',
+      placeholder: t('assets.searchPlaceholder'),
+      'aria-label': t('assets.searchAria'),
       value: state.assetSearch,
       onInput: (e) => {
         state.assetSearch = e.target.value;
@@ -1909,13 +1993,13 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
       'select',
       {
         className: 'input select select-sm',
-        'aria-label': 'Filter assets by group',
+        'aria-label': t('assets.groupFilterAria'),
         onChange: (e) => {
           state.assetGroupFilter = e.target.value;
           render();
         },
       },
-      el('option', { value: '' }, 'All groups'),
+      el('option', { value: '' }, t('assets.allGroups')),
       state.groups.map((g) => {
         const opt = el('option', { value: g.id }, g.name);
         if (g.id === state.assetGroupFilter) opt.selected = true;
@@ -1928,7 +2012,7 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
     function populateAssetsTable(list) {
       clear(assetsContainer);
       if (state.loadingCore) {
-        assetsContainer.appendChild(el('div', { className: 'empty-state' }, el('div', { className: 'spinner' }), el('p', null, 'Loading encrypted assets…')));
+        assetsContainer.appendChild(el('div', { className: 'empty-state' }, el('div', { className: 'spinner' }), el('p', null, t('assets.loading'))));
         return;
       }
       if (list.length === 0) {
@@ -1937,13 +2021,11 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
             'div',
             { className: 'empty-state' },
             el('div', { className: 'empty-icon' }, icon('file', { size: 28 })),
-            el('h3', null, state.assets.length === 0 ? 'Your vault is empty' : 'No matching assets'),
+            el('h3', null, state.assets.length === 0 ? t('assets.emptyTitle') : t('assets.emptyFilteredTitle')),
             el(
               'p',
               { className: 'text-muted' },
-              state.assets.length === 0
-                ? 'Drop a file above to encrypt it with ML-KEM-1024 + AES-256-GCM and create a controlled share.'
-                : 'Try adjusting your search query or group filter.',
+              state.assets.length === 0 ? t('assets.emptyBody') : t('assets.emptyFilteredBody'),
             ),
           ),
         );
@@ -1962,12 +2044,12 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
             el(
               'tr',
               null,
-              el('th', { scope: 'col' }, 'Asset'),
-              el('th', { scope: 'col' }, 'Size'),
-              el('th', { scope: 'col' }, 'SHA-256 Digest'),
-              el('th', { scope: 'col' }, 'Group'),
-              el('th', { scope: 'col' }, 'Uploaded'),
-              el('th', { scope: 'col', className: 'col-actions' }, 'Actions'),
+              el('th', { scope: 'col' }, t('assets.colAsset')),
+              el('th', { scope: 'col' }, t('assets.colSize')),
+              el('th', { scope: 'col' }, t('assets.colSha256')),
+              el('th', { scope: 'col' }, t('assets.colGroup')),
+              el('th', { scope: 'col' }, t('assets.colUploaded')),
+              el('th', { scope: 'col', className: 'col-actions' }, t('assets.colActions')),
             ),
           ),
           el(
@@ -1980,7 +2062,7 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
                 null,
                 el(
                   'td',
-                  { dataset: { label: 'Asset' } },
+                  { dataset: { label: t('assets.colAsset') } },
                   el(
                     'div',
                     { className: 'cell-primary' },
@@ -1988,22 +2070,22 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
                     el(
                       'div',
                       { className: 'cell-stack' },
-                      el('span', { className: 'cell-title truncate', title: asset.filename }, asset.filename),
-                      el('span', { className: 'mime-tag' }, asset.content_type || 'application/octet-stream'),
+                      el('span', { className: 'cell-title truncate bidi-ltr', title: asset.filename }, asset.filename),
+                      el('span', { className: 'mime-tag bidi-ltr' }, asset.content_type || 'application/octet-stream'),
                     ),
                   ),
                 ),
-                el('td', { className: 'mono tabular', dataset: { label: 'Size' } }, formatBytes(asset.size_bytes)),
+                el('td', { className: 'td-size mono tabular bidi-ltr', dataset: { label: t('assets.colSize') } }, formatBytes(asset.size_bytes)),
                 el(
                   'td',
-                  { dataset: { label: 'SHA-256' } },
+                  { dataset: { label: t('assets.colSha256Short') } },
                   el(
                     'button',
                     {
                       type: 'button',
-                      className: 'hash-copy-chip mono',
-                      title: `Copy full SHA-256: ${asset.sha256}`,
-                      onClick: () => copyToClipboard(asset.sha256, 'SHA-256 checksum copied'),
+                      className: 'hash-copy-chip mono bidi-ltr',
+                      title: t('assets.copyShaTitle', { hash: asset.sha256 }),
+                      onClick: () => copyToClipboard(asset.sha256, t('assets.shaCopied')),
                     },
                     el('span', null, truncateHash(asset.sha256, 10, 6)),
                     icon('copy', { size: 13 }),
@@ -2011,15 +2093,15 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
                 ),
                 el(
                   'td',
-                  { dataset: { label: 'Group' } },
+                  { dataset: { label: t('assets.colGroup') } },
                   grpName
                     ? el('span', { className: 'badge badge-pq' }, icon('folder', { size: 13 }), grpName)
                     : el('span', { className: 'text-muted' }, '—'),
                 ),
-                el('td', { className: 'mono tabular text-muted', dataset: { label: 'Uploaded' } }, formatDateTimeShort(asset.created_at)),
+                el('td', { className: 'mono tabular text-muted', dataset: { label: t('assets.colUploaded') } }, formatDateTimeShort(asset.created_at)),
                 el(
                   'td',
-                  { className: 'col-actions', dataset: { label: 'Actions' } },
+                  { className: 'col-actions', dataset: { label: t('assets.colActions') } },
                   el(
                     'div',
                     { className: 'row-actions' },
@@ -2031,21 +2113,21 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
                         onClick: () => openCreateShareModal({ targetKind: 'asset', targetId: asset.id }),
                       },
                       icon('share', { size: 15 }),
-                      'Share',
+                      t('assets.shareBtn'),
                     ),
                     el(
                       'button',
                       {
                         type: 'button',
                         className: 'icon-btn',
-                        title: 'Download decrypted asset',
-                        'aria-label': `Download ${asset.filename}`,
+                        title: t('assets.downloadTitle'),
+                        'aria-label': t('assets.downloadAria', { name: asset.filename }),
                         onClick: async () => {
                           try {
                             await api.ownerDownloadAsset(asset.id, asset.filename);
-                            showToast(`Downloaded "${asset.filename}"`, 'success');
+                            showToast(t('assets.downloadedToast', { name: asset.filename }), 'success');
                           } catch (err) {
-                            showToast(err.message || 'Download failed', 'danger');
+                            showToast(err.message || t('assets.downloadFailed'), 'danger');
                           }
                         },
                       },
@@ -2056,8 +2138,8 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
                       {
                         type: 'button',
                         className: 'icon-btn icon-btn-danger',
-                        title: 'Delete asset',
-                        'aria-label': `Delete ${asset.filename}`,
+                        title: t('assets.deleteTitle'),
+                        'aria-label': t('assets.deleteAria', { name: asset.filename }),
                         onClick: () => handleDeleteAsset(asset),
                       },
                       icon('trash', { size: 17 }),
@@ -2087,7 +2169,6 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
 
     populateAssetsTable(filteredAssets);
 
-    // Asset Groups Section
     const groupsSection = el(
       'section',
       { className: 'card section-card', 'aria-labelledby': 'groups-heading' },
@@ -2097,8 +2178,8 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
         el(
           'div',
           null,
-          el('h2', { id: 'groups-heading', className: 'section-title' }, 'Asset Groups & Bundles'),
-          el('p', { className: 'section-sub' }, `Group related assets for 1-click ZIP sharing (max ${formatBytes(limits.maxGroup)} per group).`),
+          el('h2', { id: 'groups-heading', className: 'section-title' }, t('groups.sectionTitle')),
+          el('p', { className: 'section-sub' }, t('groups.sectionSub', { maxGroup: formatBytes(limits.maxGroup) })),
         ),
         el(
           'button',
@@ -2108,14 +2189,14 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
             onClick: () => openGroupModal(null),
           },
           icon('plus', { size: 16 }),
-          'Create Group',
+          t('groups.createBtn'),
         ),
       ),
       state.groups.length === 0
         ? el(
             'div',
             { className: 'empty-state compact' },
-            el('p', { className: 'text-muted' }, 'No asset groups yet. Create a group to bundle multiple files under one share link with ZIP export.'),
+            el('p', { className: 'text-muted' }, t('groups.emptyBody')),
           )
         : el(
             'div',
@@ -2142,7 +2223,11 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
                       grp.description ? el('p', { className: 'group-desc' }, grp.description) : null,
                     ),
                   ),
-                  el('span', { className: 'badge badge-neutral mono tabular' }, `${memberIds.length} ${memberIds.length === 1 ? 'file' : 'files'}`),
+                  el(
+                    'span',
+                    { className: 'badge badge-neutral mono tabular' },
+                    t(memberIds.length === 1 ? 'groups.fileOne' : 'groups.fileMany', { count: formatNumber(memberIds.length) }),
+                  ),
                 ),
                 el(
                   'div',
@@ -2150,8 +2235,8 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
                   el(
                     'div',
                     { className: 'field-label-row' },
-                    el('span', { className: 'caption-muted' }, 'Bundle Size'),
-                    el('span', { className: 'mono tabular caption-strong' }, `${formatBytes(grp.total_size_bytes)} / ${formatBytes(limits.maxGroup)}`),
+                    el('span', { className: 'caption-muted' }, t('groups.bundleSize')),
+                    el('span', { className: 'quota-meter-numbers mono tabular caption-strong bidi-ltr' }, `${formatBytes(grp.total_size_bytes)} / ${formatBytes(limits.maxGroup)}`),
                   ),
                   el(
                     'div',
@@ -2167,15 +2252,15 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
                         el(
                           'li',
                           { className: 'group-member-item' },
-                          el('span', { className: 'truncate' }, m.filename),
-                          el('span', { className: 'mono tabular caption-muted' }, formatBytes(m.size_bytes)),
+                          el('span', { className: 'truncate bidi-ltr' }, m.filename),
+                          el('span', { className: 'mono tabular caption-muted bidi-ltr' }, formatBytes(m.size_bytes)),
                         ),
                       ),
                       members.length > 4
-                        ? el('li', { className: 'caption-muted' }, `+ ${members.length - 4} more assets`)
+                        ? el('li', { className: 'caption-muted' }, t('groups.moreAssets', { count: formatNumber(members.length - 4) }))
                         : null,
                     )
-                  : el('p', { className: 'caption-muted' }, 'No assets assigned to this group yet.'),
+                  : el('p', { className: 'caption-muted' }, t('groups.noAssetsAssigned')),
                 el(
                   'div',
                   { className: 'group-card-actions' },
@@ -2188,7 +2273,7 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
                       onClick: () => openCreateShareModal({ targetKind: 'group', targetId: grp.id }),
                     },
                     icon('share', { size: 15 }),
-                    'Share Group',
+                    t('groups.shareGroup'),
                   ),
                   el(
                     'button',
@@ -2198,15 +2283,15 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
                       onClick: () => openGroupModal(grp),
                     },
                     icon('edit', { size: 15 }),
-                    'Edit',
+                    t('common.edit'),
                   ),
                   el(
                     'button',
                     {
                       type: 'button',
                       className: 'icon-btn icon-btn-danger',
-                      title: 'Delete group',
-                      'aria-label': `Delete group ${grp.name}`,
+                      title: t('groups.deleteTitle'),
+                      'aria-label': t('groups.deleteAria', { name: grp.name }),
                       onClick: () => handleDeleteGroup(grp),
                     },
                     icon('trash', { size: 16 }),
@@ -2220,7 +2305,7 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
     return el(
       'div',
       { className: 'stack-6' },
-      el('section', { className: 'card upload-card', 'aria-label': 'Upload encrypted assets' }, dropzone, uploadQueue),
+      el('section', { className: 'card upload-card', 'aria-label': t('assets.uploadSectionAria') }, dropzone, uploadQueue),
       el(
         'section',
         { className: 'card section-card', 'aria-labelledby': 'assets-heading' },
@@ -2230,8 +2315,8 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
           el(
             'div',
             null,
-            el('h2', { id: 'assets-heading', className: 'section-title' }, 'Encrypted Assets'),
-            el('p', { className: 'section-sub' }, 'Every file is stored as a standalone PqEnvelopeV1 ciphertext with SHA-256 integrity verification.'),
+            el('h2', { id: 'assets-heading', className: 'section-title' }, t('assets.sectionTitle')),
+            el('p', { className: 'section-sub' }, t('assets.sectionSub')),
           ),
           el(
             'div',
@@ -2252,11 +2337,11 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
 
   function renderSharesView() {
     const filters = [
-      { id: 'all', label: 'All' },
-      { id: 'active', label: 'Active' },
-      { id: 'scheduled', label: 'Scheduled' },
-      { id: 'inactive', label: 'Expired / Exhausted' },
-      { id: 'revoked', label: 'Revoked' },
+      { id: 'all', label: t('shares.filterAll') },
+      { id: 'active', label: t('shares.filterActive') },
+      { id: 'scheduled', label: t('shares.filterScheduled') },
+      { id: 'inactive', label: t('shares.filterInactive') },
+      { id: 'revoked', label: t('shares.filterRevoked') },
     ];
 
     const filteredShares = state.shares.filter((share) => {
@@ -2278,7 +2363,7 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
 
     const filterChips = el(
       'div',
-      { className: 'filter-chip-row', role: 'group', 'aria-label': 'Filter shares by status' },
+      { className: 'filter-chip-row', role: 'group', 'aria-label': t('shares.filterAria') },
       filters.map((f) =>
         el(
           'button',
@@ -2298,8 +2383,8 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
     const shareSearchInput = el('input', {
       type: 'search',
       className: 'input search-input',
-      placeholder: 'Search shares by title or target…',
-      'aria-label': 'Search shares',
+      placeholder: t('shares.searchPlaceholder'),
+      'aria-label': t('shares.searchAria'),
       value: state.shareSearch,
       onInput: (e) => {
         state.shareSearch = e.target.value;
@@ -2316,8 +2401,8 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
         el(
           'div',
           null,
-          el('h2', { id: 'shares-heading', className: 'section-title' }, 'Managed Shares'),
-          el('p', { className: 'section-sub' }, 'Capability-token share links with deterministic expiration, access control, and instant revocation.'),
+          el('h2', { id: 'shares-heading', className: 'section-title' }, t('shares.sectionTitle')),
+          el('p', { className: 'section-sub' }, t('shares.sectionSub')),
         ),
         el(
           'button',
@@ -2327,7 +2412,7 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
             onClick: () => openCreateShareModal(),
           },
           icon('plus', { size: 16 }),
-          'Create Share',
+          t('shares.createBtn'),
         ),
       ),
       el(
@@ -2341,20 +2426,18 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
             'div',
             { className: 'empty-state' },
             el('div', { className: 'empty-icon' }, icon('share', { size: 28 })),
-            el('h3', null, state.shares.length === 0 ? 'No shares created yet' : 'No shares match this filter'),
+            el('h3', null, state.shares.length === 0 ? t('shares.emptyTitle') : t('shares.emptyFilteredTitle')),
             el(
               'p',
               { className: 'text-muted' },
-              state.shares.length === 0
-                ? 'Create a share from any uploaded asset or group with time limits, Burn-After-Read, email allowlists, and passphrases.'
-                : 'Select another status filter or clear your search.',
+              state.shares.length === 0 ? t('shares.emptyBody') : t('shares.emptyFilteredBody'),
             ),
             state.shares.length === 0 && (state.assets.length > 0 || state.groups.length > 0)
               ? el(
                   'button',
                   { type: 'button', className: 'btn btn-primary mt-3', onClick: () => openCreateShareModal() },
                   icon('plus', { size: 16 }),
-                  'Create Your First Share',
+                  t('shares.createFirstBtn'),
                 )
               : null,
           )
@@ -2373,8 +2456,8 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
     const targetObj = tgt.kind === 'asset' ? getAssetById(tgt.id) : getGroupById(tgt.id);
     const targetDisplay =
       tgt.kind === 'asset'
-        ? (targetObj?.filename || 'Single Asset')
-        : (targetObj?.name || 'Asset Group');
+        ? (targetObj?.filename || t('shares.singleAssetFallback'))
+        : (targetObj?.name || t('shares.assetGroupFallback'));
     const shareUrl = getShareUrl(share);
     const exp = share.expiration_policy || {};
     const hasPass = Boolean(share.has_passphrase || share.requires_passphrase || share.passphrase_hash);
@@ -2382,28 +2465,31 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
     const maxDl = exp.max_downloads !== null && exp.max_downloads !== undefined ? Number(exp.max_downloads) : null;
     const isRevocable = lc.key === 'active' || lc.key === 'scheduled';
 
-    // Countdown element for expires_at or scheduled available_from
     const countdownNode = el('span', { className: 'mono tabular' });
     if (lc.key === 'scheduled' && exp.available_from) {
       const tick = (nowMs) => {
         const res = formatCountdown(exp.available_from, nowMs);
-        countdownNode.textContent = res ? (res.expired ? 'Unlocking…' : `Opens in ${res.text}`) : formatDateTimeShort(exp.available_from);
+        countdownNode.textContent = res
+          ? (res.expired ? t('shares.unlocking') : t('shares.opensIn', { time: res.text }))
+          : formatDateTimeShort(exp.available_from);
       };
       tick(Date.now());
       registerCountdown(tick);
     } else if (lc.key === 'active' && exp.expires_at) {
       const tick = (nowMs) => {
         const res = formatCountdown(exp.expires_at, nowMs);
-        countdownNode.textContent = res ? (res.expired ? 'Expired' : `Expires in ${res.text}`) : formatDateTimeShort(exp.expires_at);
+        countdownNode.textContent = res
+          ? (res.expired ? t('lifecycle.expired') : t('shares.expiresIn', { time: res.text }))
+          : formatDateTimeShort(exp.expires_at);
       };
       tick(Date.now());
       registerCountdown(tick);
     } else if (exp.expires_at) {
-      countdownNode.textContent = `Ended ${formatDateTimeShort(exp.expires_at)}`;
+      countdownNode.textContent = t('shares.endedAt', { time: formatDateTimeShort(exp.expires_at) });
     } else if (exp.inactivity_duration_secs) {
-      countdownNode.textContent = `Idle timeout: ${formatDurationSeconds(exp.inactivity_duration_secs)}`;
+      countdownNode.textContent = t('shares.idleTimeout', { duration: formatDurationSeconds(exp.inactivity_duration_secs) });
     } else {
-      countdownNode.textContent = 'No time expiry';
+      countdownNode.textContent = t('shares.noTimeExpiry');
     }
 
     return el(
@@ -2417,7 +2503,7 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
           { className: 'share-item-header' },
           el('h3', { className: 'share-item-title' }, share.title || targetDisplay),
           el('span', { className: `badge badge-${lc.tone}` }, icon(lc.icon, { size: 13 }), lc.label),
-          maxDl === 1 ? el('span', { className: 'badge badge-warning' }, icon('flame', { size: 13 }), 'Burn After Read') : null,
+          maxDl === 1 ? el('span', { className: 'badge badge-warning' }, icon('flame', { size: 13 }), t('shares.burnAfterRead')) : null,
         ),
         el(
           'div',
@@ -2426,7 +2512,7 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
             'span',
             { className: 'meta-pill' },
             icon(tgt.kind === 'group' ? 'folder' : 'file', { size: 14 }),
-            el('span', null, `${tgt.kind === 'group' ? 'Group' : 'Asset'}: ${targetDisplay}`),
+            el('span', null, tgt.kind === 'group' ? t('shares.targetGroupPrefix', { name: targetDisplay }) : t('shares.targetAssetPrefix', { name: targetDisplay })),
           ),
           el(
             'span',
@@ -2435,16 +2521,18 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
             el('span', null, policy.label),
           ),
           hasPass
-            ? el('span', { className: 'meta-pill meta-pill-pq' }, icon('key', { size: 14 }), 'Passphrase')
+            ? el('span', { className: 'meta-pill meta-pill-pq' }, icon('key', { size: 14 }), t('shares.passphraseBadge'))
             : null,
           el(
             'span',
             { className: 'meta-pill mono tabular' },
             icon('download', { size: 14 }),
-            maxDl !== null ? `${totalDl} / ${maxDl} downloads` : `${totalDl} / ∞ downloads`,
+            maxDl !== null
+              ? t('shares.downloadsOfMax', { total: formatNumber(totalDl), max: formatNumber(maxDl) })
+              : t('shares.downloadsUnlimited', { total: formatNumber(totalDl) }),
           ),
           exp.max_downloads_per_recipient
-            ? el('span', { className: 'meta-pill mono tabular' }, `${exp.max_downloads_per_recipient}/recipient`)
+            ? el('span', { className: 'meta-pill mono tabular' }, t('shares.perRecipientCap', { max: formatNumber(exp.max_downloads_per_recipient) }))
             : null,
           el('span', { className: 'meta-pill' }, icon('clock', { size: 14 }), countdownNode),
         ),
@@ -2457,10 +2545,10 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
           {
             type: 'button',
             className: 'btn btn-secondary btn-sm',
-            onClick: () => copyToClipboard(shareUrl, 'Share link copied'),
+            onClick: () => copyToClipboard(shareUrl, t('shares.linkCopied')),
           },
           icon('copy', { size: 15 }),
-          'Copy Link',
+          t('shares.copyLink'),
         ),
         el(
           'button',
@@ -2470,7 +2558,7 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
             onClick: () => openQrModal(share),
           },
           icon('qr', { size: 15 }),
-          'QR Code',
+          t('shares.qrCode'),
         ),
         el(
           'a',
@@ -2481,7 +2569,7 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
             className: 'btn btn-ghost btn-sm',
           },
           icon('external', { size: 15 }),
-          'Open Portal',
+          t('common.openPortal'),
         ),
         isRevocable
           ? el(
@@ -2492,7 +2580,7 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
                 onClick: () => handleRevokeShare(share),
               },
               icon('ban', { size: 15 }),
-              'Revoke',
+              t('shares.revoke'),
             )
           : null,
       ),
@@ -2529,13 +2617,13 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
               'h2',
               { id: 'verify-heading', className: 'verify-title' },
               state.auditVerifying
-                ? 'Verifying hash chain & ML-DSA-65 signatures…'
+                ? t('audit.verifyingTitle')
                 : verify
-                  ? (isValid ? 'Audit Chain Verified · ML-DSA-65' : 'Audit Chain Integrity Error Detected')
-                  : 'Cryptographic Audit Ledger',
+                  ? (isValid ? t('audit.verifiedTitle') : t('audit.errorTitle'))
+                  : t('audit.pendingTitle'),
             ),
             verify && isValid
-              ? el('span', { className: 'badge badge-success' }, icon('check', { size: 13 }), 'Valid')
+              ? el('span', { className: 'badge badge-success' }, icon('check', { size: 13 }), t('audit.validBadge'))
               : null,
           ),
           el(
@@ -2543,13 +2631,13 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
             { className: 'verify-meta mono tabular' },
             verify
               ? [
-                  el('span', null, `${verify.entries_verified ?? 0} entries verified`),
+                  el('span', null, t('audit.entriesVerified', { count: formatNumber(verify.entries_verified ?? 0) })),
                   verify.first_sequence && verify.last_sequence
-                    ? el('span', null, ` · seq #${verify.first_sequence}–#${verify.last_sequence}`)
+                    ? el('span', null, t('audit.seqRange', { first: verify.first_sequence, last: verify.last_sequence }))
                     : null,
-                  el('span', null, ` · Signer Key ID: ${truncateHash(keyId, 16, 0)}`),
+                  el('span', { className: 'bidi-ltr' }, t('audit.signerKeyId', { keyId: truncateHash(keyId, 16, 0) })),
                 ]
-              : 'Every entry is SHA-256 hash-chained and signed with NIST FIPS 204 ML-DSA-65.',
+              : t('audit.pendingMeta'),
           ),
           verify && !isValid && Array.isArray(verify.errors) && verify.errors.length > 0
             ? el(
@@ -2569,10 +2657,10 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
               {
                 type: 'button',
                 className: 'btn btn-secondary btn-sm',
-                onClick: () => copyToClipboard(verify.ml_dsa_65_public_key_b64, 'ML-DSA-65 public key copied'),
+                onClick: () => copyToClipboard(verify.ml_dsa_65_public_key_b64, t('audit.keyCopied')),
               },
               icon('copy', { size: 15 }),
-              'Copy ML-DSA-65 Key',
+              t('audit.copyKeyBtn'),
             )
           : null,
         el(
@@ -2584,7 +2672,7 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
             onClick: reverifyAuditChain,
           },
           icon('refresh', { size: 15 }),
-          state.auditVerifying ? 'Verifying…' : 'Re-Verify Chain',
+          state.auditVerifying ? t('audit.verifyingBtn') : t('audit.reverifyBtn'),
         ),
       ),
     );
@@ -2593,14 +2681,14 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
       'select',
       {
         className: 'input select select-sm',
-        'aria-label': 'Filter audit log by event type',
+        'aria-label': t('audit.filterEventAria'),
         onChange: (e) => {
           state.auditEventType = e.target.value;
           state.auditOffset = 0;
           loadAuditData();
         },
       },
-      el('option', { value: '' }, 'All event types'),
+      el('option', { value: '' }, t('audit.allEventTypes')),
       AUDIT_EVENT_TYPES.map((ev) => {
         const opt = el('option', { value: ev }, formatEventTypeLabel(ev));
         if (ev === state.auditEventType) opt.selected = true;
@@ -2611,8 +2699,8 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
     const auditSearchInput = el('input', {
       type: 'search',
       className: 'input search-input',
-      placeholder: 'Search actor, target ID, or hash…',
-      'aria-label': 'Search visible audit entries',
+      placeholder: t('audit.searchPlaceholder'),
+      'aria-label': t('audit.searchAria'),
       value: state.auditSearch,
       onInput: (e) => {
         state.auditSearch = e.target.value;
@@ -2651,8 +2739,8 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
           el(
             'div',
             null,
-            el('h2', { id: 'audit-table-heading', className: 'section-title' }, 'Tamper-Evident Audit Ledger'),
-            el('p', { className: 'section-sub' }, 'Append-only, PQ-encrypted event log. Export signed proof bundles for offline third-party verification.'),
+            el('h2', { id: 'audit-table-heading', className: 'section-title' }, t('audit.tableTitle')),
+            el('p', { className: 'section-sub' }, t('audit.tableSub')),
           ),
           el(
             'div',
@@ -2665,14 +2753,14 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
                 onClick: async () => {
                   try {
                     await api.exportAudit('json', { event_type: state.auditEventType });
-                    showToast('Downloaded signed JSON proof bundle', 'success');
+                    showToast(t('audit.exportJsonToast'), 'success');
                   } catch (err) {
-                    showToast(err.message || 'Export failed', 'danger');
+                    showToast(err.message || t('audit.exportFailed'), 'danger');
                   }
                 },
               },
               icon('download', { size: 15 }),
-              'Download Signed Proof (JSON)',
+              t('audit.exportJsonBtn'),
             ),
             el(
               'button',
@@ -2682,14 +2770,14 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
                 onClick: async () => {
                   try {
                     await api.exportAudit('csv', { event_type: state.auditEventType });
-                    showToast('Downloaded CSV audit report', 'success');
+                    showToast(t('audit.exportCsvToast'), 'success');
                   } catch (err) {
-                    showToast(err.message || 'Export failed', 'danger');
+                    showToast(err.message || t('audit.exportFailed'), 'danger');
                   }
                 },
               },
               icon('download', { size: 15 }),
-              'Download CSV',
+              t('audit.exportCsvBtn'),
             ),
           ),
         ),
@@ -2700,9 +2788,9 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
           el('div', { className: 'search-wrap' }, icon('search', { size: 16, className: 'search-icon' }), auditSearchInput),
         ),
         state.auditLoading
-          ? el('div', { className: 'empty-state' }, el('div', { className: 'spinner' }), el('p', null, 'Decrypting audit entries…'))
+          ? el('div', { className: 'empty-state' }, el('div', { className: 'spinner' }), el('p', null, t('audit.loading')))
           : visibleEntries.length === 0
-            ? el('div', { className: 'empty-state compact' }, el('p', { className: 'text-muted' }, 'No audit entries match your filters.'))
+            ? el('div', { className: 'empty-state compact' }, el('p', { className: 'text-muted' }, t('audit.empty')))
             : el(
                 'div',
                 { className: 'table-wrap' },
@@ -2715,12 +2803,12 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
                     el(
                       'tr',
                       null,
-                      el('th', { scope: 'col' }, 'Seq #'),
-                      el('th', { scope: 'col' }, 'Timestamp'),
-                      el('th', { scope: 'col' }, 'Event'),
-                      el('th', { scope: 'col' }, 'Actor'),
-                      el('th', { scope: 'col' }, 'Outcome'),
-                      el('th', { scope: 'col' }, 'Entry Hash (SHA-256)'),
+                      el('th', { scope: 'col' }, t('audit.colSeq')),
+                      el('th', { scope: 'col' }, t('audit.colTimestamp')),
+                      el('th', { scope: 'col' }, t('audit.colEvent')),
+                      el('th', { scope: 'col' }, t('audit.colActor')),
+                      el('th', { scope: 'col' }, t('audit.colOutcome')),
+                      el('th', { scope: 'col' }, t('audit.colEntryHash')),
                     ),
                   ),
                   el(
@@ -2742,26 +2830,30 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
                             render();
                           },
                         },
-                        el('td', { className: 'mono tabular strong', dataset: { label: 'Seq #' } }, `#${entry.sequence}`),
-                        el('td', { className: 'mono tabular text-muted', dataset: { label: 'Timestamp' } }, formatDateTime(entry.timestamp)),
+                        el('td', { className: 'mono tabular strong', dataset: { label: t('audit.colSeq') } }, `#${entry.sequence}`),
+                        el('td', { className: 'mono tabular text-muted', dataset: { label: t('audit.colTimestamp') } }, formatDateTime(entry.timestamp)),
                         el(
                           'td',
-                          { dataset: { label: 'Event' } },
+                          { dataset: { label: t('audit.colEvent') } },
                           el('span', { className: 'event-pill' }, formatEventTypeLabel(entry.event_type)),
                         ),
                         el(
                           'td',
-                          { dataset: { label: 'Actor' } },
-                          el('span', { className: 'truncate', title: entry.actor_email || entry.actor_ip_hash || 'System' }, entry.actor_email || (entry.actor_ip_hash ? `anon:${truncateHash(entry.actor_ip_hash, 8, 0)}` : 'System')),
+                          { dataset: { label: t('audit.colActor') } },
+                          el(
+                            'span',
+                            { className: 'truncate bidi-ltr', title: entry.actor_email || entry.actor_ip_hash || t('common.system') },
+                            entry.actor_email || (entry.actor_ip_hash ? `anon:${truncateHash(entry.actor_ip_hash, 8, 0)}` : t('common.system')),
+                          ),
                         ),
                         el(
                           'td',
-                          { dataset: { label: 'Outcome' } },
+                          { dataset: { label: t('audit.colOutcome') } },
                           el('span', { className: `badge badge-${outcomeTone}` }, icon(outcomeIcon, { size: 13 }), formatEventTypeLabel(entry.outcome || 'Success')),
                         ),
                         el(
                           'td',
-                          { dataset: { label: 'Entry Hash' } },
+                          { dataset: { label: t('audit.colEntryHashShort') } },
                           el(
                             'div',
                             { className: 'hash-cell' },
@@ -2769,17 +2861,21 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
                               'button',
                               {
                                 type: 'button',
-                                className: 'hash-copy-chip mono',
-                                title: `Copy entry hash: ${entry.entry_hash}`,
+                                className: 'hash-copy-chip mono bidi-ltr',
+                                title: t('audit.copyHashTitle', { hash: entry.entry_hash }),
                                 onClick: (e) => {
                                   e.stopPropagation();
-                                  copyToClipboard(entry.entry_hash, 'Entry SHA-256 hash copied');
+                                  copyToClipboard(entry.entry_hash, t('audit.hashCopied'));
                                 },
                               },
                               el('span', null, truncateHash(entry.entry_hash, 10, 6)),
                               icon('copy', { size: 13 }),
                             ),
-                            el('span', { className: 'badge badge-pq badge-xs', title: `Signed with ${entry.signature_alg || 'ML-DSA-65'}` }, entry.signature_alg || 'ML-DSA-65'),
+                            el(
+                              'span',
+                              { className: 'badge badge-pq badge-xs bidi-ltr', title: t('audit.signedWith', { alg: entry.signature_alg || 'ML-DSA-65' }) },
+                              entry.signature_alg || 'ML-DSA-65',
+                            ),
                           ),
                         ),
                       );
@@ -2795,15 +2891,15 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
                           el(
                             'div',
                             { className: 'audit-detail-grid' },
-                            el('div', null, el('strong', null, 'Target: '), el('span', { className: 'mono' }, entry.target_type ? `${entry.target_type}:${entry.target_id || '—'}` : '—')),
-                            el('div', null, el('strong', null, 'Prev Hash: '), el('span', { className: 'mono' }, truncateHash(entry.prev_hash, 16, 8))),
-                            el('div', null, el('strong', null, 'Signer Key ID: '), el('span', { className: 'mono' }, entry.signer_key_id || '—')),
+                            el('div', null, el('strong', null, t('audit.detailTarget')), el('span', { className: 'mono bidi-ltr' }, entry.target_type ? `${entry.target_type}:${entry.target_id || '—'}` : '—')),
+                            el('div', null, el('strong', null, t('audit.detailPrevHash')), el('span', { className: 'mono bidi-ltr' }, truncateHash(entry.prev_hash, 16, 8))),
+                            el('div', null, el('strong', null, t('audit.detailSignerKey')), el('span', { className: 'mono bidi-ltr' }, entry.signer_key_id || '—')),
                             metaEntries.length > 0
                               ? el(
                                   'div',
                                   { className: 'audit-meta-kv' },
-                                  el('strong', null, 'Metadata: '),
-                                  metaEntries.map(([k, v]) => el('span', { className: 'chip mono' }, `${k}=${v}`)),
+                                  el('strong', null, t('audit.detailMetadata')),
+                                  metaEntries.map(([k, v]) => el('span', { className: 'chip mono bidi-ltr' }, `${k}=${v}`)),
                                 )
                               : null,
                           ),
@@ -2821,7 +2917,11 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
               el(
                 'span',
                 { className: 'caption-muted mono tabular' },
-                `Showing ${state.auditOffset + 1}–${Math.min(state.auditOffset + state.auditLimit, state.auditTotal)} of ${state.auditTotal}`,
+                t('audit.showingRange', {
+                  from: formatNumber(state.auditOffset + 1),
+                  to: formatNumber(Math.min(state.auditOffset + state.auditLimit, state.auditTotal)),
+                  total: formatNumber(state.auditTotal),
+                }),
               ),
               el(
                 'div',
@@ -2837,7 +2937,7 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
                       loadAuditData();
                     },
                   },
-                  'Previous',
+                  t('common.previous'),
                 ),
                 el(
                   'button',
@@ -2850,7 +2950,7 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
                       loadAuditData();
                     },
                   },
-                  'Next',
+                  t('common.next'),
                 ),
               ),
             )
@@ -2860,7 +2960,25 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
   }
 
   // =========================================================================
-  // View 4: Quota, Cryptographic Posture, Admin Overrides & Email Outbox
+  // View 4: Privacy & Rights (Self-Service DSAR)
+  // =========================================================================
+
+  function renderPrivacyView() {
+    return renderPrivacyRightsView({
+      user: state.user,
+      onUserUpdated: (updatedUser) => {
+        state.user = updatedUser;
+        if (!unmounted) render();
+      },
+      onAccountErased: () => {
+        cleanup();
+        onSignedOut({ erased: true });
+      },
+    });
+  }
+
+  // =========================================================================
+  // View 5: Quota, Cryptographic Posture, Admin Overrides & Email Outbox
   // =========================================================================
 
   function renderSecurityView() {
@@ -2876,12 +2994,12 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
         el(
           'div',
           null,
-          el('h2', { id: 'quota-heading', className: 'section-title' }, 'Storage Quota & Limits'),
-          el('p', { className: 'section-sub' }, 'Quota limits are strictly enforced under per-user file locks before ciphertext is persisted.'),
+          el('h2', { id: 'quota-heading', className: 'section-title' }, t('security.quotaTitle')),
+          el('p', { className: 'section-sub' }, t('security.quotaSub')),
         ),
         state.quota?.is_custom_override
-          ? el('span', { className: 'badge badge-pq' }, icon('shieldCheck', { size: 14 }), 'Custom Admin Override Active')
-          : el('span', { className: 'badge badge-neutral' }, 'Standard Quota Tier'),
+          ? el('span', { className: 'badge badge-pq' }, icon('shieldCheck', { size: 14 }), t('security.customOverrideBadge'))
+          : el('span', { className: 'badge badge-neutral' }, t('security.standardTierBadge')),
       ),
       el(
         'div',
@@ -2889,8 +3007,8 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
         el(
           'div',
           { className: 'field-label-row' },
-          el('span', { className: 'quota-used-big mono tabular' }, `${formatBytes(limits.userUsed)} used`),
-          el('span', { className: 'mono tabular caption-strong' }, `${pct.toFixed(1)}% of ${formatBytes(limits.userLimit)}`),
+          el('span', { className: 'quota-used-big mono tabular' }, t('security.usedAmount', { used: formatBytes(limits.userUsed) })),
+          el('span', { className: 'mono tabular caption-strong' }, t('security.pctOfLimit', { pct: pct.toFixed(1), limit: formatBytes(limits.userLimit) })),
         ),
         el(
           'div',
@@ -2900,7 +3018,7 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
             style: { width: `${pct.toFixed(1)}%` },
           }),
         ),
-        el('p', { className: 'caption-muted mono tabular' }, `${formatBytes(limits.userRemaining)} available for new encrypted uploads`),
+        el('p', { className: 'caption-muted mono tabular' }, t('security.availableForUploads', { remaining: formatBytes(limits.userRemaining) })),
       ),
       el(
         'div',
@@ -2908,20 +3026,20 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
         el(
           'div',
           { className: 'limit-tile' },
-          el('span', { className: 'limit-tile-label' }, 'Max Single Asset'),
-          el('span', { className: 'limit-tile-value mono tabular' }, formatBytes(limits.maxSingle)),
+          el('span', { className: 'limit-tile-label' }, t('security.maxSingleAsset')),
+          el('span', { className: 'limit-tile-value mono tabular bidi-ltr' }, formatBytes(limits.maxSingle)),
         ),
         el(
           'div',
           { className: 'limit-tile' },
-          el('span', { className: 'limit-tile-label' }, 'Max Asset Group'),
-          el('span', { className: 'limit-tile-value mono tabular' }, formatBytes(limits.maxGroup)),
+          el('span', { className: 'limit-tile-label' }, t('security.maxAssetGroup')),
+          el('span', { className: 'limit-tile-value mono tabular bidi-ltr' }, formatBytes(limits.maxGroup)),
         ),
         el(
           'div',
           { className: 'limit-tile' },
-          el('span', { className: 'limit-tile-label' }, 'Default User Quota'),
-          el('span', { className: 'limit-tile-value mono tabular' }, formatBytes(state.config.default_user_quota_bytes)),
+          el('span', { className: 'limit-tile-label' }, t('security.defaultUserQuota')),
+          el('span', { className: 'limit-tile-value mono tabular bidi-ltr' }, formatBytes(state.config.default_user_quota_bytes)),
         ),
       ),
     );
@@ -2935,20 +3053,20 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
         el(
           'div',
           null,
-          el('h2', { id: 'posture-heading', className: 'section-title' }, 'Cryptographic & Runtime Posture'),
-          el('p', { className: 'section-sub' }, 'Live capabilities reported by the Difundi Rust server (/api/health).'),
+          el('h2', { id: 'posture-heading', className: 'section-title' }, t('security.postureTitle')),
+          el('p', { className: 'section-sub' }, t('security.postureSub')),
         ),
-        el('span', { className: 'badge badge-success' }, icon('checkCircle', { size: 14 }), `Status: ${state.health.status || 'ok'}`),
+        el('span', { className: 'badge badge-success' }, icon('checkCircle', { size: 14 }), t('security.statusBadge', { status: state.health.status || 'ok' })),
       ),
       el(
         'dl',
         { className: 'posture-grid' },
-        postureItem('Key Encapsulation (At-Rest)', state.health.pq_kem || 'ML-KEM-1024+X25519', 'Hybrid NIST FIPS 203 + X25519 + AES-256-GCM'),
-        postureItem('Audit Signatures', state.health.pq_sig || 'ML-DSA-65', 'NIST FIPS 204 hash-chained proofs'),
-        postureItem('Blob Storage Backend', state.health.blob_backend || 'local_fs', 'Zero-database plain-file encrypted persistence'),
-        postureItem('Email Delivery Adapter', state.health.email_provider || 'noop', 'Invites, receipts, expiry & security alerts'),
-        postureItem('Passphrase KDF', 'Argon2id v19', 'Constant-time verification; header-only transport'),
-        postureItem('Server Version', `v${state.health.version || '0.1.0'}`, 'Strict CSP · CSRF headers · Sliding-window rate limits'),
+        postureItem(t('security.postureKemLabel'), state.health.pq_kem || 'ML-KEM-1024+X25519', t('security.postureKemSub')),
+        postureItem(t('security.postureSigLabel'), state.health.pq_sig || 'ML-DSA-65', t('security.postureSigSub')),
+        postureItem(t('security.postureBlobLabel'), state.health.blob_backend || 'local_fs', t('security.postureBlobSub')),
+        postureItem(t('security.postureEmailLabel'), state.health.email_provider || 'noop', t('security.postureEmailSub')),
+        postureItem(t('security.postureKdfLabel'), t('security.postureKdfVal'), t('security.postureKdfSub')),
+        postureItem(t('security.postureServerLabel'), `v${state.health.version || '0.1.0'}`, t('security.postureServerSub')),
       ),
     );
 
@@ -2969,7 +3087,7 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
       'div',
       { className: 'posture-tile' },
       el('dt', { className: 'posture-label' }, label),
-      el('dd', { className: 'posture-value mono' }, value),
+      el('dd', { className: 'posture-value mono bidi-ltr' }, value),
       el('dd', { className: 'posture-sub' }, sub),
     );
   }
@@ -2978,7 +3096,7 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
     const emailInput = el('input', {
       id: 'admin-quota-email',
       type: 'email',
-      className: 'input',
+      className: 'input bidi-ltr',
       placeholder: 'vip@example.com',
       required: true,
     });
@@ -2993,7 +3111,7 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
     });
     const unitSelect = el(
       'select',
-      { id: 'admin-quota-unit', className: 'input select', 'aria-label': 'Quota unit' },
+      { id: 'admin-quota-unit', className: 'input select', 'aria-label': t('security.adminUnitAria') },
       el('option', { value: String(1024 * 1024) }, 'MiB'),
       el('option', { value: String(1024 * 1024 * 1024), selected: true }, 'GiB'),
     );
@@ -3008,43 +3126,43 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
           const num = Number.parseFloat(sizeInput.value);
           const mult = Number.parseInt(unitSelect.value, 10);
           if (!email) {
-            showToast('Enter a valid email address.', 'warning');
+            showToast(t('security.adminEmailInvalid'), 'warning');
             emailInput.focus();
             return;
           }
           if (!Number.isFinite(num) || num <= 0) {
-            showToast('Enter a positive quota size.', 'warning');
+            showToast(t('security.adminSizeInvalid'), 'warning');
             sizeInput.focus();
             return;
           }
           const bytes = Math.round(num * mult);
           try {
             await api.setAdminQuota(email, bytes);
-            showToast(`Updated quota for ${email} to ${formatBytes(bytes)}`, 'success');
+            showToast(t('security.adminUpdatedToast', { email, limit: formatBytes(bytes) }), 'success');
             emailInput.value = '';
             sizeInput.value = '';
             await loadSecurityExtras();
           } catch (err) {
-            showToast(err.message || 'Failed to set quota override', 'danger');
+            showToast(err.message || t('security.adminSetFailed'), 'danger');
           }
         },
       },
       el(
         'div',
         { className: 'field' },
-        el('label', { for: 'admin-quota-email', className: 'field-label' }, 'User Email'),
+        el('label', { for: 'admin-quota-email', className: 'field-label' }, t('security.adminEmailLabel')),
         emailInput,
       ),
       el(
         'div',
         { className: 'field' },
-        el('label', { for: 'admin-quota-size', className: 'field-label' }, 'New Quota Limit'),
+        el('label', { for: 'admin-quota-size', className: 'field-label' }, t('security.adminLimitLabel')),
         el('div', { className: 'input-group' }, sizeInput, unitSelect),
       ),
       el(
         'div',
         { className: 'field admin-quota-submit' },
-        el('button', { type: 'submit', className: 'btn btn-primary' }, icon('plus', { size: 16 }), 'Set Override'),
+        el('button', { type: 'submit', className: 'btn btn-primary' }, icon('plus', { size: 16 }), t('security.adminSetBtn')),
       ),
     );
 
@@ -3057,16 +3175,16 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
         el(
           'div',
           null,
-          el('h2', { id: 'admin-quotas-heading', className: 'section-title' }, 'Admin · Per-User Quota Overrides'),
-          el('p', { className: 'section-sub' }, 'Override the default storage quota for specific accounts (persisted in encrypted overrides.quotas.enc).'),
+          el('h2', { id: 'admin-quotas-heading', className: 'section-title' }, t('security.adminQuotasTitle')),
+          el('p', { className: 'section-sub' }, t('security.adminQuotasSub')),
         ),
-        el('span', { className: 'badge badge-pq' }, icon('shield', { size: 14 }), 'Admin Only'),
+        el('span', { className: 'badge badge-pq' }, icon('shield', { size: 14 }), t('common.adminOnly')),
       ),
       form,
       state.adminLoading
-        ? el('p', { className: 'caption-muted mt-4' }, 'Loading overrides…')
+        ? el('p', { className: 'caption-muted mt-4' }, t('security.adminLoading'))
         : state.adminOverrides.length === 0
-          ? el('p', { className: 'caption-muted mt-4' }, 'No custom per-user overrides configured.')
+          ? el('p', { className: 'caption-muted mt-4' }, t('security.adminEmpty'))
           : el(
               'div',
               { className: 'table-wrap mt-4' },
@@ -3076,7 +3194,7 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
                 el(
                   'thead',
                   null,
-                  el('tr', null, el('th', null, 'Email'), el('th', null, 'Quota Limit'), el('th', { className: 'col-actions' }, 'Actions')),
+                  el('tr', null, el('th', null, t('security.adminColEmail')), el('th', null, t('security.adminColLimit')), el('th', { className: 'col-actions' }, t('assets.colActions'))),
                 ),
                 el(
                   'tbody',
@@ -3085,11 +3203,11 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
                     el(
                       'tr',
                       null,
-                      el('td', { className: 'mono', dataset: { label: 'Email' } }, ov.email),
-                      el('td', { className: 'mono tabular', dataset: { label: 'Limit' } }, formatBytes(ov.limit_bytes)),
+                      el('td', { className: 'mono bidi-ltr', dataset: { label: t('security.adminColEmail') } }, ov.email),
+                      el('td', { className: 'td-size mono tabular bidi-ltr', dataset: { label: t('security.adminColLimitShort') } }, formatBytes(ov.limit_bytes)),
                       el(
                         'td',
-                        { className: 'col-actions', dataset: { label: 'Actions' } },
+                        { className: 'col-actions', dataset: { label: t('assets.colActions') } },
                         el(
                           'button',
                           {
@@ -3098,15 +3216,15 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
                             onClick: async () => {
                               try {
                                 await api.deleteAdminQuota(ov.email);
-                                showToast(`Removed quota override for ${ov.email}`, 'success');
+                                showToast(t('security.adminRemovedToast', { email: ov.email }), 'success');
                                 await loadSecurityExtras();
                               } catch (err) {
-                                showToast(err.message || 'Failed to remove override', 'danger');
+                                showToast(err.message || t('security.adminRemoveFailed'), 'danger');
                               }
                             },
                           },
                           icon('trash', { size: 14 }),
-                          'Remove',
+                          t('common.remove'),
                         ),
                       ),
                     ),
@@ -3127,8 +3245,8 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
         el(
           'div',
           null,
-          el('h2', { id: 'outbox-heading', className: 'section-title' }, 'Email Outbox Preview (File Capture Mode)'),
-          el('p', { className: 'section-sub' }, 'Inspect encrypted outgoing invites, download receipts, expiry alerts, and security notifications.'),
+          el('h2', { id: 'outbox-heading', className: 'section-title' }, t('security.outboxTitle')),
+          el('p', { className: 'section-sub' }, t('security.outboxSub')),
         ),
         el(
           'div',
@@ -3141,7 +3259,7 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
               onClick: () => loadSecurityExtras(),
             },
             icon('refresh', { size: 15 }),
-            'Refresh',
+            t('common.refresh'),
           ),
           el(
             'button',
@@ -3153,22 +3271,22 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
                 try {
                   await api.clearDevEmails();
                   state.devEmails = [];
-                  showToast('Cleared captured email outbox', 'info');
+                  showToast(t('security.outboxClearedToast'), 'info');
                   render();
                 } catch (err) {
-                  showToast(err.message || 'Failed to clear outbox', 'danger');
+                  showToast(err.message || t('security.outboxClearFailed'), 'danger');
                 }
               },
             },
             icon('trash', { size: 15 }),
-            'Clear Outbox',
+            t('security.outboxClearBtn'),
           ),
         ),
       ),
       state.devEmailsLoading
-        ? el('p', { className: 'caption-muted' }, 'Loading captured emails…')
+        ? el('p', { className: 'caption-muted' }, t('security.outboxLoading'))
         : state.devEmails.length === 0
-          ? el('div', { className: 'empty-state compact' }, el('p', { className: 'text-muted' }, 'No emails captured yet. Trigger a share invite or download receipt to inspect notifications here.'))
+          ? el('div', { className: 'empty-state compact' }, el('p', { className: 'text-muted' }, t('security.outboxEmpty')))
           : el(
               'div',
               { className: 'outbox-list' },
@@ -3195,8 +3313,8 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
                     el(
                       'span',
                       { className: 'outbox-summary' },
-                      el('strong', { className: 'truncate' }, mail.subject || '(No subject)'),
-                      el('span', { className: 'caption-muted mono truncate' }, `To: ${toVal}`),
+                      el('strong', { className: 'truncate' }, mail.subject || t('security.outboxNoSubject')),
+                      el('span', { className: 'caption-muted mono truncate bidi-ltr' }, t('security.outboxToPrefix', { to: toVal })),
                     ),
                     ts ? el('span', { className: 'caption-muted mono tabular' }, formatDateTimeShort(ts)) : null,
                     icon('chevronDown', { size: 16 }),
@@ -3205,7 +3323,7 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
                     ? el(
                         'div',
                         { className: 'outbox-body' },
-                        el('pre', { className: 'outbox-text mono' }, textBody || '(Empty text body)'),
+                        el('pre', { className: 'outbox-text mono' }, textBody || t('security.outboxEmptyBody')),
                       )
                     : null,
                 );
@@ -3220,23 +3338,12 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
 
   function renderPageHeader() {
     const meta = {
-      assets: {
-        title: 'Assets & Groups',
-        sub: 'Encrypt, organize, and bundle files with ML-KEM-1024 + X25519 + AES-256-GCM.',
-      },
-      shares: {
-        title: 'Managed Shares',
-        sub: 'Capability-token share links with deterministic expiration, access control, and instant revocation.',
-      },
-      audit: {
-        title: 'Audit Log',
-        sub: 'SHA-256 hash-chained, ML-DSA-65 signed ledger with offline cryptographic proof exports.',
-      },
-      security: {
-        title: 'Quota & Security',
-        sub: 'Storage quota posture, post-quantum runtime parameters, and administrative controls.',
-      },
-    }[state.tab] || { title: 'Difundi Vault', sub: '' };
+      assets: { title: t('dash.header.assetsTitle'), sub: t('dash.header.assetsSub') },
+      shares: { title: t('dash.header.sharesTitle'), sub: t('dash.header.sharesSub') },
+      audit: { title: t('dash.header.auditTitle'), sub: t('dash.header.auditSub') },
+      privacy: { title: t('dash.header.privacyTitle'), sub: t('dash.header.privacySub') },
+      security: { title: t('dash.header.securityTitle'), sub: t('dash.header.securitySub') },
+    }[state.tab] || { title: t('common.brandName'), sub: '' };
 
     return el(
       'div',
@@ -3247,6 +3354,7 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
   }
 
   function render() {
+    if (unmounted) return;
     clearAllCountdowns();
     clear(root);
 
@@ -3254,6 +3362,7 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
     if (state.tab === 'assets') panel = renderAssetsView();
     else if (state.tab === 'shares') panel = renderSharesView();
     else if (state.tab === 'audit') panel = renderAuditView();
+    else if (state.tab === 'privacy') panel = renderPrivacyView();
     else panel = renderSecurityView();
 
     root.appendChild(renderTopBar());
@@ -3264,22 +3373,23 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
         { id: 'main-content', tabindex: '-1', className: 'workspace-main' },
         renderPageHeader(),
         renderKpiBar(),
-        el('div', { role: 'tabpanel', 'aria-labelledby': `tab-${state.tab}`, className: 'tab-panel' }, panel),
-      ),
-    );
-    root.appendChild(
-      el(
-        'footer',
-        { className: 'workspace-footer' },
         el(
           'div',
-          { className: 'workspace-footer-inner' },
-          el('span', null, `Difundi v${state.health.version || '0.1.0'} · Zero-Database Encrypted Vault`),
-          el('span', { className: 'mono' }, `${state.health.pq_kem || 'ML-KEM-1024+X25519'} · ${state.health.pq_sig || 'ML-DSA-65'}`),
+          {
+            id: `panel-${state.tab}`,
+            role: 'tabpanel',
+            'aria-labelledby': `tab-${state.tab}`,
+            className: 'tab-panel',
+          },
+          panel,
         ),
       ),
     );
+    root.appendChild(renderComplianceFooter({ health: state.health, variant: 'workspace' }));
   }
+
+  unsubscribers.push(onLocaleChange(() => render()));
+  unsubscribers.push(onComplianceChange(() => render()));
 
   await refreshCoreData();
 }

@@ -18,6 +18,7 @@ PROOFS=(
     "${SCRIPT_DIR}/expiration_and_access.rs"
     "${SCRIPT_DIR}/quota_enforcement.rs"
     "${SCRIPT_DIR}/audit_chain.rs"
+    "${SCRIPT_DIR}/compliance_and_consent.rs"
 )
 
 for proof_file in "${PROOFS[@]}"; do

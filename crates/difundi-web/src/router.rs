@@ -1,10 +1,10 @@
 use axum::Router;
 use axum::extract::DefaultBodyLimit;
 use axum::middleware;
-use axum::routing::{delete, get, post, put};
+use axum::routing::{delete, get, patch, post, put};
 use tower_http::services::{ServeDir, ServeFile};
 
-use crate::handlers::{assets, audit, auth, dev, portal, quotas, shares, system};
+use crate::handlers::{assets, audit, auth, compliance, dev, portal, quotas, shares, system};
 use crate::middleware::{
     csrf_protection, rate_limit, request_id_and_tracing, security_headers,
 };
@@ -88,6 +88,30 @@ pub fn build_router(state: AppState) -> Router {
             "/api/admin/quotas/{email}",
             put(quotas::set_admin_quota).delete(quotas::delete_admin_quota),
         )
+        // Compliance, CMP, Legal Notices, Abuse Reports & DSAR Privacy Rights
+        .route(
+            "/api/compliance/config",
+            get(compliance::get_compliance_config),
+        )
+        .route(
+            "/api/compliance/consent",
+            get(compliance::get_consent_state).post(compliance::record_consent),
+        )
+        .route(
+            "/api/compliance/consent/withdraw",
+            post(compliance::withdraw_consent),
+        )
+        .route(
+            "/api/compliance/legal/{doc}",
+            get(compliance::get_legal_document),
+        )
+        .route(
+            "/api/compliance/abuse-reports",
+            post(compliance::submit_abuse_report),
+        )
+        .route("/api/privacy/export", get(compliance::export_personal_data))
+        .route("/api/privacy/profile", patch(compliance::rectify_profile))
+        .route("/api/privacy/erasure", post(compliance::execute_erasure))
         // Frontend index & Share Download Portal HTML
         .route("/", get(system::serve_index))
         .route("/s/{share_token}", get(system::serve_share_portal))
