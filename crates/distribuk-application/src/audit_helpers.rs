@@ -1,8 +1,8 @@
 use chrono::{DateTime, Utc};
 use distribuk_domain::{
-    AuditEntry, CanonicalAuditPayload, CanonicalAuditProofBundlePayload,
-    CanonicalPersonalDataExportPayload, PersonalDataExportArchive, Sha256Hex,
-    SignedAuditProofBundle,
+    AuditEntry, CanonicalAuditCheckpointPayload, CanonicalAuditPayload,
+    CanonicalAuditProofBundlePayload, CanonicalPersonalDataExportPayload,
+    PersonalDataExportArchive, Sha256Hex, SignedAuditProofBundle,
 };
 
 use crate::error::{AppResult, ApplicationError};
@@ -13,6 +13,12 @@ pub const AUDIT_HASH_DOMAIN_PREFIX: &[u8] = b"distribuk-audit-v1|";
 
 /// Domain separation prefix for canonical audit proof bundle SHA-256 hashing.
 pub const AUDIT_BUNDLE_DOMAIN_PREFIX: &[u8] = b"distribuk-audit-bundle-v1|";
+
+/// Domain separation prefix for canonical audit segment checkpoint SHA-256 hashing.
+pub const AUDIT_CHECKPOINT_DOMAIN_PREFIX: &[u8] = b"distribuk-audit-checkpoint-v1|";
+
+/// Domain separation prefix for deterministic ordered segment entry-hash commitment.
+pub const AUDIT_SEGMENT_ENTRIES_DOMAIN_PREFIX: &[u8] = b"distribuk-audit-segment-entries-v1|";
 
 /// Domain separation prefix for canonical DSAR personal data export SHA-256 hashing.
 pub const DSAR_EXPORT_DOMAIN_PREFIX: &[u8] = b"distribuk-dsar-export-v1|";
@@ -79,6 +85,41 @@ pub fn compute_audit_entry_hash(
     Ok((raw, hex))
 }
 
+/// Computes a domain-separated SHA-256 digest committing to the ordered `entry_hash` sequence
+/// of all entries in a sealed audit segment.
+pub fn compute_segment_entries_digest(
+    crypto: &dyn CryptoPort,
+    entries: &[AuditEntry],
+) -> Sha256Hex {
+    let capacity = AUDIT_SEGMENT_ENTRIES_DOMAIN_PREFIX.len() + entries.len() * 65;
+    let mut preimage = Vec::with_capacity(capacity);
+    preimage.extend_from_slice(AUDIT_SEGMENT_ENTRIES_DOMAIN_PREFIX);
+    for (idx, entry) in entries.iter().enumerate() {
+        if idx > 0 {
+            preimage.push(b'|');
+        }
+        preimage.extend_from_slice(entry.entry_hash.as_str().as_bytes());
+    }
+    crypto.sha256_hex(&preimage)
+}
+
+/// Computes `SHA-256(b"distribuk-audit-checkpoint-v1|" || canonical_json(payload))` as both
+/// raw 32 bytes (signed with ML-DSA-65) and 64-char lowercase hex.
+pub fn compute_audit_checkpoint_hash(
+    crypto: &dyn CryptoPort,
+    payload: &CanonicalAuditCheckpointPayload,
+) -> AppResult<([u8; 32], Sha256Hex)> {
+    let json_bytes = serde_json::to_vec(payload).map_err(|e| {
+        ApplicationError::Internal(format!("serialize canonical audit checkpoint payload: {e}"))
+    })?;
+    let mut preimage = Vec::with_capacity(AUDIT_CHECKPOINT_DOMAIN_PREFIX.len() + json_bytes.len());
+    preimage.extend_from_slice(AUDIT_CHECKPOINT_DOMAIN_PREFIX);
+    preimage.extend_from_slice(&json_bytes);
+    let raw = crypto.sha256_bytes(&preimage);
+    let hex = crypto.sha256_hex(&preimage);
+    Ok((raw, hex))
+}
+
 /// Computes `SHA-256(b"distribuk-audit-bundle-v1|" || canonical_json(payload))` raw 32 bytes.
 pub fn compute_proof_bundle_digest(
     crypto: &dyn CryptoPort,
@@ -92,7 +133,17 @@ pub fn compute_proof_bundle_digest(
     Ok(crypto.sha256_bytes(&preimage))
 }
 
-/// Builds and signs a `SignedAuditProofBundle` using `CryptoPort::sign_pq`.
+#[derive(serde::Serialize)]
+struct CanonicalAuditProofBundlePayloadRef<'a> {
+    exported_at: DateTime<Utc>,
+    signer_key_id: &'a str,
+    ml_dsa_65_public_key_b64: &'a str,
+    chain_verified: bool,
+    total_entries: u64,
+    entries: &'a [AuditEntry],
+}
+
+/// Builds and signs a `SignedAuditProofBundle` using `CryptoPort::sign_pq` without cloning `entries`.
 pub fn build_signed_proof_bundle(
     crypto: &dyn CryptoPort,
     exported_at: DateTime<Utc>,
@@ -103,16 +154,21 @@ pub fn build_signed_proof_bundle(
     let ml_dsa_65_public_key_b64 = crypto.signing_public_key_b64();
     let total_entries = entries.len() as u64;
 
-    let payload = CanonicalAuditProofBundlePayload {
+    let payload_ref = CanonicalAuditProofBundlePayloadRef {
         exported_at,
-        signer_key_id: signer_key_id.clone(),
-        ml_dsa_65_public_key_b64: ml_dsa_65_public_key_b64.clone(),
+        signer_key_id: &signer_key_id,
+        ml_dsa_65_public_key_b64: &ml_dsa_65_public_key_b64,
         chain_verified,
         total_entries,
-        entries: entries.clone(),
+        entries: &entries,
     };
 
-    let digest = compute_proof_bundle_digest(crypto, &payload)?;
+    let json_bytes = serde_json::to_vec(&payload_ref)
+        .map_err(|e| ApplicationError::Internal(format!("serialize audit proof bundle: {e}")))?;
+    let mut preimage = Vec::with_capacity(AUDIT_BUNDLE_DOMAIN_PREFIX.len() + json_bytes.len());
+    preimage.extend_from_slice(AUDIT_BUNDLE_DOMAIN_PREFIX);
+    preimage.extend_from_slice(&json_bytes);
+    let digest = crypto.sha256_bytes(&preimage);
     let sig = crypto.sign_pq(&digest)?;
 
     Ok(SignedAuditProofBundle {
@@ -170,19 +226,19 @@ pub fn verify_signed_proof_bundle(
         return Ok(false);
     }
 
-    let is_contiguous_from_genesis = !bundle.entries.is_empty()
-        && bundle
-            .entries
-            .iter()
-            .enumerate()
-            .all(|(i, e)| e.sequence == (i as u64) + 1);
-    let mut expected_prev = distribuk_domain::Sha256Hex::zero();
+    let mut prev_seq_and_hash: Option<(u64, Sha256Hex)> = None;
 
     for entry in &bundle.entries {
         if entry.signer_key_id != bundle.signer_key_id {
             return Ok(false);
         }
-        if is_contiguous_from_genesis && entry.prev_hash != expected_prev {
+        if entry.sequence == 1 && entry.prev_hash != distribuk_domain::Sha256Hex::zero() {
+            return Ok(false);
+        }
+        if let Some((prev_seq, ref prev_hash)) = prev_seq_and_hash
+            && prev_seq.checked_add(1) == Some(entry.sequence)
+            && &entry.prev_hash != prev_hash
+        {
             return Ok(false);
         }
         let (hash_bytes, recomputed_hex) =
@@ -203,7 +259,7 @@ pub fn verify_signed_proof_bundle(
         if !crypto.verify_pq(&hash_bytes, &entry_sig, &pubkey_bytes)? {
             return Ok(false);
         }
-        expected_prev = entry.entry_hash.clone();
+        prev_seq_and_hash = Some((entry.sequence, entry.entry_hash.clone()));
     }
 
     Ok(true)

@@ -7,7 +7,7 @@ pub mod quota;
 pub mod share;
 
 pub use asset::AssetService;
-pub use audit::AuditService;
+pub use audit::{AuditArchivePolicy, AuditService};
 pub use auth::{AuthService, AuthServiceConfig};
 pub use compliance::{ComplianceService, ComplianceServiceConfig};
 pub use download::DownloadService;

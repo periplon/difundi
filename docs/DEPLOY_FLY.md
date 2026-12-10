@@ -131,7 +131,17 @@ Default is `DISTRIBUK_EMAIL_PROVIDER=noop` (zero email credentials needed to tes
 
 > **Post-Quantum End-to-End Storage Privacy**: Even when using S3 blob storage, Distribuk encrypts every asset blob **client-side inside `distribuk-server`** using hybrid **ML-KEM-1024 + X25519 + AES-256-GCM (`PqEnvelopeV1`, `DSTB`)** *before* issuing `PUT` to S3. Your S3 provider only ever receives authenticated post-quantum ciphertext.
 
-> **Important Architecture Invariant**: Even with `DISTRIBUK_BLOB_BACKEND=s3`, the encrypted Fly Volume at `/data` still stores PQ-encrypted entity metadata, master keys (`keys/master.key.json`), and the ML-DSA-65 signed hash-chained audit log. **Always keep `--ha=false` (1 Machine)** and keep `[mounts]` attached to `/data`.
+> **Important Architecture Invariant**: Even with `DISTRIBUK_BLOB_BACKEND=s3`, the encrypted Fly Volume at `/data` still stores PQ-encrypted entity metadata, master keys (`keys/master.key.json`), and the hot ML-DSA-65 signed hash-chained audit log. **Always keep `--ha=false` (1 Machine)** and keep `[mounts]` attached to `/data`.
+
+### Segmented Hot/Cold Audit Log Archival (Bound `/data` to 7 or 30 Days)
+
+To keep `/data` disk usage permanently bounded even under high traffic, enable **hot/cold segmented audit archival**:
+
+- Set `DISTRIBUK_AUDIT_LOCAL_RETENTION_DAYS=7` (1 week) or `30` (1 month). Optional tuning variables: `DISTRIBUK_AUDIT_ARCHIVE_MIN_ENTRIES` (default `1`), `DISTRIBUK_AUDIT_ARCHIVE_MAX_ENTRIES` (default `4000`, auto-bisected under 32 MiB), `DISTRIBUK_AUDIT_ARCHIVE_PREFIX` (defaults to `DISTRIBUK_S3_PREFIX`), and `DISTRIBUK_AUDIT_S3_CONSISTENT` (auto-`true` for Tigris/custom endpoints).
+- The background reaper seals contiguous entries older than the retention window into immutable `PqEnvelopeV1`-encrypted S3/Tigris segments (`<prefix>/audit/segments/{from:012}-{to:012}.segment.enc`), uploads them atomically using `If-None-Match: *` + `X-Tigris-Consistent: true`, verifies with `HEAD`, writes a hash-chained ML-DSA-65 signed checkpoint (`audit/checkpoints.audit.enc`), and only then prunes the archived local entry files from `/data/audit/entries/`.
+- **Fast vs. Deep Verification**: `GET /api/audit/verify` (default) verifies the signed checkpoint chain + hot local suffix in milliseconds with zero S3 GETs. `GET /api/audit/verify?deep=true` (**admin-only**) cross-checks `ListObjectsV2` for local rollback detection, downloads every archived segment from S3, checks ciphertext SHA-256 + `PqEnvelopeV1` decryption, and verifies every entry `1..=N` end-to-end.
+- **GDPR Art. 17 & WORM Object Lock Isolation**: Never enable bucket-wide default Object Lock on the same bucket used for user `blobs/` (GDPR erasure, Burn-After-Read, and expiry reaping require deleting user blobs). Either attach a dedicated audit bucket via `DISTRIBUK_AUDIT_S3_*` with Object Lock enabled (`DISTRIBUK_AUDIT_S3_OBJECT_LOCK_MODE=GOVERNANCE|COMPLIANCE`, `DISTRIBUK_AUDIT_S3_OBJECT_LOCK_DAYS=365`) or share your Tigris bucket without bucket-wide lock.
+- **Least-Privilege Audit IAM**: For a dedicated audit prefix/bucket, grant only `s3:PutObject`, `s3:GetObject`, `s3:ListBucket` (plus `s3:PutObjectRetention` if using Object Lock) — **`s3:DeleteObject` is never needed for `audit/segments/*`**.
 
 ### Mode A — Fly.io Tigris (Recommended Native S3 on Fly.io)
 
@@ -150,7 +160,7 @@ With `scripts/fly-deploy.sh`, Tigris provisioning is fully automated:
 What happens under the hood:
 1. If no Tigris bucket is attached yet, the script runs `fly storage create --app my-distribuk-app --yes` (with stdout suppressed so credentials are never printed to CI logs).
 2. Fly automatically injects `BUCKET_NAME`, `AWS_ENDPOINT_URL_S3`, `AWS_REGION`, `AWS_ACCESS_KEY_ID`, and `AWS_SECRET_ACCESS_KEY` into your app's Fly secrets.
-3. `distribuk-server` automatically detects these standard Tigris/AWS env variables as fallbacks when `DISTRIBUK_BLOB_BACKEND=s3` and `DISTRIBUK_S3_*` are not explicitly set.
+3. `distribuk-server` automatically detects these standard Tigris/AWS env variables as fallbacks for both `DISTRIBUK_BLOB_BACKEND=s3` and S3 audit log archival (even when `DISTRIBUK_BLOB_BACKEND=local_fs`) whenever explicit `DISTRIBUK_S3_*` / `DISTRIBUK_AUDIT_S3_*` overrides are not set.
 
 ### Mode B — External AWS S3, Cloudflare R2, or MinIO
 
@@ -196,7 +206,7 @@ export DISTRIBUK_S3_SECRET_ACCESS_KEY="..."
 
 #### Least-Privilege AWS IAM Policy (Scoped to `distribuk/*`)
 
-Distribuk's SigV4 S3 adapter (`crates/distribuk-storage`) performs only `PUT`, `GET`, `HEAD`, and `DELETE` object requests under your configured prefix. Attach this minimal IAM policy to a dedicated IAM user/role:
+Distribuk's SigV4 S3 adapter (`crates/distribuk-storage`) performs `PUT`, `GET`, `HEAD`, `DELETE` (for user blobs), and `ListObjectsV2` (for audit archival deep verification) under your configured prefix. Attach this minimal IAM policy to a dedicated IAM user/role:
 
 ```json
 {

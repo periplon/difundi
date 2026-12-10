@@ -2,7 +2,9 @@ use axum::Json;
 use axum::extract::{Query, State};
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use distribuk_domain::{AuditEventType, AuditPage, AuditQueryFilter, AuditVerificationReport};
+use distribuk_domain::{
+    AuditEventType, AuditPage, AuditQueryFilter, AuditVerificationDepth, AuditVerificationReport,
+};
 use serde::Deserialize;
 
 use crate::error::ApiError;
@@ -15,6 +17,12 @@ pub struct AuditListQuery {
     pub offset: Option<usize>,
     pub event_type: Option<AuditEventType>,
     pub target_id: Option<String>,
+    pub include_archived: Option<bool>,
+}
+
+#[derive(Deserialize, Default)]
+pub struct AuditVerifyQuery {
+    pub deep: Option<bool>,
 }
 
 #[derive(Deserialize, Default)]
@@ -22,6 +30,7 @@ pub struct AuditExportQuery {
     pub format: Option<String>,
     pub event_type: Option<AuditEventType>,
     pub target_id: Option<String>,
+    pub include_archived: Option<bool>,
 }
 
 /// `GET /api/audit`
@@ -37,6 +46,7 @@ pub async fn list_audit(
         target_id: query.target_id.filter(|s| !s.trim().is_empty()),
         scope_user_id: None,
         scoped_target_ids: None,
+        include_archived: query.include_archived.unwrap_or(false),
     };
     let page = state
         .audit
@@ -45,20 +55,26 @@ pub async fn list_audit(
     Ok(Json(page))
 }
 
-/// `GET /api/audit/verify`
+/// `GET /api/audit/verify?deep=true|false`
 pub async fn verify_audit(
     State(state): State<AppState>,
     auth: RequireAuth,
     ClientIp(ip): ClientIp,
+    Query(query): Query<AuditVerifyQuery>,
 ) -> Result<Json<AuditVerificationReport>, ApiError> {
+    let depth = if query.deep.unwrap_or(false) {
+        AuditVerificationDepth::Deep
+    } else {
+        AuditVerificationDepth::Fast
+    };
     let report = state
         .audit
-        .verify_audit_log(&auth.principal(), Some(&ip))
+        .verify_audit_log_with_depth(&auth.principal(), depth, Some(&ip))
         .await?;
     Ok(Json(report))
 }
 
-/// `GET /api/audit/export?format=json|csv`
+/// `GET /api/audit/export?format=json|csv&include_archived=true|false`
 pub async fn export_audit(
     State(state): State<AppState>,
     auth: RequireAuth,
@@ -79,6 +95,9 @@ pub async fn export_audit(
         target_id: query.target_id.filter(|s| !s.trim().is_empty()),
         scope_user_id: None,
         scoped_target_ids: None,
+        // Compliance proof/CSV exports include archived segments by default so exported ledgers
+        // are complete unless the caller explicitly requests hot-only (`?include_archived=false`).
+        include_archived: query.include_archived.unwrap_or(true),
     };
 
     match format.as_str() {

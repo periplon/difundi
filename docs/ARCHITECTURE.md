@@ -125,7 +125,7 @@ flowchart TD
 | | `tracing`, `tracing-subscriber` | `0.1`, `0.3` | Structured JSON/pretty observability |
 
 > **Why lightweight AWS SigV4 over `reqwest` instead of `aws-sdk-s3`?**
-> `S3BlobStorage` requires exactly four S3 object operations (`PUT`, `GET`, `DELETE`, `HEAD`). Implementing standard `AWS4-HMAC-SHA256` request signing directly over `reqwest` + `hmac` + `sha2` compiles in <3 seconds, eliminates >120 transitive Smithy crates, works identically with AWS S3, MinIO, Cloudflare R2, DigitalOcean Spaces, and local mock S3 servers in E2E tests, and keeps binary size small.
+> `S3BlobStorage` requires five S3 operations (`PUT` with optional `If-None-Match: *` / Object Lock / `Content-MD5`, `GET`, `DELETE`, `HEAD`, and `ListObjectsV2`). Implementing standard `AWS4-HMAC-SHA256` request signing directly over `reqwest` + `hmac` + `sha2` compiles in <3 seconds, eliminates >120 transitive Smithy crates, works identically with AWS S3, Fly.io Tigris (`X-Tigris-Consistent: true`), MinIO, Cloudflare R2, DigitalOcean Spaces, and local mock S3 servers in E2E tests, and keeps binary size small.
 
 ---
 
@@ -615,7 +615,8 @@ Every data file is a `PqEnvelopeV1`-encrypted plain file. **Zero database files 
 │   └── master.key.json                    # mode 0600 (ML-KEM-1024 + X25519 + ML-DSA-65 + ip_salt)
 ├── locks/                                 # Advisory fs2 lock files (empty 0-byte sentinel files)
 │   ├── metadata.lock                      # Global index/cross-entity lock (when needed)
-│   ├── audit.lock                         # Exclusive append lock for audit log
+│   ├── audit.lock                         # Exclusive append / checkpoint commit lock for audit log (NEVER held across S3 I/O)
+│   ├── audit_archive.lock                 # Archiver-only lock serializing background S3 segment sealing without blocking appends
 │   ├── quotas.lock                        # Exclusive lock for quota overrides
 │   ├── user_quota_{user_id}.lock          # Per-user upload/delete quota lock
 │   └── share_{share_id}.lock              # Per-share atomic counter/revocation lock
@@ -635,8 +636,10 @@ Every data file is a `PqEnvelopeV1`-encrypted plain file. **Zero database files 
 │   └── overrides.quotas.enc               # PQ-encrypted JSON BTreeMap<Email, u64>
 ├── audit/
 │   ├── head.audit.enc                     # PQ-encrypted JSON { last_sequence: u64, last_hash: Sha256Hex }
+│   ├── checkpoints.audit.enc              # Optional PQ-encrypted ML-DSA-65 signed cold S3 segment checkpoints
+│   ├── pending_archive.audit.enc          # Transient PQ-encrypted crash-recovery intent during S3 upload (deleted after commit)
 │   └── entries/
-│       ├── 000000000001.audit.enc         # PQ-encrypted JSON AuditEntry (zero-padded 12-digit sequence)
+│       ├── 000000000001.audit.enc         # PQ-encrypted JSON AuditEntry (zero-padded 12-digit sequence; pruned after S3 archival)
 │       ├── 000000000002.audit.enc
 │       └── ...
 ├── blobs/                                 # Used only when blob_storage.backend == "local_fs"
@@ -871,9 +874,9 @@ Every non-2xx API error returns `application/json`:
 
 | Method & Path | Auth | Request & Response |
 |---|---|---|
-| `GET /api/audit` | Session | Query `?limit=50&offset=0&event_type=...&target_id=...`. Owners see entries related to their actions/assets/shares; admins see all. Returns `200 OK` `{ "entries": [AuditEntryDto], "total": 123, "signer_key_id": "..." }`. |
-| `GET /api/audit/verify` | Session | Re-reads encrypted audit log, verifies every sequence number, SHA-256 hash chain, and ML-DSA-65 signature. Returns `200 OK` `{ "valid": true, "entries_verified": 123, "signer_key_id": "...", "ml_dsa_65_public_key_b64": "...", "first_sequence": 1, "last_sequence": 123, "errors": [] }`. |
-| `GET /api/audit/export` | Session | Query `?format=json|csv` (+ optional filters). `json` returns signed `SignedAuditProofBundle` (`Content-Disposition: attachment; filename="distribuk-audit-proof.json"`); `csv` returns RFC 4180 CSV (`Content-Disposition: attachment; filename="distribuk-audit.csv"`). |
+| `GET /api/audit` | Session | Query `?limit=50&offset=0&event_type=...&target_id=...&include_archived=false`. Owners see entries related to their actions/assets/shares; admins see all. Default `include_archived=false` reads local hot entries with zero S3 GETs and reports `archived_total`. |
+| `GET /api/audit/verify` | Session | Query `?deep=false\|true`. Default `deep=false` verifies all signed checkpoints + hot local suffix with zero S3 GETs; `deep=true` fetches & decrypts every archived S3 segment and verifies every entry `1..=N` end-to-end. |
+| `GET /api/audit/export` | Session | Query `?format=json\|csv&include_archived=true\|false` (+ optional filters; defaults `include_archived=true`). `json` returns signed `SignedAuditProofBundle` (`Content-Disposition: attachment; filename="distribuk-audit-proof.json"`); `csv` returns RFC 4180 CSV (`Content-Disposition: attachment; filename="distribuk-audit.csv"`). |
 
 #### Quotas & Admin Overrides
 
@@ -922,6 +925,24 @@ force_path_style = false                    # DISTRIBUK_S3_FORCE_PATH_STYLE
 access_key_id = ""                          # DISTRIBUK_S3_ACCESS_KEY_ID
 secret_access_key = ""                      # DISTRIBUK_S3_SECRET_ACCESS_KEY
 session_token = ""                          # DISTRIBUK_S3_SESSION_TOKEN
+
+[storage.audit_archive]
+local_retention_days = 0                    # DISTRIBUK_AUDIT_LOCAL_RETENTION_DAYS (0 = disabled; e.g. 7 or 30)
+# local_retention_secs = 0                  # DISTRIBUK_AUDIT_LOCAL_RETENTION_SECS (optional seconds override)
+min_entries = 1                             # DISTRIBUK_AUDIT_ARCHIVE_MIN_ENTRIES
+max_entries_per_segment = 4000              # DISTRIBUK_AUDIT_ARCHIVE_MAX_ENTRIES
+prefix = ""                                 # DISTRIBUK_AUDIT_ARCHIVE_PREFIX (empty inherits [storage.s3].prefix)
+# s3_consistent = true                      # DISTRIBUK_AUDIT_S3_CONSISTENT (X-Tigris-Consistent: true)
+# object_lock_mode = "GOVERNANCE"           # DISTRIBUK_AUDIT_S3_OBJECT_LOCK_MODE ("GOVERNANCE"|"COMPLIANCE")
+# object_lock_days = 365                    # DISTRIBUK_AUDIT_S3_OBJECT_LOCK_DAYS (1..=36500)
+
+[storage.audit_archive.s3]                  # Optional dedicated WORM S3 target (unset fields fall back to [storage.s3])
+bucket = ""                                 # DISTRIBUK_AUDIT_S3_BUCKET
+region = ""                                 # DISTRIBUK_AUDIT_S3_REGION
+endpoint_url = ""                           # DISTRIBUK_AUDIT_S3_ENDPOINT_URL
+access_key_id = ""                          # DISTRIBUK_AUDIT_S3_ACCESS_KEY_ID
+secret_access_key = ""                      # DISTRIBUK_AUDIT_S3_SECRET_ACCESS_KEY
+session_token = ""                          # DISTRIBUK_AUDIT_S3_SESSION_TOKEN
 
 [auth]
 session_ttl_secs = 86400                    # DISTRIBUK_SESSION_TTL_SECS
@@ -984,6 +1005,7 @@ passphrase_failures_per_15m = 10            # DISTRIBUK_RATE_LIMIT_PASSPHRASE_FA
 7. Spawn background Tokio reaper task (interval `reaper_interval_secs`) that:
    - Purges expired `sessions/*.session.enc` and `oauth_states/*.oauth.enc`.
    - Scans shares for newly expired (`ExpiredByTime` / `ExpiredByInactivity`) shares where `expiry_notified_at.is_none()`, appends `ShareExpired` audit entry, dispatches `ShareExpiredAlert` email, and atomically records `expiry_notified_at`.
+   - When `[storage.audit_archive]` is enabled, seals expired hot audit entries into immutable PQ-encrypted S3/Tigris segments (`If-None-Match: *` + `HEAD` verification), commits ML-DSA-65 signed `audit/checkpoints.audit.enc`, and prunes the archived local `.audit.enc` files.
 8. Bind Axum HTTP listener (`distribuk-web`) with graceful shutdown on `SIGINT`/`SIGTERM`.
 
 ---

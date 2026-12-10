@@ -4,12 +4,14 @@ use std::fmt;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use distribuk_application::ObjectLockMode;
 use distribuk_auth::{
     DEFAULT_GOOGLE_AUTH_URL, DEFAULT_GOOGLE_TOKEN_URL, DEFAULT_GOOGLE_USERINFO_URL,
 };
 use distribuk_domain::{
-    ComplianceJurisdiction, DEFAULT_MAX_GROUP_BYTES, DEFAULT_MAX_SINGLE_ASSET_BYTES,
-    DEFAULT_USER_QUOTA_BYTES, DataControllerInfo, Locale, QuotaConfig,
+    ComplianceJurisdiction, DEFAULT_MAX_AUDIT_ENTRIES_PER_SEGMENT, DEFAULT_MAX_GROUP_BYTES,
+    DEFAULT_MAX_SINGLE_ASSET_BYTES, DEFAULT_USER_QUOTA_BYTES, DataControllerInfo, Locale,
+    QuotaConfig,
 };
 
 const DEFAULT_PUBLIC_BASE_URL: &str = "http://localhost:8080";
@@ -75,6 +77,7 @@ pub struct StorageConfig {
     pub data_dir: PathBuf,
     pub blob_backend: String,
     pub s3: S3StorageConfig,
+    pub audit_archive: AuditArchiveConfig,
 }
 
 impl Default for StorageConfig {
@@ -83,7 +86,393 @@ impl Default for StorageConfig {
             data_dir: PathBuf::from("./data"),
             blob_backend: "local_fs".into(),
             s3: S3StorageConfig::default(),
+            audit_archive: AuditArchiveConfig::default(),
         }
+    }
+}
+
+/// Optional hot/cold S3/Tigris segmented audit log archival settings.
+///
+/// When `local_retention_days == 0` (and `local_retention_secs` is unset or `0`), archival is
+/// disabled and all audit entries remain on local disk (100% backward-compatible default).
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default)]
+pub struct AuditArchiveConfig {
+    /// Days to retain hot audit entries locally before sealing to S3/Tigris & pruning.
+    /// `0` = disabled (keep all audit entries locally).
+    pub local_retention_days: u32,
+    /// Optional retention override in seconds (primarily for staging/E2E tests with real clocks).
+    pub local_retention_secs: Option<u64>,
+    /// Minimum expired hot entries required before sealing a new cold segment (default `1`).
+    pub min_entries: usize,
+    /// Maximum entries packed into a single sealed S3 segment (default `4_000`).
+    pub max_entries_per_segment: usize,
+    /// Optional S3 key prefix prepended before `audit/segments/...`.
+    /// When empty, inherits `storage.s3.prefix` (default `"distribuk/"`).
+    pub prefix: String,
+    /// Send `X-Tigris-Consistent: true` on S3/Tigris audit archival requests.
+    /// When `None`, auto-enabled whenever a custom `endpoint_url` (e.g. Tigris) is configured.
+    pub s3_consistent: Option<bool>,
+    /// Optional S3 Object Lock mode: `"GOVERNANCE"` or `"COMPLIANCE"` (case-insensitive).
+    pub object_lock_mode: Option<String>,
+    /// Optional S3 Object Lock retention duration in days (`1..=36500`; required when mode is set).
+    pub object_lock_days: Option<u32>,
+    /// Optional dedicated S3 target overrides for audit segments (e.g. WORM Object Lock bucket).
+    /// Unset fields fall back to `[storage.s3]`.
+    pub s3: AuditArchiveS3Config,
+}
+
+impl Default for AuditArchiveConfig {
+    fn default() -> Self {
+        Self {
+            local_retention_days: 0,
+            local_retention_secs: None,
+            min_entries: 1,
+            max_entries_per_segment: DEFAULT_MAX_AUDIT_ENTRIES_PER_SEGMENT,
+            prefix: String::new(),
+            s3_consistent: None,
+            object_lock_mode: None,
+            object_lock_days: None,
+            s3: AuditArchiveS3Config::default(),
+        }
+    }
+}
+
+#[derive(Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct AuditArchiveS3Config {
+    pub bucket: String,
+    pub region: String,
+    pub endpoint_url: String,
+    pub force_path_style: Option<bool>,
+    pub access_key_id: String,
+    pub secret_access_key: String,
+    pub session_token: String,
+}
+
+impl fmt::Debug for AuditArchiveS3Config {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("AuditArchiveS3Config")
+            .field("bucket", &self.bucket)
+            .field("region", &self.region)
+            .field("endpoint_url", &self.endpoint_url)
+            .field("force_path_style", &self.force_path_style)
+            .field("access_key_id", &self.access_key_id)
+            .field(
+                "secret_access_key",
+                &if self.secret_access_key.is_empty() {
+                    ""
+                } else {
+                    "[REDACTED]"
+                },
+            )
+            .field(
+                "session_token",
+                &if self.session_token.is_empty() {
+                    ""
+                } else {
+                    "[REDACTED]"
+                },
+            )
+            .finish()
+    }
+}
+
+/// Validated S3 connection target for read-only or read/write audit archive access.
+#[derive(Clone)]
+pub struct ResolvedAuditArchiveS3 {
+    pub tigris_consistent: bool,
+    pub bucket: String,
+    pub region: String,
+    pub endpoint_url: Option<String>,
+    pub prefix: Option<String>,
+    pub force_path_style: bool,
+    pub access_key_id: String,
+    pub secret_access_key: String,
+    pub session_token: Option<String>,
+}
+
+impl fmt::Debug for ResolvedAuditArchiveS3 {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ResolvedAuditArchiveS3")
+            .field("tigris_consistent", &self.tigris_consistent)
+            .field("bucket", &self.bucket)
+            .field("region", &self.region)
+            .field("endpoint_url", &self.endpoint_url)
+            .field("prefix", &self.prefix)
+            .field("force_path_style", &self.force_path_style)
+            .field("access_key_id", &self.access_key_id)
+            .field("secret_access_key", &"[REDACTED]")
+            .field(
+                "session_token",
+                &self.session_token.as_ref().map(|_| "[REDACTED]"),
+            )
+            .finish()
+    }
+}
+
+/// Validated, resolved S3/Tigris audit archival configuration produced by
+/// [`StorageConfig::resolve_audit_archive`].
+#[derive(Clone)]
+pub struct ResolvedAuditArchiveConfig {
+    pub local_retention_secs: u64,
+    pub min_entries: usize,
+    pub max_entries_per_segment: usize,
+    pub tigris_consistent: bool,
+    pub object_lock_mode: Option<ObjectLockMode>,
+    pub object_lock_days: Option<u32>,
+    pub bucket: String,
+    pub region: String,
+    pub endpoint_url: Option<String>,
+    pub prefix: Option<String>,
+    pub force_path_style: bool,
+    pub access_key_id: String,
+    pub secret_access_key: String,
+    pub session_token: Option<String>,
+}
+
+impl fmt::Debug for ResolvedAuditArchiveConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ResolvedAuditArchiveConfig")
+            .field("local_retention_secs", &self.local_retention_secs)
+            .field("min_entries", &self.min_entries)
+            .field("max_entries_per_segment", &self.max_entries_per_segment)
+            .field("tigris_consistent", &self.tigris_consistent)
+            .field("object_lock_mode", &self.object_lock_mode)
+            .field("object_lock_days", &self.object_lock_days)
+            .field("bucket", &self.bucket)
+            .field("region", &self.region)
+            .field("endpoint_url", &self.endpoint_url)
+            .field("prefix", &self.prefix)
+            .field("force_path_style", &self.force_path_style)
+            .field("access_key_id", &self.access_key_id)
+            .field("secret_access_key", &"[REDACTED]")
+            .field(
+                "session_token",
+                &self.session_token.as_ref().map(|_| "[REDACTED]"),
+            )
+            .finish()
+    }
+}
+
+impl StorageConfig {
+    /// Validates and resolves `[storage.audit_archive]` (with fallback to `[storage.s3]`).
+    ///
+    /// Returns `Ok(None)` when local audit archival is disabled (`local_retention_days == 0`
+    /// and `local_retention_secs` unset or `0`), while still validating explicit Object Lock
+    /// settings so configuration typos fail fast on startup.
+    pub fn resolve_audit_archive(&self) -> Result<Option<ResolvedAuditArchiveConfig>, String> {
+        let cfg = &self.audit_archive;
+
+        // Validate Object Lock pairing & bounds even if retention is disabled so typos fail fast.
+        let (object_lock_mode, object_lock_days) = match (&cfg.object_lock_mode, cfg.object_lock_days)
+        {
+            (None, None) => (None, None),
+            (Some(raw_mode), Some(days)) => {
+                let mode = ObjectLockMode::parse(raw_mode).ok_or_else(|| {
+                    format!(
+                        "invalid storage.audit_archive.object_lock_mode '{raw_mode}' (expected GOVERNANCE or COMPLIANCE)"
+                    )
+                })?;
+                if !(1..=36_500).contains(&days) {
+                    return Err(format!(
+                        "invalid storage.audit_archive.object_lock_days {days} (expected 1..=36500)"
+                    ));
+                }
+                (Some(mode), Some(days))
+            }
+            (Some(_), None) => {
+                return Err(
+                    "storage.audit_archive.object_lock_mode (DISTRIBUK_AUDIT_S3_OBJECT_LOCK_MODE) requires object_lock_days (DISTRIBUK_AUDIT_S3_OBJECT_LOCK_DAYS >= 1)"
+                        .into(),
+                );
+            }
+            (None, Some(_)) => {
+                return Err(
+                    "storage.audit_archive.object_lock_days (DISTRIBUK_AUDIT_S3_OBJECT_LOCK_DAYS) requires object_lock_mode (DISTRIBUK_AUDIT_S3_OBJECT_LOCK_MODE = GOVERNANCE|COMPLIANCE)"
+                        .into(),
+                );
+            }
+        };
+
+        let retention_secs = match cfg.local_retention_secs {
+            Some(0) => None,
+            Some(secs) => Some(secs),
+            None => (cfg.local_retention_days > 0)
+                .then(|| u64::from(cfg.local_retention_days) * 86_400),
+        };
+
+        let Some(local_retention_secs) = retention_secs else {
+            return Ok(None);
+        };
+
+        const MAX_RETENTION_SECS: u64 = 36_500 * 86_400;
+        if local_retention_secs > MAX_RETENTION_SECS {
+            return Err(format!(
+                "invalid audit local retention ({local_retention_secs}s): exceeds maximum supported retention of 36500 days ({MAX_RETENTION_SECS}s)"
+            ));
+        }
+
+        if cfg.min_entries == 0 {
+            return Err(
+                "storage.audit_archive.min_entries (DISTRIBUK_AUDIT_ARCHIVE_MIN_ENTRIES) must be >= 1"
+                    .into(),
+            );
+        }
+        if cfg.max_entries_per_segment == 0 {
+            return Err(
+                "storage.audit_archive.max_entries_per_segment (DISTRIBUK_AUDIT_ARCHIVE_MAX_ENTRIES) must be >= 1"
+                    .into(),
+            );
+        }
+        if cfg.min_entries > cfg.max_entries_per_segment {
+            return Err(format!(
+                "storage.audit_archive.min_entries ({}) must not exceed max_entries_per_segment ({})",
+                cfg.min_entries, cfg.max_entries_per_segment
+            ));
+        }
+
+        let s3 = self.resolve_audit_archive_s3_inner()?.ok_or_else(|| {
+            "audit log S3 archival is enabled (DISTRIBUK_AUDIT_LOCAL_RETENTION_DAYS / DISTRIBUK_AUDIT_LOCAL_RETENTION_SECS > 0), \
+             but S3 storage is incomplete: configure DISTRIBUK_AUDIT_S3_* or main DISTRIBUK_S3_* / Fly.io Tigris (BUCKET_NAME, AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_REGION)"
+                .to_owned()
+        })?;
+
+        Ok(Some(ResolvedAuditArchiveConfig {
+            local_retention_secs,
+            min_entries: cfg.min_entries,
+            max_entries_per_segment: cfg.max_entries_per_segment,
+            tigris_consistent: s3.tigris_consistent,
+            object_lock_mode,
+            object_lock_days,
+            bucket: s3.bucket,
+            region: s3.region,
+            endpoint_url: s3.endpoint_url,
+            prefix: s3.prefix,
+            force_path_style: s3.force_path_style,
+            access_key_id: s3.access_key_id,
+            secret_access_key: s3.secret_access_key,
+            session_token: s3.session_token,
+        }))
+    }
+
+    /// Resolves optional read-only S3 archive access when active archival/pruning is paused
+    /// (`local_retention_days == 0`), so previously archived cold segments remain readable for
+    /// `GET /api/audit/verify?deep=true`, `GET /api/audit/export`, and GDPR Art. 15 DSAR exports.
+    pub fn resolve_read_only_audit_archive_s3(
+        &self,
+    ) -> Result<Option<ResolvedAuditArchiveS3>, String> {
+        self.resolve_audit_archive_s3_inner()
+    }
+
+    fn resolve_audit_archive_s3_inner(&self) -> Result<Option<ResolvedAuditArchiveS3>, String> {
+        let cfg = &self.audit_archive;
+
+        // Prevent pairing a dedicated audit access key with the main blob secret key (or vice versa).
+        let has_dedicated_ak = !cfg.s3.access_key_id.trim().is_empty();
+        let has_dedicated_sk = !cfg.s3.secret_access_key.trim().is_empty();
+        if has_dedicated_ak != has_dedicated_sk {
+            return Err(
+                "dedicated audit S3 credentials require BOTH DISTRIBUK_AUDIT_S3_ACCESS_KEY_ID and DISTRIBUK_AUDIT_S3_SECRET_ACCESS_KEY"
+                    .into(),
+            );
+        }
+
+        let dedicated_creds_or_endpoint =
+            has_dedicated_ak || !cfg.s3.endpoint_url.trim().is_empty();
+
+        let bucket = pick_non_empty(&cfg.s3.bucket, &self.s3.bucket);
+        let region = pick_non_empty(&cfg.s3.region, &self.s3.region);
+        // When dedicated audit S3 credentials are configured (e.g. a separate AWS S3 WORM bucket
+        // alongside Fly.io Tigris for user blobs), do NOT silently inherit the main Tigris endpoint
+        // or path-style setting unless explicitly configured under `[storage.audit_archive.s3]`.
+        let endpoint_raw = if has_dedicated_ak {
+            cfg.s3.endpoint_url.trim().to_owned()
+        } else {
+            pick_non_empty(&cfg.s3.endpoint_url, &self.s3.endpoint_url)
+        };
+        let force_path_style = if has_dedicated_ak {
+            cfg.s3.force_path_style.unwrap_or(false)
+        } else {
+            cfg.s3
+                .force_path_style
+                .unwrap_or(self.s3.force_path_style)
+        };
+        let access_key_id = if has_dedicated_ak {
+            cfg.s3.access_key_id.trim().to_owned()
+        } else {
+            self.s3.access_key_id.trim().to_owned()
+        };
+        let secret_access_key = if has_dedicated_sk {
+            cfg.s3.secret_access_key.trim().to_owned()
+        } else {
+            self.s3.secret_access_key.trim().to_owned()
+        };
+        let session_token = if !cfg.s3.session_token.trim().is_empty() {
+            Some(cfg.s3.session_token.trim().to_owned())
+        } else if !dedicated_creds_or_endpoint && !self.s3.session_token.trim().is_empty() {
+            Some(self.s3.session_token.trim().to_owned())
+        } else {
+            None
+        };
+
+        if bucket.is_empty()
+            || region.is_empty()
+            || access_key_id.is_empty()
+            || secret_access_key.is_empty()
+        {
+            return Ok(None);
+        }
+
+        let endpoint_url = if endpoint_raw.is_empty() {
+            None
+        } else {
+            if !endpoint_raw.starts_with("http://") && !endpoint_raw.starts_with("https://") {
+                return Err(format!(
+                    "invalid audit archive S3 endpoint_url '{endpoint_raw}' (must start with http:// or https://)"
+                ));
+            }
+            Some(endpoint_raw)
+        };
+
+        let raw_prefix = pick_non_empty(&cfg.prefix, &self.s3.prefix);
+        if raw_prefix.contains("..")
+            || raw_prefix.contains('\\')
+            || raw_prefix.chars().any(|c| c.is_control())
+        {
+            return Err(format!(
+                "invalid storage.audit_archive.prefix '{raw_prefix}' (must not contain '..', '\\\\', or control characters)"
+            ));
+        }
+        let trimmed_prefix = raw_prefix.trim_matches('/');
+        let prefix = if trimmed_prefix.is_empty() {
+            None
+        } else {
+            Some(format!("{trimmed_prefix}/"))
+        };
+
+        let tigris_consistent = cfg.s3_consistent.unwrap_or(endpoint_url.is_some());
+
+        Ok(Some(ResolvedAuditArchiveS3 {
+            tigris_consistent,
+            bucket,
+            region,
+            endpoint_url,
+            prefix,
+            force_path_style,
+            access_key_id,
+            secret_access_key,
+            session_token,
+        }))
+    }
+}
+
+fn pick_non_empty(primary: &str, fallback: &str) -> String {
+    let p = primary.trim();
+    if !p.is_empty() {
+        p.to_owned()
+    } else {
+        fallback.trim().to_owned()
     }
 }
 
@@ -623,6 +1012,83 @@ impl DistribukConfig {
             &mut self.storage.s3.session_token,
         );
 
+        // [storage.audit_archive]
+        lookup_u32(
+            &lookup,
+            "DISTRIBUK_AUDIT_LOCAL_RETENTION_DAYS",
+            &mut self.storage.audit_archive.local_retention_days,
+        )?;
+        if let Some(raw_secs) = lookup_non_empty(&lookup, "DISTRIBUK_AUDIT_LOCAL_RETENTION_SECS") {
+            let secs = raw_secs
+                .trim()
+                .parse::<u64>()
+                .map_err(|e| format!("invalid u64 for DISTRIBUK_AUDIT_LOCAL_RETENTION_SECS: {e}"))?;
+            self.storage.audit_archive.local_retention_secs = Some(secs);
+        }
+        if let Some(raw_min) = lookup_non_empty(&lookup, "DISTRIBUK_AUDIT_ARCHIVE_MIN_ENTRIES") {
+            self.storage.audit_archive.min_entries = raw_min.trim().parse::<usize>().map_err(
+                |e| format!("invalid usize for DISTRIBUK_AUDIT_ARCHIVE_MIN_ENTRIES: {e}"),
+            )?;
+        }
+        if let Some(raw_max) = lookup_non_empty(&lookup, "DISTRIBUK_AUDIT_ARCHIVE_MAX_ENTRIES") {
+            self.storage.audit_archive.max_entries_per_segment =
+                raw_max.trim().parse::<usize>().map_err(|e| {
+                    format!("invalid usize for DISTRIBUK_AUDIT_ARCHIVE_MAX_ENTRIES: {e}")
+                })?;
+        }
+        lookup_string(
+            &lookup,
+            "DISTRIBUK_AUDIT_ARCHIVE_PREFIX",
+            &mut self.storage.audit_archive.prefix,
+        );
+        if let Some(b) = lookup_bool(&lookup, "DISTRIBUK_AUDIT_S3_CONSISTENT")? {
+            self.storage.audit_archive.s3_consistent = Some(b);
+        }
+        if let Some(mode) = lookup_non_empty(&lookup, "DISTRIBUK_AUDIT_S3_OBJECT_LOCK_MODE") {
+            self.storage.audit_archive.object_lock_mode = Some(mode);
+        }
+        if let Some(raw_days) = lookup_non_empty(&lookup, "DISTRIBUK_AUDIT_S3_OBJECT_LOCK_DAYS") {
+            let days = raw_days.trim().parse::<u32>().map_err(|e| {
+                format!("invalid u32 for DISTRIBUK_AUDIT_S3_OBJECT_LOCK_DAYS: {e}")
+            })?;
+            self.storage.audit_archive.object_lock_days = Some(days);
+        }
+
+        // [storage.audit_archive.s3] — optional dedicated S3 target overrides
+        lookup_string(
+            &lookup,
+            "DISTRIBUK_AUDIT_S3_BUCKET",
+            &mut self.storage.audit_archive.s3.bucket,
+        );
+        lookup_string(
+            &lookup,
+            "DISTRIBUK_AUDIT_S3_REGION",
+            &mut self.storage.audit_archive.s3.region,
+        );
+        lookup_string(
+            &lookup,
+            "DISTRIBUK_AUDIT_S3_ENDPOINT_URL",
+            &mut self.storage.audit_archive.s3.endpoint_url,
+        );
+        if let Some(b) = lookup_bool(&lookup, "DISTRIBUK_AUDIT_S3_FORCE_PATH_STYLE")? {
+            self.storage.audit_archive.s3.force_path_style = Some(b);
+        }
+        lookup_string(
+            &lookup,
+            "DISTRIBUK_AUDIT_S3_ACCESS_KEY_ID",
+            &mut self.storage.audit_archive.s3.access_key_id,
+        );
+        lookup_string(
+            &lookup,
+            "DISTRIBUK_AUDIT_S3_SECRET_ACCESS_KEY",
+            &mut self.storage.audit_archive.s3.secret_access_key,
+        );
+        lookup_string(
+            &lookup,
+            "DISTRIBUK_AUDIT_S3_SESSION_TOKEN",
+            &mut self.storage.audit_archive.s3.session_token,
+        );
+
         // [auth]
         lookup_u64(
             &lookup,
@@ -1118,5 +1584,272 @@ mod tests {
             override_cfg.storage.s3.session_token,
             "distribuk-explicit-token"
         );
+    }
+
+    #[test]
+    fn audit_archive_config_resolution_fallbacks_and_fail_fast_validation() {
+        // 1. Disabled by default (local_retention_days == 0)
+        let default_cfg = DistribukConfig::default();
+        assert!(default_cfg.storage.resolve_audit_archive().unwrap().is_none());
+
+        // 2. Fails fast when retention > 0 but no S3 credentials/bucket exist
+        let mut missing_s3 = DistribukConfig::default();
+        apply_map(&mut missing_s3, &[("DISTRIBUK_AUDIT_LOCAL_RETENTION_DAYS", "30")]).unwrap();
+        let err = missing_s3.storage.resolve_audit_archive().unwrap_err();
+        assert!(err.contains("DISTRIBUK_AUDIT_LOCAL_RETENTION_DAYS"));
+
+        // 3. Falls back cleanly to Fly.io Tigris env vars even when blob_backend = local_fs
+        let mut tigris_fallback = DistribukConfig::default();
+        apply_map(
+            &mut tigris_fallback,
+            &[
+                ("DISTRIBUK_BLOB_BACKEND", "local_fs"),
+                ("DISTRIBUK_AUDIT_LOCAL_RETENTION_DAYS", "7"),
+                ("BUCKET_NAME", "distribuk-tigris"),
+                ("AWS_REGION", "auto"),
+                ("AWS_ENDPOINT_URL_S3", "https://fly.storage.tigris.dev"),
+                ("AWS_ACCESS_KEY_ID", "tid_key"),
+                ("AWS_SECRET_ACCESS_KEY", "tsec_secret"),
+                ("AWS_SESSION_TOKEN", "tsess_main"),
+                ("DISTRIBUK_AUDIT_S3_OBJECT_LOCK_MODE", "governance"),
+                ("DISTRIBUK_AUDIT_S3_OBJECT_LOCK_DAYS", "365"),
+            ],
+        )
+        .unwrap();
+        let resolved = tigris_fallback
+            .storage
+            .resolve_audit_archive()
+            .unwrap()
+            .expect("archival enabled");
+        assert_eq!(resolved.local_retention_secs, 7 * 86_400);
+        assert_eq!(resolved.bucket, "distribuk-tigris");
+        assert_eq!(resolved.region, "auto");
+        assert_eq!(
+            resolved.endpoint_url.as_deref(),
+            Some("https://fly.storage.tigris.dev")
+        );
+        assert_eq!(resolved.prefix.as_deref(), Some("distribuk/"));
+        assert!(resolved.tigris_consistent);
+        assert_eq!(resolved.object_lock_mode, Some(ObjectLockMode::Governance));
+        assert_eq!(resolved.object_lock_days, Some(365));
+        assert_eq!(resolved.session_token.as_deref(), Some("tsess_main"));
+
+        // 4. Dedicated DISTRIBUK_AUDIT_S3_* overrides take precedence and do NOT leak main
+        //    Tigris endpoint_url, force_path_style, or session_token
+        let mut dedicated = DistribukConfig::default();
+        apply_map(
+            &mut dedicated,
+            &[
+                ("DISTRIBUK_AUDIT_LOCAL_RETENTION_SECS", "120"),
+                ("BUCKET_NAME", "main-blobs-bucket"),
+                ("AWS_ENDPOINT_URL_S3", "https://fly.storage.tigris.dev"),
+                ("DISTRIBUK_S3_FORCE_PATH_STYLE", "true"),
+                ("AWS_ACCESS_KEY_ID", "main-ak"),
+                ("AWS_SECRET_ACCESS_KEY", "main-sk"),
+                ("AWS_SESSION_TOKEN", "main-session-token"),
+                ("DISTRIBUK_AUDIT_S3_BUCKET", "worm-audit-bucket"),
+                ("DISTRIBUK_AUDIT_S3_REGION", "eu-central-1"),
+                ("DISTRIBUK_AUDIT_S3_ACCESS_KEY_ID", "audit-ak"),
+                ("DISTRIBUK_AUDIT_S3_SECRET_ACCESS_KEY", "audit-sk"),
+                ("DISTRIBUK_AUDIT_ARCHIVE_PREFIX", "custom-audit"),
+            ],
+        )
+        .unwrap();
+        let res_ded = dedicated
+            .storage
+            .resolve_audit_archive()
+            .unwrap()
+            .expect("dedicated enabled");
+        assert_eq!(res_ded.local_retention_secs, 120);
+        assert_eq!(res_ded.bucket, "worm-audit-bucket");
+        assert_eq!(res_ded.region, "eu-central-1");
+        assert_eq!(res_ded.access_key_id, "audit-ak");
+        assert_eq!(res_ded.secret_access_key, "audit-sk");
+        assert_eq!(res_ded.endpoint_url, None);
+        assert!(!res_ded.force_path_style);
+        assert!(!res_ded.tigris_consistent);
+        assert_eq!(res_ded.session_token, None);
+        assert_eq!(res_ded.prefix.as_deref(), Some("custom-audit/"));
+
+        // Debug redacts secrets on AuditArchiveS3Config & ResolvedAuditArchiveConfig
+        let dbg_cfg = format!("{:?}", dedicated.storage.audit_archive.s3);
+        assert!(!dbg_cfg.contains("audit-sk"));
+        assert!(dbg_cfg.contains("[REDACTED]"));
+        let dbg_res = format!("{res_ded:?}");
+        assert!(!dbg_res.contains("audit-sk"));
+        assert!(dbg_res.contains("[REDACTED]"));
+
+        // 5. DISTRIBUK_AUDIT_LOCAL_RETENTION_SECS=0 disables active archival while keeping
+        //    read-only S3 access available for previously archived segments
+        let mut paused = DistribukConfig::default();
+        apply_map(
+            &mut paused,
+            &[
+                ("DISTRIBUK_AUDIT_LOCAL_RETENTION_DAYS", "30"),
+                ("DISTRIBUK_AUDIT_LOCAL_RETENTION_SECS", "0"),
+                ("BUCKET_NAME", "main-bucket"),
+                ("AWS_ACCESS_KEY_ID", "ak"),
+                ("AWS_SECRET_ACCESS_KEY", "sk"),
+            ],
+        )
+        .unwrap();
+        assert!(paused.storage.resolve_audit_archive().unwrap().is_none());
+        assert!(
+            paused
+                .storage
+                .resolve_read_only_audit_archive_s3()
+                .unwrap()
+                .is_some()
+        );
+
+        // 6. Rejects extreme retention (> 36500 days), max_entries=0, min > max, Object Lock bounds,
+        //    partial dedicated credentials, bad endpoint_url, bad prefix, and min_entries=0
+        let mut huge_retention = DistribukConfig::default();
+        apply_map(
+            &mut huge_retention,
+            &[
+                ("DISTRIBUK_AUDIT_LOCAL_RETENTION_DAYS", "40000"),
+                ("BUCKET_NAME", "b"),
+                ("AWS_ACCESS_KEY_ID", "ak"),
+                ("AWS_SECRET_ACCESS_KEY", "sk"),
+            ],
+        )
+        .unwrap();
+        assert!(huge_retention.storage.resolve_audit_archive().is_err());
+
+        let mut zero_max = DistribukConfig::default();
+        apply_map(
+            &mut zero_max,
+            &[
+                ("DISTRIBUK_AUDIT_LOCAL_RETENTION_DAYS", "7"),
+                ("DISTRIBUK_AUDIT_ARCHIVE_MAX_ENTRIES", "0"),
+                ("BUCKET_NAME", "b"),
+                ("AWS_ACCESS_KEY_ID", "ak"),
+                ("AWS_SECRET_ACCESS_KEY", "sk"),
+            ],
+        )
+        .unwrap();
+        assert!(zero_max.storage.resolve_audit_archive().is_err());
+
+        let mut min_gt_max = DistribukConfig::default();
+        apply_map(
+            &mut min_gt_max,
+            &[
+                ("DISTRIBUK_AUDIT_LOCAL_RETENTION_DAYS", "7"),
+                ("DISTRIBUK_AUDIT_ARCHIVE_MIN_ENTRIES", "50"),
+                ("DISTRIBUK_AUDIT_ARCHIVE_MAX_ENTRIES", "10"),
+                ("BUCKET_NAME", "b"),
+                ("AWS_ACCESS_KEY_ID", "ak"),
+                ("AWS_SECRET_ACCESS_KEY", "sk"),
+            ],
+        )
+        .unwrap();
+        assert!(min_gt_max.storage.resolve_audit_archive().is_err());
+
+        let mut bad_lock_days = DistribukConfig::default();
+        apply_map(
+            &mut bad_lock_days,
+            &[
+                ("DISTRIBUK_AUDIT_S3_OBJECT_LOCK_MODE", "COMPLIANCE"),
+                ("DISTRIBUK_AUDIT_S3_OBJECT_LOCK_DAYS", "36501"),
+            ],
+        )
+        .unwrap();
+        assert!(bad_lock_days.storage.resolve_audit_archive().is_err());
+
+        let mut days_without_mode = DistribukConfig::default();
+        apply_map(
+            &mut days_without_mode,
+            &[("DISTRIBUK_AUDIT_S3_OBJECT_LOCK_DAYS", "30")],
+        )
+        .unwrap();
+        assert!(days_without_mode.storage.resolve_audit_archive().is_err());
+
+        let mut bad_endpoint = DistribukConfig::default();
+        apply_map(
+            &mut bad_endpoint,
+            &[
+                ("DISTRIBUK_AUDIT_LOCAL_RETENTION_DAYS", "7"),
+                ("BUCKET_NAME", "b"),
+                ("AWS_ACCESS_KEY_ID", "ak"),
+                ("AWS_SECRET_ACCESS_KEY", "sk"),
+                ("DISTRIBUK_AUDIT_S3_ENDPOINT_URL", "ftp://not-http.example"),
+            ],
+        )
+        .unwrap();
+        assert!(bad_endpoint.storage.resolve_audit_archive().is_err());
+
+        // 7. distribuk.toml.example parses cleanly with DistribukConfig::load_from_file
+        let example_path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("..")
+            .join("distribuk.toml.example");
+        let parsed_example = DistribukConfig::load_from_file(&example_path).unwrap();
+        assert_eq!(parsed_example.storage.audit_archive.local_retention_days, 0);
+        assert_eq!(
+            parsed_example.storage.audit_archive.max_entries_per_segment,
+            DEFAULT_MAX_AUDIT_ENTRIES_PER_SEGMENT
+        );
+
+        let mut partial_creds = DistribukConfig::default();
+        apply_map(
+            &mut partial_creds,
+            &[
+                ("DISTRIBUK_AUDIT_LOCAL_RETENTION_DAYS", "30"),
+                ("BUCKET_NAME", "b"),
+                ("AWS_ACCESS_KEY_ID", "main-ak"),
+                ("AWS_SECRET_ACCESS_KEY", "main-sk"),
+                ("DISTRIBUK_AUDIT_S3_ACCESS_KEY_ID", "audit-ak-only"),
+            ],
+        )
+        .unwrap();
+        assert!(partial_creds.storage.resolve_audit_archive().is_err());
+
+        let mut unpaired_lock = DistribukConfig::default();
+        apply_map(
+            &mut unpaired_lock,
+            &[("DISTRIBUK_AUDIT_S3_OBJECT_LOCK_MODE", "COMPLIANCE")],
+        )
+        .unwrap();
+        assert!(unpaired_lock.storage.resolve_audit_archive().is_err());
+
+        let mut bad_lock_mode = DistribukConfig::default();
+        apply_map(
+            &mut bad_lock_mode,
+            &[
+                ("DISTRIBUK_AUDIT_S3_OBJECT_LOCK_MODE", "IMMUTABLE"),
+                ("DISTRIBUK_AUDIT_S3_OBJECT_LOCK_DAYS", "30"),
+            ],
+        )
+        .unwrap();
+        assert!(bad_lock_mode.storage.resolve_audit_archive().is_err());
+
+        let mut bad_prefix = DistribukConfig::default();
+        apply_map(
+            &mut bad_prefix,
+            &[
+                ("DISTRIBUK_AUDIT_LOCAL_RETENTION_DAYS", "30"),
+                ("BUCKET_NAME", "b"),
+                ("AWS_ACCESS_KEY_ID", "ak"),
+                ("AWS_SECRET_ACCESS_KEY", "sk"),
+                ("DISTRIBUK_AUDIT_ARCHIVE_PREFIX", "../escape"),
+            ],
+        )
+        .unwrap();
+        assert!(bad_prefix.storage.resolve_audit_archive().is_err());
+
+        let mut zero_min = DistribukConfig::default();
+        apply_map(
+            &mut zero_min,
+            &[
+                ("DISTRIBUK_AUDIT_LOCAL_RETENTION_DAYS", "30"),
+                ("DISTRIBUK_AUDIT_ARCHIVE_MIN_ENTRIES", "0"),
+                ("BUCKET_NAME", "b"),
+                ("AWS_ACCESS_KEY_ID", "ak"),
+                ("AWS_SECRET_ACCESS_KEY", "sk"),
+            ],
+        )
+        .unwrap();
+        assert!(zero_min.storage.resolve_audit_archive().is_err());
     }
 }
