@@ -398,7 +398,19 @@ if [[ -z "$FLY_BIN" ]]; then
 fi
 
 log_info "Validating ${CONFIG_PATH} with $(basename "$FLY_BIN")..."
-"$FLY_BIN" config validate --config "$CONFIG_PATH"
+if [[ "$DRY_RUN" == "true" ]]; then
+    validate_out=""
+    if validate_out="$("$FLY_BIN" config validate --config "$CONFIG_PATH" --app="$APP_NAME" 2>&1)"; then
+        printf '%s\n' "$validate_out"
+    elif [[ "$validate_out" == *"no access token available"* ]]; then
+        log_warn "No Fly.io access token configured; skipping '$(basename "$FLY_BIN") config validate' during --dry-run (set FLY_API_TOKEN or run 'fly auth login' to validate fly.toml)."
+    else
+        printf '%s\n' "$validate_out" >&2
+        die "Fly configuration validation failed for ${CONFIG_PATH}."
+    fi
+else
+    "$FLY_BIN" config validate --config "$CONFIG_PATH" --app="$APP_NAME"
+fi
 
 # ------------------------------------------------------------------------------
 # Print Sanitized Deployment Plan (Zero Secret Leakage)

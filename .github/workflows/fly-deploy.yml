@@ -123,7 +123,20 @@ jobs:
         uses: superfly/flyctl-actions/setup-flyctl@bbcd1a56a152a17ba6a0f72011ea586b7364cbaa # setup-flyctl (master)
 
       - name: Validate fly.toml
-        run: flyctl config validate --config fly.toml
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+          INPUT_APP_NAME: ${{ inputs.fly_app_name }}
+          INPUT_DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          if [[ -z "${FLY_API_TOKEN:-}" ]]; then
+            if [[ "$INPUT_DRY_RUN" == "true" ]]; then
+              echo "[WARN] FLY_API_TOKEN is not set; skipping 'flyctl config validate' during dry_run."
+              exit 0
+            fi
+            echo "[ERROR] FLY_API_TOKEN repository secret is required when dry_run is false." >&2
+            exit 1
+          fi
+          flyctl config validate --config fly.toml --app="$INPUT_APP_NAME"
 
       - name: Run hardened Fly.io deploy script
         env:
