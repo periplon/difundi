@@ -158,30 +158,30 @@ jobs:
           INPUT_COMPLIANCE_JURISDICTION: ${{ inputs.compliance_jurisdiction }}
           INPUT_DRY_RUN: ${{ inputs.dry_run }}
 
-          # Required Distribuk OAuth2 & core secrets
+          # Required Distribuk OAuth2 & core secrets/config
           DISTRIBUK_GOOGLE_CLIENT_ID: ${{ secrets.DISTRIBUK_GOOGLE_CLIENT_ID }}
           DISTRIBUK_GOOGLE_CLIENT_SECRET: ${{ secrets.DISTRIBUK_GOOGLE_CLIENT_SECRET }}
-          DISTRIBUK_ADMIN_EMAILS: ${{ secrets.DISTRIBUK_ADMIN_EMAILS }}
-          DISTRIBUK_PUBLIC_BASE_URL: ${{ secrets.DISTRIBUK_PUBLIC_BASE_URL }}
+          DISTRIBUK_ADMIN_EMAILS: ${{ secrets.DISTRIBUK_ADMIN_EMAILS || vars.DISTRIBUK_ADMIN_EMAILS }}
+          DISTRIBUK_PUBLIC_BASE_URL: ${{ secrets.DISTRIBUK_PUBLIC_BASE_URL || vars.DISTRIBUK_PUBLIC_BASE_URL }}
 
-          # Conditional External S3 secrets (aws_s3 / r2_custom; Tigris auto-provisions)
-          DISTRIBUK_S3_BUCKET: ${{ secrets.DISTRIBUK_S3_BUCKET }}
+          # Conditional External S3 secrets & config (aws_s3 / r2_custom; Tigris auto-provisions)
+          DISTRIBUK_S3_BUCKET: ${{ secrets.DISTRIBUK_S3_BUCKET || vars.DISTRIBUK_S3_BUCKET }}
           DISTRIBUK_S3_ACCESS_KEY_ID: ${{ secrets.DISTRIBUK_S3_ACCESS_KEY_ID }}
           DISTRIBUK_S3_SECRET_ACCESS_KEY: ${{ secrets.DISTRIBUK_S3_SECRET_ACCESS_KEY }}
           DISTRIBUK_S3_SESSION_TOKEN: ${{ secrets.DISTRIBUK_S3_SESSION_TOKEN }}
 
           # Conditional Email provider secrets & config
-          DISTRIBUK_EMAIL_FROM: ${{ secrets.DISTRIBUK_EMAIL_FROM }}
-          DISTRIBUK_SMTP_HOST: ${{ secrets.DISTRIBUK_SMTP_HOST }}
-          DISTRIBUK_SMTP_PORT: ${{ secrets.DISTRIBUK_SMTP_PORT }}
+          DISTRIBUK_EMAIL_FROM: ${{ secrets.DISTRIBUK_EMAIL_FROM || vars.DISTRIBUK_EMAIL_FROM }}
+          DISTRIBUK_SMTP_HOST: ${{ secrets.DISTRIBUK_SMTP_HOST || vars.DISTRIBUK_SMTP_HOST }}
+          DISTRIBUK_SMTP_PORT: ${{ secrets.DISTRIBUK_SMTP_PORT || vars.DISTRIBUK_SMTP_PORT }}
           DISTRIBUK_SMTP_USERNAME: ${{ secrets.DISTRIBUK_SMTP_USERNAME }}
           DISTRIBUK_SMTP_PASSWORD: ${{ secrets.DISTRIBUK_SMTP_PASSWORD }}
-          DISTRIBUK_SMTP_TLS_MODE: ${{ secrets.DISTRIBUK_SMTP_TLS_MODE }}
+          DISTRIBUK_SMTP_TLS_MODE: ${{ secrets.DISTRIBUK_SMTP_TLS_MODE || vars.DISTRIBUK_SMTP_TLS_MODE }}
           DISTRIBUK_RESEND_API_KEY: ${{ secrets.DISTRIBUK_RESEND_API_KEY }}
           DISTRIBUK_SENDGRID_API_KEY: ${{ secrets.DISTRIBUK_SENDGRID_API_KEY }}
           DISTRIBUK_MAILGUN_API_KEY: ${{ secrets.DISTRIBUK_MAILGUN_API_KEY }}
-          DISTRIBUK_MAILGUN_DOMAIN: ${{ secrets.DISTRIBUK_MAILGUN_DOMAIN }}
-          DISTRIBUK_MAILGUN_API_BASE: ${{ secrets.DISTRIBUK_MAILGUN_API_BASE }}
+          DISTRIBUK_MAILGUN_DOMAIN: ${{ secrets.DISTRIBUK_MAILGUN_DOMAIN || vars.DISTRIBUK_MAILGUN_DOMAIN }}
+          DISTRIBUK_MAILGUN_API_BASE: ${{ secrets.DISTRIBUK_MAILGUN_API_BASE || vars.DISTRIBUK_MAILGUN_API_BASE }}
         run: |
           set -euo pipefail
 
