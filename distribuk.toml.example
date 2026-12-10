@@ -98,6 +98,9 @@ auth_per_minute = 30                        # DISTRIBUK_RATE_LIMIT_AUTH_PER_MIN
 download_per_minute = 30                    # DISTRIBUK_RATE_LIMIT_DOWNLOAD_PER_MIN
 passphrase_failures_per_15m = 10            # DISTRIBUK_RATE_LIMIT_PASSPHRASE_FAIL_15M
 abuse_reports_per_15m = 10                  # DISTRIBUK_RATE_LIMIT_ABUSE_PER_15M
+otp_requests_per_ip_10m = 10                # DISTRIBUK_RATE_LIMIT_OTP_REQ_IP_10M
+otp_verify_per_ip_10m = 20                  # DISTRIBUK_RATE_LIMIT_OTP_VERIFY_IP_10M
+otp_requests_per_share_hour = 20            # DISTRIBUK_RATE_LIMIT_OTP_SHARE_HOUR
 
 [compliance]
 default_jurisdiction = "global_strict"      # DISTRIBUK_COMPLIANCE_DEFAULT_JURISDICTION ("eu_eea"|"uk"|"us_ca"|"br"|"jp"|"ch"|"ca"|"global_strict")

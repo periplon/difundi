@@ -48,7 +48,7 @@ distribuk/
 │   ├── distribuk-web/                # Axum HTTP inbound adapter, middleware, REST API, static UI
 │   └── distribuk-server/             # Composition root binary (config, key init, wiring, reaper)
 ├── frontend/                       # Static web UI (HTML/CSS/JS SPA + share download portal)
-├── verus/                          # Verus formal verification specs mirroring pure domain invariants
+├── formal/                         # Verus formal verification specs mirroring pure domain invariants
 └── e2e/                            # Playwright E2E test suite + local OAuth2/S3 mocks
 ```
 
@@ -303,6 +303,7 @@ stateDiagram-v2
 
 **Per-Recipient Limit Check (checked during download authorization when `Active`):**
 - Let `recipient_key` be:
+  - Email OTP verified recipient: `format!("email:{}", otp_verified_email.as_str())`
   - Authenticated user: `format!("email:{}", user.email.as_str())`
   - Anonymous (`PublicLink`): `format!("anon:{}", sha256(client_ip + "|" + share.id))` (keyed by salted IP hash so raw IPs are not stored as map keys)
 - If `max_downloads_per_recipient == Some(cap)` and `downloads_by_recipient.get(&recipient_key).copied().unwrap_or(0) >= cap` → `DomainError::RecipientDownloadLimitReached` (HTTP `429` or `410` with code `RECIPIENT_DOWNLOAD_LIMIT_REACHED`).
@@ -320,17 +321,25 @@ pub enum AccessPolicy {
     SpecificEmails(Vec<Email>),
     /// Only authenticated users whose email domain matches one of the listed domains (plus the share owner).
     AllowedDomains(Vec<Domain>),
+    /// Passwordless 6-digit email one-time code with optional allowed email / domain allowlists.
+    /// Empty `allowed_emails` AND empty `allowed_domains` = open to any verified email address;
+    /// non-empty = restricted to matching emails OR domains (plus owner bypass).
+    EmailOtp {
+        allowed_emails: Vec<Email>,
+        allowed_domains: Vec<Domain>,
+    },
 }
 ```
 
-**Access Evaluation Function (`Share::check_access(caller: Option<&AuthenticatedPrincipal>) -> Result<(), DomainError>`):**
+**Access Evaluation Function (`Share::check_access(caller: Option<&AuthenticatedPrincipal>, otp_verified_email: Option<&Email>) -> Result<(), DomainError>`):**
 1. If `caller.map(|c| c.user_id) == Some(self.owner_id)` → `Ok(())` (owner always has access for preview/verification unless share is revoked/expired when downloading via public share endpoint — owner can always inspect metadata via owner API).
 2. Match `self.access_policy`:
    - `PublicLink` → `Ok(())`
    - `AuthenticatedAny` → `caller.is_some()` else `Err(DomainError::AuthenticationRequired)` (`401`)
    - `SpecificEmails(emails)` → requires `Some(c)` (`401` if None) AND `emails.contains(&c.email)` else `Err(DomainError::AccessDenied)` (`403`)
    - `AllowedDomains(domains)` → requires `Some(c)` (`401` if None) AND `domains.iter().any(|d| c.email.domain() == d.as_str())` else `Err(DomainError::AccessDenied)` (`403`)
-3. **Passphrase Layer (Orthogonal / Combinable with ALL policies)**:
+   - `EmailOtp { allowed_emails, allowed_domains }` → requires `Some(verified_email)` from a valid share-scoped `distribuk_otp_grant` cookie (`401 OTP_REQUIRED` if None) AND `is_email_permitted_for_otp(verified_email)` (`403 ACCESS_DENIED` otherwise). Does NOT require Google OAuth sign-in (`requires_authentication() == false`). Verified formally in `formal/otp_access.rs` and `formal/expiration_and_access.rs` (200 Verus proofs, 0 errors, `--no-cheating`).
+3. **Passphrase Layer (Orthogonal / Combinable with ALL policies — including `EmailOtp` for true 2FA)**:
    - If `self.passphrase_hash.is_some()`:
      - On `GET /api/shares/{token}/info`: returns `requires_passphrase: true` and basic non-sensitive share status (never leaks filenames until access + passphrase succeed, or only exposes share title/policy/lock status).
      - On download / unlock endpoints: caller MUST supply `X-Share-Passphrase` header (or JSON body `{ "passphrase": "..." }` on `POST /api/shares/{token}/verify-passphrase`). Missing → `DomainError::PassphraseRequired` (`401`); wrong → `DomainError::InvalidPassphrase` (`403`) + audit event `UnauthorizedAccessAttempt` + optional owner alert.
@@ -360,7 +369,7 @@ pub struct UserQuotaStatus {
 1. `asset_size <= max_single_asset_bytes`, else `DomainError::SingleAssetTooLarge`.
 2. If uploading into or adding to a group: `group.total_size_bytes.checked_add(asset_size) <= Some(max_group_bytes)`, else `DomainError::GroupQuotaExceeded`.
 3. `user.used_bytes.checked_add(asset_size) <= Some(effective_user_limit)`, else `DomainError::UserQuotaExceeded`.
-4. All checks are pure domain functions (also formally verified in `verus/`) and executed under an exclusive per-user quota lock in the application/storage layer to eliminate TOCTOU races.
+4. All checks are pure domain functions (also formally verified in `formal/`) and executed under an exclusive per-user quota lock in the application/storage layer to eliminate TOCTOU races.
 
 ### 3.6 Tamper-Evident Audit Domain Model
 
@@ -380,6 +389,9 @@ pub enum AuditEventType {
     GroupZipDownloaded,
     PassphraseFailed,
     UnauthorizedAccessAttempt,
+    OtpRequested,
+    OtpVerified,
+    OtpFailed,
     QuotaOverrideUpdated,
     AuditVerified,
     AuditExported,
@@ -424,6 +436,9 @@ Every outbound trait is `Send + Sync + 'static` and returns `Result<T, Applicati
    - `sha256_hex(&self, data: &[u8]) -> Sha256Hex`
    - `hash_ip(&self, ip: &str) -> Sha256Hex` (keyed with server salt)
    - `generate_random_bytes(&self, len: usize) -> Result<Vec<u8>>`
+   - `generate_otp_code(&self) -> Result<String>` (rejection-sampled 6-digit CSPRNG code, zero modulo bias)
+   - `hash_otp(&self, challenge_id: OtpChallengeId, code: &str) -> Sha256Hex` (HKDF-derived HMAC-SHA256 bound to `challenge_id`)
+   - `verify_otp(&self, challenge_id: OtpChallengeId, code: &str, expected: &Sha256Hex) -> bool` (constant-time `subtle::ConstantTimeEq`)
 
 2. **`BlobStoragePort`**
    - `put_blob(&self, key: &str, encrypted_bytes: Vec<u8>) -> Result<()>`
@@ -440,6 +455,7 @@ Every outbound trait is `Send + Sync + 'static` and returns `Result<T, Applicati
    - Sessions: `put_session`, `get_session`, `delete_session`, `purge_expired_sessions(now)`
    - OAuth States: `put_oauth_state`, `take_oauth_state(state)` (atomic consume-once), `purge_expired_oauth_states(now)`
    - Quotas: `get_quota_override(email)`, `set_quota_override(email, bytes)`, `remove_quota_override(email)`, `list_quota_overrides()`, `with_user_quota_lock<F, T>(user_id, f)`
+   - Email OTP: `mutate_otp_challenge(share_id, email, mutator)` (acquires exclusive `otp_{share_id}.lock`), `put_otp_grant(grant)`, `get_otp_grant(token)`, `delete_otp_grant(token)`, `delete_otp_artifacts_for_share(share_id)`, `purge_expired_otp_challenges(now)`, `purge_expired_otp_grants(now)`
 
 4. **`AuditLogPort`**
    - `append(&self, draft: AuditEntryDraft) -> Result<AuditEntry>` (acquires exclusive audit lock, computes `sequence`, `prev_hash`, `entry_hash`, signs via `CryptoPort::sign_pq`, encrypts via `CryptoPort::encrypt_envelope`, atomically persists)
@@ -474,7 +490,7 @@ Every outbound trait is `Send + Sync + 'static` and returns `Result<T, Applicati
 | **`AuthUseCases`** | `start_google_login(return_to)`, `complete_google_callback(code, state, user_agent)`, `get_session(session_id)`, `logout(session_id)` |
 | **`AssetUseCases`** | `upload_asset(cmd)` (checks quota under lock, computes SHA-256, PQ-encrypts with AAD `"blob:{asset_id}"`, writes blob, saves metadata, audits), `list_assets(owner)`, `get_asset(owner, asset_id)`, `delete_asset(owner, asset_id)` (removes from any groups, revokes/cleans single-asset shares, deletes blob + metadata, audits), `create_group`, `update_group`, `list_groups`, `get_group`, `delete_group` |
 | **`ShareUseCases`** | `create_share(cmd)` (validates ownership, `ExpirationPolicy`, `AccessPolicy`, hashes optional passphrase with Argon2id, generates 256-bit `ShareToken`, persists encrypted share, dispatches invite emails if `send_invite_emails == true`, audits), `list_shares(owner)`, `get_share(owner, share_id)`, `revoke_share(owner, share_id, reason)`, `reap_expired_shares()` (background task marking expired shares notified and sending `ShareExpiredAlert`) |
-| **`DownloadUseCases`** | `inspect_share(token, caller)` (returns sanitized metadata + lock/access status), `verify_share_passphrase(token, passphrase, caller, ip)`, `download_asset(cmd)` (validates lifecycle, access policy, passphrase, per-recipient limit; atomically increments counters under share lock; fetches & PQ-decrypts blob; verifies plaintext SHA-256; appends audit entry; notifies owner if enabled; triggers `ShareExpiredAlert` if limit reached), `download_group_zip(cmd)` (same checks + decrypts all group assets, builds uncompressed/deflated ZIP archive in-memory/temp, increments download count once, audits `GroupZipDownloaded`) |
+| **`DownloadUseCases`** | `inspect_share(cmd)` (returns sanitized metadata + lock/access status; never evaluates passphrases before primary access succeeds), `request_share_otp(cmd)` (enforces 4-layer anti-bombing limits + anti-enumeration uniform 200 OK & synthetic state mirror), `verify_share_otp(cmd)` (atomic single-use HMAC-SHA256 verify with 5-attempt lockout & share-scoped `OtpShareGrant` issuance), `verify_share_passphrase(cmd)`, `download_asset(cmd)` (validates lifecycle, access policy, passphrase, per-recipient limit; atomically increments counters under share lock; fetches & PQ-decrypts blob; verifies plaintext SHA-256; appends audit entry; notifies owner if enabled; triggers `ShareExpiredAlert` if limit reached), `download_group_zip(cmd)` (same checks + decrypts all group assets, builds uncompressed/deflated ZIP archive in-memory/temp, increments download count once, audits `GroupZipDownloaded`) |
 | **`AuditUseCases`** | `list_audit_entries(caller, filter)` (owners see entries targeting their resources or performed by them; admins see all), `verify_audit_log(caller)`, `export_audit_json(caller, filter)`, `export_audit_csv(caller, filter)` |
 | **`UserQuotaUseCases`** | `get_my_quota(user)`, `set_user_quota_override(admin, email, limit_bytes)`, `remove_user_quota_override(admin, email)`, `list_quota_overrides(admin)` |
 
@@ -585,6 +601,8 @@ Fixed Header Overhead = 4 + 1 + 1 + 16 + 1568 + 32 + 32 + 12 + 48 + 12 = 1,726 b
 - Quota overrides: `b"quotas:overrides"`
 - Audit entry: `b"audit:{sequence}"`
 - Captured email: `b"mail_capture:{email_id}"`
+- OTP challenge: `b"distribuk:v1:otp_challenge:{sha256(share_id|email)}"` (stores HKDF-derived HMAC-SHA256 digest bound to `challenge_id`, never plaintext 6-digit code)
+- OTP share grant: `b"distribuk:v1:otp_grant:{sha256(grant_token)}"` (bound to `(share_id, verified_email, expires_at)` with 30-min TTL)
 
 ### 5.3 Post-Quantum Audit Hashing & ML-DSA-65 Signatures
 
@@ -619,7 +637,12 @@ Every data file is a `PqEnvelopeV1`-encrypted plain file. **Zero database files 
 │   ├── audit_archive.lock                 # Archiver-only lock serializing background S3 segment sealing without blocking appends
 │   ├── quotas.lock                        # Exclusive lock for quota overrides
 │   ├── user_quota_{user_id}.lock          # Per-user upload/delete quota lock
-│   └── share_{share_id}.lock              # Per-share atomic counter/revocation lock
+│   ├── share_{share_id}.lock              # Per-share atomic counter/revocation lock
+│   └── otp_{share_id}.lock                # Per-share atomic OTP challenge mutation lock
+├── otp_challenges/
+│   └── {sha256(share_id|email)}.otp.enc   # PQ-encrypted OtpChallenge (no raw share_id or email in path)
+├── otp_grants/
+│   └── {sha256(grant_token)}.grant.enc    # PQ-encrypted OtpShareGrant (30-min share-scoped grant)
 ├── users/
 │   └── {user_id}.user.enc                 # PQ-encrypted JSON User
 ├── assets/
@@ -669,8 +692,9 @@ Every data file is a `PqEnvelopeV1`-encrypted plain file. **Zero database files 
 - **Deadlock-Free Lock Hierarchy** (if multiple locks are ever held simultaneously, they MUST be acquired in this strict order):
   1. `user_quota_{user_id}.lock`
   2. `share_{share_id}.lock`
-  3. `quotas.lock`
-  4. `audit.lock`
+  3. `otp_{share_id}.lock`
+  4. `quotas.lock`
+  5. `audit.lock`
 
 ### 6.3 Configurable `BlobStoragePort` Adapters
 
@@ -706,6 +730,7 @@ All emails include both clean HTML and plain-text bodies, with strict HTML escap
 2. **`DownloadReceipt`**: Sent to `share.owner_email` when `notify_owner_on_download == true`. Contains asset/group name, downloader email (or `"Anonymous public link user"`), UTC timestamp, and remaining downloads (`N / M`).
 3. **`ShareExpiredAlert`**: Sent once (`expiry_notified_at` guard) to `share.owner_email` when a share reaches `MaxDownloads`, `ExpiresAt`, or `InactivityDurationSecs`.
 4. **`UnauthorizedAccessAlert`**: Sent to `share.owner_email` when a recipient fails `AccessPolicy` (`403`) or fails passphrase verification (`PassphraseFailed`). Rate-limited per share to avoid inbox flooding.
+5. **`ShareOtpCode`**: Localized across all 6 locales (`en`, `es`, `fr`, `de`, `ja`, `ar`, with BiDi-isolated `dir="ltr"` code box for Arabic RTL). Sent to permitted recipients requesting an Email OTP verification code (never logged in plaintext, never includes passphrases).
 
 ---
 
@@ -758,6 +783,7 @@ Applied in outer-to-inner order on the Axum `Router`:
    - General API: `120 req/min` per IP/user
    - Auth endpoints (`/auth/*`): `30 req/min` per IP
    - Share download & passphrase endpoints (`/api/shares/*`): `30 req/min` per IP; passphrase failures capped at `10 failures / 15 min` per `(IP, share_token)` returning `429 Too Many Requests` with `Retry-After` header.
+   - Email OTP endpoints (`/api/shares/{token}/otp/request` & `/otp/verify`): `10 req / 10 min` per IP (`DISTRIBUK_RATE_LIMIT_OTP_REQ_IP_10M`), `20 verify / 10 min` per IP (`DISTRIBUK_RATE_LIMIT_OTP_VERIFY_IP_10M`), `20 sends / hour` per share (`DISTRIBUK_RATE_LIMIT_OTP_SHARE_HOUR`), plus persistent per-(share, email) `60s` resend cooldown and `3 sends / 10 min` window (mirrored synthetically for unpermitted emails).
 4. **CSRF Protection**:
    - All mutating requests (`POST`, `PUT`, `PATCH`, `DELETE`) under `/api/*` and `/auth/logout` MUST include the custom header `X-Distribuk-CSRF: 1` (and when authenticated, optional `X-CSRF-Token` matching `/api/me`). Cross-origin browsers cannot set custom headers without explicit CORS opt-in, neutralizing CSRF attacks.
 5. **Body Size Limits**:
@@ -784,16 +810,20 @@ Every non-2xx API error returns `application/json`:
 | Domain / App Error | HTTP Status | `error.code` |
 |---|---|---|
 | Validation / bad payload | `400` | `VALIDATION_ERROR` |
+| Email OTP share created or requested with `noop` provider | `400` | `EMAIL_PROVIDER_REQUIRED_FOR_OTP` |
 | Missing/invalid session | `401` | `AUTHENTICATION_REQUIRED` |
+| Email OTP verification required | `401` | `OTP_REQUIRED` |
+| Verification code expired | `401` | `OTP_EXPIRED` |
 | Passphrase required | `401` | `PASSPHRASE_REQUIRED` |
 | Forbidden / wrong email/domain | `403` | `ACCESS_DENIED` |
+| Invalid or already-consumed OTP code | `403` | `INVALID_OTP` |
 | Wrong passphrase | `403` | `INVALID_PASSPHRASE` |
 | Missing CSRF header | `403` | `CSRF_REQUIRED` |
 | Entity or share token not found | `404` | `NOT_FOUND` |
 | Revoked / expired / exhausted share | `410` | `SHARE_REVOKED` / `SHARE_EXPIRED` / `SHARE_EXHAUSTED` |
 | Single asset / group / user quota exceeded | `413` | `SINGLE_ASSET_TOO_LARGE` / `GROUP_QUOTA_EXCEEDED` / `USER_QUOTA_EXCEEDED` |
 | Share `available_from` in future | `425` | `SHARE_NOT_YET_AVAILABLE` |
-| Rate limit or per-recipient limit hit | `429` | `RATE_LIMITED` / `RECIPIENT_DOWNLOAD_LIMIT_REACHED` |
+| Rate limit, per-recipient cap, OTP lockout, or OTP cooldown hit | `429` | `RATE_LIMITED` / `RECIPIENT_DOWNLOAD_LIMIT_REACHED` / `OTP_LOCKED_OUT` / `OTP_COOLDOWN_ACTIVE` |
 | Internal / storage / crypto error | `500` | `INTERNAL_ERROR` |
 
 ### 9.3 Complete REST & Web Endpoint Contract
@@ -803,7 +833,7 @@ Every non-2xx API error returns `application/json`:
 | Method & Path | Auth | Description & Response |
 |---|---|---|
 | `GET /api/health` | Public | `200 OK` `{ "status": "ok", "version": "0.1.0", "blob_backend": "local_fs"|"s3", "email_provider": "...", "pq_kem": "ML-KEM-1024+X25519", "pq_sig": "ML-DSA-65" }` |
-| `GET /api/config/public` | Public | `200 OK` `{ "max_single_asset_bytes": 52428800, "max_group_bytes": 209715200, "default_user_quota_bytes": 1073741824, "email_capture_enabled": true|false }` |
+| `GET /api/config/public` | Public | `200 OK` `{ "max_single_asset_bytes": 52428800, "max_group_bytes": 209715200, "default_user_quota_bytes": 1073741824, "email_capture_enabled": true|false, "otp_shares_enabled": true|false }` |
 
 #### Authentication & Identity
 
@@ -860,14 +890,16 @@ Every non-2xx API error returns `application/json`:
   "send_invite_emails": true
 }
 ```
-*(Other `target` variant: `{ "type": "asset_group", "group_id": "uuid" }`. Other `access_policy` variants: `{ "type": "public_link" }`, `{ "type": "authenticated_any" }`, `{ "type": "allowed_domains", "domains": ["acme.com"] }`.)*
+*(Other `target` variant: `{ "type": "asset_group", "group_id": "uuid" }`. Other `access_policy` variants: `{ "type": "public_link" }`, `{ "type": "authenticated_any" }`, `{ "type": "allowed_domains", "domains": ["acme.com"] }`, `{ "type": "email_otp", "allowed_emails": ["alice@example.com"], "allowed_domains": ["acme.com"] }` where empty arrays permit any verified email.)*
 
 #### Recipient Share Portal & Downloads
 
 | Method & Path | Auth | Request & Response |
 |---|---|---|
 | `GET /s/{share_token}` | Public | Serves the HTML Share Download Portal (`frontend/index.html` or `share.html`) with `Cache-Control: no-store`. |
-| `GET /api/shares/{token}/info` | Policy-dependent | Optional `X-Share-Passphrase` header. Returns `200 OK` `PublicShareInfoDto`: `{ "title", "lifecycle_state", "access_policy_type", "requires_authentication", "requires_passphrase", "passphrase_verified", "access_granted", "available_from", "expires_at", "remaining_downloads", "assets": [...] }` (`assets` list is populated **only** when `lifecycle_state == "active"` AND `access_granted == true` AND (`!requires_passphrase` OR `passphrase_verified`)). |
+| `GET /api/shares/{token}/info` | Policy-dependent | Optional `X-Share-Passphrase` header and/or share-scoped `distribuk_otp_grant` cookie. Returns `200 OK` (`Cache-Control: no-store`) `PublicShareInfoDto`: `{ "title", "target_type", "lifecycle_state", "access_policy_type", "requires_authentication", "requires_email_otp", "otp_verified", "otp_verified_email", "requires_passphrase", "passphrase_verified", "access_granted", "available_from", "expires_at", "remaining_downloads", "assets": [...] }` (`assets` list is populated **only** when `lifecycle_state == "active"` AND `access_granted == true` AND (`!requires_passphrase` OR `passphrase_verified`)). |
+| `POST /api/shares/{token}/otp/request` | Public + CSRF | JSON `{ "email": "..." }`. Enforces 4-layer anti-bombing limits (per-IP 10/10m, per-share 20/hr, per-(share,email) 60s cooldown + 3/10m persistent window, + synthetic anti-enumeration mirror). Always returns uniform `200 OK` `{ "sent": true, "cooldown_secs": 60, "expires_in_secs": 600 }` when allowlists are configured (sending zero emails and writing zero challenge files for unpermitted addresses while logging `UnauthorizedAccessAttempt`). |
+| `POST /api/shares/{token}/otp/verify` | Public + CSRF | JSON `{ "email": "...", "code": "123456" }`. Constant-time HMAC-SHA256 verification under `otp_{share_id}.lock` with 5-attempt lockout (`429 OTP_LOCKED_OUT`) and atomic single-use consumption (mirrored synthetically for unpermitted emails to eliminate enumeration oracles). On success returns `200 OK` (`Cache-Control: no-store`) `PublicShareInfoDto` and sets `Set-Cookie: distribuk_otp_grant=<token>; HttpOnly; SameSite=Lax; Path=/api/shares/{token}; Max-Age=1800[; Secure]`. |
 | `POST /api/shares/{token}/verify-passphrase` | Policy-dependent + CSRF | JSON `{ "passphrase": "..." }`. Verifies passphrase in constant time, returns `200 OK` with unlocked `PublicShareInfoDto`, or `403 INVALID_PASSPHRASE` (audits + alerts owner). |
 | `GET /api/shares/{token}/download/{asset_id}` | Policy-dependent | Optional `X-Share-Passphrase` header. Atomically checks all policies, increments download counters, decrypts blob, verifies SHA-256, audits, notifies owner. Returns `200 OK` binary stream + `Content-Disposition: attachment; filename="..."` + `X-Content-SHA256` + `Cache-Control: no-store`. |
 | `GET /api/shares/{token}/download-zip` | Policy-dependent | Optional `X-Share-Passphrase` header. For `AssetGroup` shares (or single asset wrapped in zip). Atomically checks all policies, increments download count by 1, decrypts & verifies every asset, streams `application/zip` (`Content-Disposition: attachment; filename="{group_name}.zip"`). |
@@ -994,18 +1026,21 @@ api_per_minute = 120                        # DISTRIBUK_RATE_LIMIT_API_PER_MIN
 auth_per_minute = 30                        # DISTRIBUK_RATE_LIMIT_AUTH_PER_MIN
 download_per_minute = 30                    # DISTRIBUK_RATE_LIMIT_DOWNLOAD_PER_MIN
 passphrase_failures_per_15m = 10            # DISTRIBUK_RATE_LIMIT_PASSPHRASE_FAIL_15M
+otp_requests_per_ip_10m = 10                # DISTRIBUK_RATE_LIMIT_OTP_REQ_IP_10M
+otp_verify_per_ip_10m = 20                  # DISTRIBUK_RATE_LIMIT_OTP_VERIFY_IP_10M
+otp_requests_per_share_hour = 20            # DISTRIBUK_RATE_LIMIT_OTP_SHARE_HOUR
 ```
 
 ### 10.3 Startup Sequence & Background Reaper
 
 1. Load config (`distribuk.toml` + `DISTRIBUK_*` overrides) and initialize structured `tracing`.
-2. Ensure `data_dir` subdirectories exist (`keys/` mode `0700`, `locks/`, `users/`, `assets/`, `groups/`, `shares/`, `sessions/`, `oauth_states/`, `quotas/`, `audit/entries/`, and `blobs/` or `mail_capture/` as configured).
+2. Ensure `data_dir` subdirectories exist (`keys/` mode `0700`, `locks/`, `users/`, `assets/`, `groups/`, `shares/`, `sessions/`, `oauth_states/`, `otp_challenges/`, `otp_grants/`, `quotas/`, `audit/entries/`, and `blobs/` or `mail_capture/` as configured).
 3. Load or bootstrap `MasterKeyMaterial` in `distribuk-crypto` (`0600`).
 4. Instantiate outbound adapters (`PqCryptoAdapter`, `EncryptedFileMetadataStore`, `EncryptedFileAuditLog`, `LocalFsBlobStorage` or `S3BlobStorage`, configured `EmailPort` adapter, `GoogleOAuth2Adapter`, `SystemClock`, `RandomIdGenerator`).
 5. Apply static `[quotas.overrides]` from config if not already overridden in encrypted `overrides.quotas.enc`.
 6. Wire application use-case services (`AuthService`, `AssetService`, `ShareService`, `DownloadService`, `AuditService`, `UserQuotaService`).
 7. Spawn background Tokio reaper task (interval `reaper_interval_secs`) that:
-   - Purges expired `sessions/*.session.enc` and `oauth_states/*.oauth.enc`.
+   - Purges expired `sessions/*.session.enc`, `oauth_states/*.oauth.enc`, `otp_challenges/*.otp.enc`, and `otp_grants/*.grant.enc`.
    - Scans shares for newly expired (`ExpiredByTime` / `ExpiredByInactivity`) shares where `expiry_notified_at.is_none()`, appends `ShareExpired` audit entry, dispatches `ShareExpiredAlert` email, and atomically records `expiry_notified_at`.
    - When `[storage.audit_archive]` is enabled, seals expired hot audit entries into immutable PQ-encrypted S3/Tigris segments (`If-None-Match: *` + `HEAD` verification), commits ML-DSA-65 signed `audit/checkpoints.audit.enc`, and prunes the archived local `.audit.enc` files.
 8. Bind Axum HTTP listener (`distribuk-web`) with graceful shutdown on `SIGINT`/`SIGTERM`.
@@ -1014,8 +1049,8 @@ passphrase_failures_per_15m = 10            # DISTRIBUK_RATE_LIMIT_PASSPHRASE_FA
 
 ## 11. Verification & Assurance Strategy
 
-1. **Pure Domain Unit Tests (`distribuk-domain`)**: Exhaustive tests for all 6 expiration modes, combined AND-policy edge cases, scheduled + inactivity anchor rules, all 4 `AccessPolicy` modes, quota overflow checks, and filename/email/domain sanitization.
-2. **Formal Verification (`verus/`)**: Verus proof specifications verifying critical pure invariants — expiration policy monotonicity & AND-completeness, access-control soundness (unauthorized principal never granted access), quota overflow-freedom & conservation, and audit hash-chain sequence monotonicity.
+1. **Pure Domain Unit Tests (`distribuk-domain`)**: Exhaustive tests for all 6 expiration modes, combined AND-policy edge cases, scheduled + inactivity anchor rules, all 5 `AccessPolicy` modes (including `EmailOtp`), quota overflow checks, and filename/email/domain sanitization.
+2. **Formal Verification (`formal/`)**: Verus proof specifications (`--no-cheating`, 200 verified, 0 errors across 5 modules) verifying critical pure invariants — expiration policy monotonicity & AND-completeness, access-control & Email OTP challenge/grant soundness (`formal/otp_access.rs`), quota overflow-freedom & conservation, compliance/GPC dominance, and audit hash-chain sequence monotonicity.
 3. **Cryptographic & Storage Tests (`distribuk-crypto`, `distribuk-storage`)**: Round-trip ML-KEM-1024 + X25519 + AES-256-GCM envelope tests, AAD tamper rejection, ciphertext bit-flip rejection, ML-DSA-65 signature verification & tamper detection, concurrent `fs2` locking stress tests, atomic write crash safety, and SigV4 S3 tests against a local mock S3 server.
 4. **Application & HTTP Integration Tests (`distribuk-application`, `distribuk-web`)**: Full use-case tests with deterministic `FakeClock` and in-memory/temp-dir adapters; HTTP contract tests covering CSRF, security headers, rate limiting, and all status codes.
 5. **End-to-End Playwright Suite (`e2e/`)**: Runs the real compiled `distribuk-server` binary with local OAuth2 mock + `file_capture` email provider + local S3 mock, testing real browser OAuth2 login, asset & group uploads, quota enforcement, all expiration & access control modes, passphrase protection, email capture inspection, and audit log verification/export.

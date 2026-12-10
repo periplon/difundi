@@ -7,7 +7,7 @@
  */
 
 import * as api from './api.js';
-import { t, onLocaleChange, renderLanguageSwitcher } from './i18n/index.js';
+import { t, isRtl, onLocaleChange, renderLanguageSwitcher } from './i18n/index.js';
 import { renderA11yTrigger } from './a11y.js';
 import { onComplianceChange, renderComplianceFooter } from './compliance.js';
 import {
@@ -21,12 +21,14 @@ import {
   formatCountdown,
   formatNumber,
   truncateHash,
+  validateEmail,
   normalizeLifecycle,
   describeAccessPolicy,
   copyToClipboard,
   showToast,
   registerCountdown,
   clearAllCountdowns,
+  announce,
 } from './utils.js';
 
 export async function renderSharePortal(root, token) {
@@ -41,6 +43,62 @@ export async function renderSharePortal(root, token) {
   let inlineError = null;
   let downloadingId = null; // asset_id or '__zip__'
   let loadingInitial = true;
+  // Email OTP state (persists across locale & accessibility re-renders).
+  let otpStep = 'email'; // 'email' | 'code'
+  let otpEmail = '';
+  let otpCode = '';
+  let otpCooldownUntilMs = 0;
+  let otpTtlMinutes = 10;
+  let otpError = null; // { key: string, params?: object, raw?: string } | null
+  let otpSubmitting = false;
+
+  /**
+   * Normalizes ASCII, Eastern Arabic-Indic (٠-٩), and Extended Arabic-Indic/Persian (۰-۹)
+   * numerals to ASCII 0-9, strips all non-digits, and limits to 6 characters.
+   */
+  function normalizeOtpDigits(raw) {
+    return String(raw || '')
+      .replace(/[\u0660-\u0669]/g, (ch) => String(ch.charCodeAt(0) - 0x0660))
+      .replace(/[\u06F0-\u06F9]/g, (ch) => String(ch.charCodeAt(0) - 0x06f0))
+      .replace(/\D/g, '')
+      .slice(0, 6);
+  }
+
+  /**
+   * Wraps LTR tokens (such as email addresses) in Unicode LRI/PDI isolates inside RTL prose
+   * so addresses starting with digits or punctuation never reorder next to Arabic text.
+   */
+  function bidiIsolateLtr(value) {
+    const str = String(value || '');
+    return isRtl() ? `\u2066${str}\u2069` : str;
+  }
+
+  function resolveOtpErrorText(errDesc) {
+    if (!errDesc) return '';
+    if (typeof errDesc === 'string') return errDesc;
+    if (errDesc.key) {
+      const params = errDesc.params ? { ...errDesc.params } : null;
+      if (params && typeof params.seconds === 'number') {
+        params.seconds = formatNumber(params.seconds);
+      }
+      return t(errDesc.key, params);
+    }
+    return errDesc.raw || '';
+  }
+
+  function descriptorFromOtpError(err, fallbackKey) {
+    const retrySecs = Number(err?.retryAfter || err?.details?.retry_after_secs || 0);
+    if ((err?.code === 'RATE_LIMITED' || err?.code === 'OTP_COOLDOWN_ACTIVE') && retrySecs > 0) {
+      return { key: 'portal.otpRateLimited', params: { seconds: retrySecs } };
+    }
+    if (api.isKnownErrorCode(err?.code) && err.code !== 'VALIDATION_ERROR') {
+      return { key: `error.${err.code}` };
+    }
+    if (err?.message) {
+      return { raw: err.message };
+    }
+    return { key: fallbackKey, params: { status: err?.status || 0 } };
+  }
 
   const returnToPath = window.location.pathname;
   const googleSignInHref = `/auth/google?return_to=${encodeURIComponent(returnToPath)}`;
@@ -232,6 +290,26 @@ export async function renderSharePortal(root, token) {
       return renderScheduledCard({ title: null, available_from: avail });
     }
 
+    if (code === 'OTP_REQUIRED') {
+      return renderOtpVerificationCard({
+        title: null,
+        access_policy_type: 'email_otp',
+        requires_email_otp: true,
+        otp_verified: false,
+        access_granted: false,
+      });
+    }
+
+    if (code === 'EMAIL_PROVIDER_REQUIRED_FOR_OTP') {
+      return renderTerminalCard({
+        iconName: 'mail',
+        tone: 'warning',
+        badgeText: t('policy.emailOtpUnavailableBadge'),
+        heading: t('portal.otpUnavailableTitle'),
+        description: t('portal.otpUnavailableDesc'),
+      });
+    }
+
     if (status === 401 || code === 'AUTHENTICATION_REQUIRED') {
       return renderAuthRequiredCard({ title: null, access_policy_type: 'authenticated_any' });
     }
@@ -375,6 +453,430 @@ export async function renderSharePortal(root, token) {
     );
   }
 
+  function renderTwoFactorStepper(activeStep) {
+    return el(
+      'ol',
+      { className: 'portal-2fa-steps', 'aria-label': t('portal.twoFactorStepsAria') },
+      el(
+        'li',
+        {
+          className: `portal-2fa-step ${activeStep === 1 ? 'is-current' : 'is-done'}`,
+          'aria-current': activeStep === 1 ? 'step' : null,
+        },
+        activeStep > 1 ? icon('checkCircle', { size: 14 }) : icon('mailCheck', { size: 14 }),
+        el('span', null, activeStep > 1 ? t('portal.twoFactorStep1Done') : t('portal.twoFactorStep1')),
+      ),
+      el(
+        'li',
+        {
+          className: `portal-2fa-step ${activeStep === 2 ? 'is-current' : ''}`,
+          'aria-current': activeStep === 2 ? 'step' : null,
+        },
+        icon('key', { size: 14 }),
+        el('span', null, t('portal.twoFactorStep2')),
+      ),
+    );
+  }
+
+  function renderOtpVerificationCard(info) {
+    const isCodeStep = otpStep === 'code';
+    const currentErrorText = resolveOtpErrorText(otpError);
+    const badgeRow = el(
+      'div',
+      { className: 'badge-row center-row' },
+      el('span', { className: 'badge badge-otp' }, icon('mailCheck', { size: 14 }), t('policy.emailOtp')),
+      info.requires_passphrase
+        ? el('span', { className: 'badge badge-pq' }, icon('lock', { size: 14 }), t('qr.passphraseProtected'))
+        : null,
+    );
+
+    if (!isCodeStep) {
+      const errorEl = el(
+        'div',
+        {
+          id: 'portal-otp-request-error',
+          className: 'inline-alert inline-alert-danger',
+          role: 'alert',
+          hidden: !currentErrorText,
+        },
+        currentErrorText,
+      );
+      const emailInput = el('input', {
+        id: 'portal-otp-email-input',
+        type: 'email',
+        className: 'input bidi-ltr',
+        dir: 'ltr',
+        autocomplete: 'email',
+        inputmode: 'email',
+        autocapitalize: 'none',
+        spellcheck: 'false',
+        required: true,
+        disabled: otpSubmitting,
+        value: otpEmail,
+        placeholder: t('portal.otpEmailPlaceholder'),
+        'aria-invalid': currentErrorText ? 'true' : null,
+        'aria-describedby': 'portal-otp-email-hint portal-otp-request-error',
+        onInput: (e) => {
+          otpEmail = e.target.value;
+          if (otpError) {
+            otpError = null;
+            errorEl.textContent = '';
+            errorEl.hidden = true;
+            emailInput.removeAttribute('aria-invalid');
+          }
+        },
+      });
+      const sendBtnLabel = el('span', null, otpSubmitting ? t('portal.otpSendingBtn') : t('portal.otpSendBtn'));
+      const sendBtn = el(
+        'button',
+        {
+          id: 'portal-otp-send-btn',
+          type: 'submit',
+          className: 'btn btn-primary btn-lg btn-block',
+          disabled: otpSubmitting,
+        },
+        icon('mail', { size: 18 }),
+        sendBtnLabel,
+      );
+
+      const form = el(
+        'form',
+        {
+          id: 'portal-otp-request-form',
+          className: 'portal-otp-form',
+          novalidate: true,
+          onSubmit: async (e) => {
+            e.preventDefault();
+            if (otpSubmitting) return;
+            const normalized = validateEmail(emailInput.value);
+            if (!normalized) {
+              otpError = { key: 'portal.otpInvalidEmail' };
+              errorEl.textContent = resolveOtpErrorText(otpError);
+              errorEl.hidden = false;
+              emailInput.setAttribute('aria-invalid', 'true');
+              emailInput.focus();
+              return;
+            }
+            otpEmail = normalized;
+            otpSubmitting = true;
+            otpError = null;
+            sendBtn.disabled = true;
+            sendBtnLabel.textContent = t('portal.otpSendingBtn');
+            emailInput.disabled = true;
+            emailInput.removeAttribute('aria-invalid');
+            errorEl.hidden = true;
+
+            try {
+              const res = await api.requestShareOtp(token, normalized);
+              otpSubmitting = false;
+              otpStep = 'code';
+              otpCode = '';
+              const cdSecs = Number(res?.cooldown_secs) || 60;
+              const expSecs = Number(res?.expires_in_secs) || 600;
+              otpCooldownUntilMs = Date.now() + cdSecs * 1000;
+              otpTtlMinutes = Math.max(1, Math.round(expSecs / 60));
+              otpError = null;
+              render();
+              announce(t('portal.otpSentAnnounce'));
+              requestAnimationFrame(() => {
+                document.getElementById('portal-otp-code-input')?.focus();
+              });
+            } catch (err) {
+              otpSubmitting = false;
+              sendBtn.disabled = false;
+              sendBtnLabel.textContent = t('portal.otpSendBtn');
+              emailInput.disabled = false;
+              otpError = descriptorFromOtpError(err, 'error.GENERIC');
+              errorEl.textContent = resolveOtpErrorText(otpError);
+              errorEl.hidden = false;
+              emailInput.setAttribute('aria-invalid', 'true');
+              emailInput.focus();
+            }
+          },
+        },
+        el(
+          'div',
+          { className: 'field' },
+          el('label', { for: 'portal-otp-email-input', className: 'field-label' }, t('portal.otpEmailLabel')),
+          emailInput,
+          el('p', { id: 'portal-otp-email-hint', className: 'field-hint' }, t('portal.otpEmailHint')),
+        ),
+        errorEl,
+        sendBtn,
+      );
+
+      return el(
+        'section',
+        {
+          id: 'portal-otp-email-card',
+          className: 'card portal-card portal-status-card',
+          'aria-labelledby': 'portal-state-title',
+        },
+        info.requires_passphrase ? renderTwoFactorStepper(1) : null,
+        el('div', { className: 'status-hero-icon tone-otp' }, icon('mailCheck', { size: 28 })),
+        badgeRow,
+        el('h1', { id: 'portal-state-title', className: 'portal-heading' }, info.title || t('portal.otpTitle')),
+        el('p', { className: 'portal-description' }, t('portal.otpStep1Desc')),
+        form,
+      );
+    }
+
+    // Step 2: 6-Digit Verification Code Entry
+    const sentNotice = el(
+      'div',
+      { id: 'portal-otp-sent-notice', className: 'inline-alert inline-alert-info', role: 'status' },
+      icon('mailCheck', { size: 18 }),
+      el(
+        'span',
+        null,
+        t('portal.otpSentBanner', {
+          email: bidiIsolateLtr(otpEmail),
+          minutes: formatNumber(otpTtlMinutes),
+        }),
+      ),
+    );
+    const errorEl = el(
+      'div',
+      {
+        id: 'portal-otp-verify-error',
+        className: 'inline-alert inline-alert-danger',
+        role: 'alert',
+        hidden: !currentErrorText,
+      },
+      currentErrorText,
+    );
+    const codeInput = el('input', {
+      id: 'portal-otp-code-input',
+      type: 'text',
+      className: 'input mono tabular otp-code-input bidi-ltr',
+      dir: 'ltr',
+      inputmode: 'numeric',
+      autocomplete: 'one-time-code',
+      maxlength: '6',
+      pattern: '[0-9]{6}',
+      placeholder: '000000',
+      required: true,
+      disabled: otpSubmitting,
+      value: otpCode,
+      'aria-invalid': currentErrorText ? 'true' : null,
+      'aria-describedby': 'portal-otp-code-hint portal-otp-verify-error',
+      onInput: (e) => {
+        const cleaned = normalizeOtpDigits(e.target.value);
+        otpCode = cleaned;
+        if (e.target.value !== cleaned) e.target.value = cleaned;
+        if (otpError) {
+          otpError = null;
+          errorEl.textContent = '';
+          errorEl.hidden = true;
+          codeInput.removeAttribute('aria-invalid');
+        }
+      },
+      onPaste: (e) => {
+        e.preventDefault();
+        const pasted = e.clipboardData?.getData('text') || '';
+        const cleaned = normalizeOtpDigits(pasted);
+        otpCode = cleaned;
+        codeInput.value = cleaned;
+        if (otpError) {
+          otpError = null;
+          errorEl.textContent = '';
+          errorEl.hidden = true;
+          codeInput.removeAttribute('aria-invalid');
+        }
+      },
+    });
+    const verifyBtnLabel = el('span', null, otpSubmitting ? t('portal.otpVerifyingBtn') : t('portal.otpVerifyBtn'));
+    const verifyBtn = el(
+      'button',
+      {
+        id: 'portal-otp-verify-btn',
+        type: 'submit',
+        className: 'btn btn-primary btn-lg btn-block',
+        disabled: otpSubmitting,
+      },
+      icon('shieldCheck', { size: 18 }),
+      verifyBtnLabel,
+    );
+
+    const resendLabel = el('span', null, t('portal.otpResendBtn'));
+    let changeEmailBtn = null;
+
+    function setStep2Busy(busy) {
+      otpSubmitting = busy;
+      codeInput.disabled = busy;
+      verifyBtn.disabled = busy;
+      if (changeEmailBtn) changeEmailBtn.disabled = busy;
+      updateCooldownTick(Date.now());
+    }
+
+    const resendBtn = el(
+      'button',
+      {
+        id: 'portal-otp-resend-btn',
+        type: 'button',
+        className: 'btn btn-secondary',
+        onClick: async () => {
+          if (otpSubmitting || Date.now() < otpCooldownUntilMs) return;
+          setStep2Busy(true);
+          otpError = null;
+          errorEl.textContent = '';
+          errorEl.hidden = true;
+          codeInput.removeAttribute('aria-invalid');
+          try {
+            const res = await api.requestShareOtp(token, otpEmail);
+            const cdSecs = Number(res?.cooldown_secs) || 60;
+            otpCooldownUntilMs = Date.now() + cdSecs * 1000;
+            otpCode = '';
+            codeInput.value = '';
+            codeInput.removeAttribute('aria-invalid');
+            setStep2Busy(false);
+            showToast(t('portal.otpResentToast'), 'success');
+            codeInput.focus();
+          } catch (err) {
+            const retrySecs = Number(err?.retryAfter || err?.details?.retry_after_secs || 0);
+            if ((err.code === 'OTP_COOLDOWN_ACTIVE' || err.code === 'RATE_LIMITED') && retrySecs > 0) {
+              otpCooldownUntilMs = Date.now() + retrySecs * 1000;
+            }
+            otpError = descriptorFromOtpError(err, 'error.GENERIC');
+            setStep2Busy(false);
+            errorEl.textContent = resolveOtpErrorText(otpError);
+            errorEl.hidden = false;
+          }
+        },
+      },
+      icon('refresh', { size: 16 }),
+      resendLabel,
+    );
+
+    function updateCooldownTick(nowMs) {
+      const rem = Math.ceil((otpCooldownUntilMs - nowMs) / 1000);
+      if (rem > 0) {
+        resendBtn.disabled = true;
+        const nextText = t('portal.otpResendCountdown', { seconds: formatNumber(rem) });
+        if (resendLabel.textContent !== nextText) {
+          resendLabel.textContent = nextText;
+        }
+      } else {
+        resendBtn.disabled = otpSubmitting;
+        const nextText = t('portal.otpResendBtn');
+        if (resendLabel.textContent !== nextText) {
+          resendLabel.textContent = nextText;
+        }
+      }
+    }
+    updateCooldownTick(Date.now());
+    registerCountdown(updateCooldownTick);
+
+    changeEmailBtn = el(
+      'button',
+      {
+        id: 'portal-otp-change-email-btn',
+        type: 'button',
+        className: 'btn btn-ghost',
+        disabled: otpSubmitting,
+        onClick: () => {
+          if (otpSubmitting) return;
+          otpStep = 'email';
+          otpCode = '';
+          otpError = null;
+          render();
+          requestAnimationFrame(() => {
+            document.getElementById('portal-otp-email-input')?.focus();
+          });
+        },
+      },
+      icon('arrowLeft', { size: 16, directional: true }),
+      el('span', null, t('portal.otpChangeEmailBtn')),
+    );
+
+    const verifyForm = el(
+      'form',
+      {
+        id: 'portal-otp-verify-form',
+        className: 'portal-otp-form',
+        novalidate: true,
+        onSubmit: async (e) => {
+          e.preventDefault();
+          if (otpSubmitting) return;
+          const digits = normalizeOtpDigits(codeInput.value);
+          otpCode = digits;
+          if (codeInput.value !== digits) codeInput.value = digits;
+          if (digits.length !== 6) {
+            otpError = { key: 'portal.otpCodeIncomplete' };
+            errorEl.textContent = resolveOtpErrorText(otpError);
+            errorEl.hidden = false;
+            codeInput.setAttribute('aria-invalid', 'true');
+            codeInput.focus();
+            return;
+          }
+          verifyBtnLabel.textContent = t('portal.otpVerifyingBtn');
+          setStep2Busy(true);
+          errorEl.hidden = true;
+
+          try {
+            const unlocked = await api.verifyShareOtp(token, otpEmail, digits);
+            otpSubmitting = false;
+            otpStep = 'email';
+            otpCode = '';
+            otpCooldownUntilMs = 0;
+            otpError = null;
+            if (unlocked && unlocked.lifecycle_state) {
+              shareInfo = unlocked;
+            } else {
+              await refreshShareInfo();
+            }
+            showToast(t('portal.otpVerifiedToast'), 'success');
+            announce(t('portal.otpVerifiedToast'));
+            render();
+            if (shareInfo?.requires_passphrase && !shareInfo?.passphrase_verified) {
+              requestAnimationFrame(() => {
+                document.getElementById('portal-passphrase-input')?.focus();
+              });
+            } else {
+              requestAnimationFrame(() => {
+                document.getElementById('main-content')?.focus();
+              });
+            }
+          } catch (err) {
+            verifyBtnLabel.textContent = t('portal.otpVerifyBtn');
+            otpError = descriptorFromOtpError(err, 'error.INVALID_OTP');
+            setStep2Busy(false);
+            errorEl.textContent = resolveOtpErrorText(otpError);
+            errorEl.hidden = false;
+            codeInput.setAttribute('aria-invalid', 'true');
+            codeInput.focus();
+            codeInput.select();
+          }
+        },
+      },
+      sentNotice,
+      el(
+        'div',
+        { className: 'field' },
+        el('label', { for: 'portal-otp-code-input', className: 'field-label' }, t('portal.otpCodeLabel')),
+        codeInput,
+        el('p', { id: 'portal-otp-code-hint', className: 'field-hint' }, t('portal.otpCodeHint')),
+      ),
+      errorEl,
+      verifyBtn,
+      el('div', { className: 'portal-otp-secondary-actions' }, resendBtn, changeEmailBtn),
+    );
+
+    return el(
+      'section',
+      {
+        id: 'portal-otp-code-card',
+        className: 'card portal-card portal-status-card',
+        'aria-labelledby': 'portal-state-title',
+      },
+      info.requires_passphrase ? renderTwoFactorStepper(1) : null,
+      el('div', { className: 'status-hero-icon tone-otp' }, icon('mailCheck', { size: 28 })),
+      badgeRow,
+      el('h1', { id: 'portal-state-title', className: 'portal-heading' }, info.title || t('portal.otpTitle')),
+      verifyForm,
+    );
+  }
+
   function renderPassphraseCard(info) {
     let showPass = false;
     let submitting = false;
@@ -442,9 +944,16 @@ export async function renderSharePortal(root, token) {
           } catch (err) {
             submitting = false;
             submitBtn.disabled = false;
+            if (err.code === 'OTP_REQUIRED') {
+              otpStep = 'email';
+              otpCode = '';
+              otpError = { key: 'error.OTP_REQUIRED' };
+              await refreshShareInfo();
+              return;
+            }
             let msg = err.message || t('portal.passphraseIncorrect');
             if (err.code === 'RATE_LIMITED' && err.retryAfter) {
-              msg = t('portal.passphraseRateLimited', { seconds: err.retryAfter });
+              msg = t('portal.passphraseRateLimited', { seconds: formatNumber(Number(err.retryAfter) || 60) });
             }
             errorEl.textContent = msg;
             errorEl.hidden = false;
@@ -464,11 +973,27 @@ export async function renderSharePortal(root, token) {
       submitBtn,
     );
 
+    const verifiedEmail = info.otp_verified_email || otpEmail;
+    const isOtp2fa = Boolean(info.requires_email_otp && info.otp_verified);
+
     return el(
       'section',
       { className: 'card portal-card portal-status-card', 'aria-labelledby': 'portal-state-title' },
+      isOtp2fa ? renderTwoFactorStepper(2) : null,
       el('div', { className: 'status-hero-icon tone-pq' }, icon('key', { size: 28 })),
-      el('span', { className: 'badge badge-pq' }, icon('lock', { size: 14 }), t('qr.passphraseProtected')),
+      el(
+        'div',
+        { className: 'badge-row center-row' },
+        isOtp2fa
+          ? el(
+              'span',
+              { id: 'portal-otp-verified-badge', className: 'badge badge-success' },
+              icon('mailCheck', { size: 14 }),
+              verifiedEmail ? t('portal.otpVerifiedBadge', { email: bidiIsolateLtr(verifiedEmail) }) : t('portal.twoFactorStep1Done'),
+            )
+          : null,
+        el('span', { className: 'badge badge-pq' }, icon('lock', { size: 14 }), t('qr.passphraseProtected')),
+      ),
       el('h1', { id: 'portal-state-title', className: 'portal-heading' }, info.title || t('portal.passphraseTitle')),
       el('p', { className: 'portal-description' }, t('portal.passphraseDesc')),
       form,
@@ -483,11 +1008,35 @@ export async function renderSharePortal(root, token) {
 
     const metaPills = [
       el('span', { className: 'badge badge-success' }, icon('checkCircle', { size: 14 }), t('lifecycle.active')),
-      el('span', { className: 'badge badge-neutral' }, icon(policy.icon, { size: 14 }), policy.label),
+      el(
+        'span',
+        { className: policy.type === 'email_otp' ? 'badge badge-otp' : 'badge badge-neutral' },
+        icon(policy.icon, { size: 14 }),
+        policy.label,
+      ),
     ];
 
+    const verifiedEmail = info.otp_verified_email || otpEmail;
+    if (info.otp_verified && verifiedEmail) {
+      metaPills.push(
+        el(
+          'span',
+          { id: 'portal-otp-verified-badge', className: 'badge badge-success' },
+          icon('mailCheck', { size: 14 }),
+          t('portal.otpVerifiedBadge', { email: bidiIsolateLtr(verifiedEmail) }),
+        ),
+      );
+    }
+
     if (info.requires_passphrase) {
-      metaPills.push(el('span', { className: 'badge badge-pq' }, icon('unlock', { size: 14 }), t('portal.passphraseVerified')));
+      metaPills.push(
+        el(
+          'span',
+          { id: 'portal-passphrase-verified-badge', className: 'badge badge-pq' },
+          icon('unlock', { size: 14 }),
+          t('portal.passphraseVerified'),
+        ),
+      );
     }
 
     if (info.remaining_downloads !== null && info.remaining_downloads !== undefined) {
@@ -744,6 +1293,12 @@ export async function renderSharePortal(root, token) {
         });
       } else if (lc.key === 'scheduled') {
         contentNode = renderScheduledCard(shareInfo);
+      } else if (
+        (shareInfo.requires_email_otp || shareInfo.access_policy_type === 'email_otp') &&
+        !shareInfo.otp_verified &&
+        shareInfo.access_granted === false
+      ) {
+        contentNode = renderOtpVerificationCard(shareInfo);
       } else if (shareInfo.requires_authentication && !meData.authenticated) {
         contentNode = renderAuthRequiredCard(shareInfo);
       } else if (meData.authenticated && shareInfo.access_granted === false) {

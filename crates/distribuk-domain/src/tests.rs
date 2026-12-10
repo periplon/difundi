@@ -384,58 +384,176 @@ fn access_policy_all_four_modes_owner_bypass_and_passphrase() {
     // 1. PublicLink
     let mut share = base_share(created);
     share.access_policy = AccessPolicy::PublicLink;
-    assert!(share.can_access(created, None, None, false).is_ok());
+    assert!(share.can_access(created, None, None, None, false).is_ok());
 
     // 2. AuthenticatedAny
     share.access_policy = AccessPolicy::AuthenticatedAny;
     assert_eq!(
-        share.can_access(created, None, None, false),
+        share.can_access(created, None, None, None, false),
         Err(DomainError::AuthenticationRequired)
     );
-    assert!(share.can_access(created, Some(&bob), None, false).is_ok());
+    assert!(share.can_access(created, Some(&bob), None, None, false).is_ok());
 
     // 3. SpecificEmails
     share.access_policy = AccessPolicy::SpecificEmails {
         emails: vec![Email::parse("alice@acme.com").unwrap()],
     };
     assert_eq!(
-        share.can_access(created, None, None, false),
+        share.can_access(created, None, None, None, false),
         Err(DomainError::AuthenticationRequired)
     );
-    assert!(share.can_access(created, Some(&alice), None, false).is_ok());
+    assert!(share.can_access(created, Some(&alice), None, None, false).is_ok());
     assert_eq!(
-        share.can_access(created, Some(&bob), None, false),
+        share.can_access(created, Some(&bob), None, None, false),
         Err(DomainError::AccessDenied)
     );
     // Owner always passes access policy check
-    assert!(share.can_access(created, Some(&owner), None, false).is_ok());
+    assert!(share.can_access(created, Some(&owner), None, None, false).is_ok());
 
     // 4. AllowedDomains
     share.access_policy = AccessPolicy::AllowedDomains {
         domains: vec![Domain::parse("acme.com").unwrap()],
     };
     assert_eq!(
-        share.can_access(created, None, None, false),
+        share.can_access(created, None, None, None, false),
         Err(DomainError::AuthenticationRequired)
     );
-    assert!(share.can_access(created, Some(&alice), None, false).is_ok());
+    assert!(share.can_access(created, Some(&alice), None, None, false).is_ok());
     assert_eq!(
-        share.can_access(created, Some(&bob), None, false),
+        share.can_access(created, Some(&bob), None, None, false),
         Err(DomainError::AccessDenied)
     );
-    assert!(share.can_access(created, Some(&owner), None, false).is_ok());
+    assert!(share.can_access(created, Some(&owner), None, None, false).is_ok());
 
     // 5. Orthogonal Passphrase requirement
     share.passphrase_hash = Some("$argon2id$v=19$m=19456,t=2,p=1$salt$hash".into());
     assert_eq!(
-        share.can_access(created, Some(&alice), None, false),
+        share.can_access(created, Some(&alice), None, None, false),
         Err(DomainError::PassphraseRequired)
     );
-    assert!(share.can_access(created, Some(&alice), None, true).is_ok());
+    assert!(share.can_access(created, Some(&alice), None, None, true).is_ok());
 
-    // AccessPolicy validation rejects empty lists
+    // AccessPolicy validation rejects empty lists for SpecificEmails/AllowedDomains, allows empty for EmailOtp
     assert!(AccessPolicy::SpecificEmails { emails: vec![] }.validate().is_err());
     assert!(AccessPolicy::AllowedDomains { domains: vec![] }.validate().is_err());
+    assert!(AccessPolicy::EmailOtp {
+        allowed_emails: vec![],
+        allowed_domains: vec![],
+    }
+    .validate()
+    .is_ok());
+}
+
+#[test]
+fn email_otp_policy_challenge_and_grant_invariants() {
+    use crate::{
+        OTP_EMAIL_SEND_WINDOW_SECS, OTP_GRANT_TTL_SECS, OTP_MAX_ATTEMPTS,
+        OTP_RESEND_COOLDOWN_SECS, OTP_TTL_SECS, OtpChallenge, OtpChallengeId, OtpGrantToken,
+        OtpShareGrant, validate_otp_code,
+    };
+
+    let created = ts(2026, 12, 10, 12, 0, 0);
+    let owner = principal(1, "owner@example.com", false);
+    let alice = principal(2, "alice@acme.com", false);
+    let partner_email = Email::parse("partner@external.org").unwrap();
+    let domain_email = Email::parse("colleague@trusted.test").unwrap();
+    let outsider_email = Email::parse("eve@outsider.test").unwrap();
+
+    // 1. Restricted EmailOtp (allowed_emails + allowed_domains)
+    let mut share = base_share(created);
+    share.access_policy = AccessPolicy::EmailOtp {
+        allowed_emails: vec![partner_email.clone()],
+        allowed_domains: vec![Domain::parse("trusted.test").unwrap()],
+    };
+    assert!(!share.access_policy.requires_authentication());
+    assert!(share.access_policy.requires_email_otp());
+    assert!(share.access_policy.is_email_permitted_for_otp(&partner_email));
+    assert!(share.access_policy.is_email_permitted_for_otp(&domain_email));
+    assert!(!share.access_policy.is_email_permitted_for_otp(&outsider_email));
+
+    // Unverified caller (even authenticated non-owner Google user) gets OtpRequired
+    assert_eq!(
+        share.can_access(created, None, None, None, false),
+        Err(DomainError::OtpRequired)
+    );
+    assert_eq!(
+        share.can_access(created, Some(&alice), None, None, false),
+        Err(DomainError::OtpRequired)
+    );
+    // Owner bypasses OTP requirement
+    assert!(share.can_access(created, Some(&owner), None, None, false).is_ok());
+    // Permitted verified emails pass; unpermitted verified email rejected
+    assert!(share.can_access(created, None, Some(&partner_email), None, false).is_ok());
+    assert!(share.can_access(created, None, Some(&domain_email), None, false).is_ok());
+    assert_eq!(
+        share.can_access(created, None, Some(&outsider_email), None, false),
+        Err(DomainError::AccessDenied)
+    );
+
+    // 2. Open EmailOtp (both lists empty) + orthogonal Passphrase
+    share.access_policy = AccessPolicy::EmailOtp {
+        allowed_emails: vec![],
+        allowed_domains: vec![],
+    };
+    share.passphrase_hash = Some("$argon2id$v=19$m=19456,t=2,p=1$salt$hash".into());
+    assert_eq!(
+        share.can_access(created, None, None, None, true),
+        Err(DomainError::OtpRequired)
+    );
+    assert_eq!(
+        share.can_access(created, None, Some(&outsider_email), None, false),
+        Err(DomainError::PassphraseRequired)
+    );
+    assert!(share.can_access(created, None, Some(&outsider_email), None, true).is_ok());
+
+    // 3. OTP code validation
+    assert_eq!(validate_otp_code(" 042198 ").unwrap(), "042198");
+    assert!(validate_otp_code("12345").is_err());
+    assert!(validate_otp_code("1234567").is_err());
+    assert!(validate_otp_code("12a456").is_err());
+
+    // 4. OtpChallenge cooldown, 3/10m window, lockout, expiry, purge safety
+    let hmac1 = Sha256Hex::parse("a".repeat(64)).unwrap();
+    let hmac2 = Sha256Hex::parse("b".repeat(64)).unwrap();
+    let cid1 = OtpChallengeId::from_uuid(Uuid::from_u128(100));
+    let cid2 = OtpChallengeId::from_uuid(Uuid::from_u128(101));
+    let mut challenge = OtpChallenge::new(cid1, share.id, partner_email.clone(), hmac1, created);
+    assert!(!challenge.is_expired(created));
+    assert!(challenge.is_expired(created + Duration::seconds(OTP_TTL_SECS)));
+    assert!(!challenge.can_resend(created + Duration::seconds(OTP_RESEND_COOLDOWN_SECS - 1)));
+    assert!(challenge.can_resend(created + Duration::seconds(OTP_RESEND_COOLDOWN_SECS)));
+
+    // 5 failed attempts -> locked out
+    for i in 1..=OTP_MAX_ATTEMPTS {
+        let rem = challenge.record_failed_attempt();
+        assert_eq!(rem, OTP_MAX_ATTEMPTS - i);
+    }
+    assert!(challenge.is_locked_out());
+
+    // Resend after cooldown rotates id, resets attempts; 3 sends in 10 min blocks 4th send
+    let t2 = created + Duration::seconds(60);
+    challenge.rotate_for_resend(cid2, hmac2.clone(), t2);
+    assert_eq!(challenge.attempts, 0);
+    let t3 = created + Duration::seconds(120);
+    challenge.rotate_for_resend(cid1, hmac2.clone(), t3);
+    // 3rd send done at t=120s; at t=200s (>60s cooldown) 10-min window still blocks
+    let t4 = created + Duration::seconds(200);
+    assert!(!challenge.can_resend(t4));
+    assert_eq!(challenge.resend_retry_after_secs(t4), (OTP_EMAIL_SEND_WINDOW_SECS - 200) as u64);
+    // Cannot purge while rate-limit window is still active, even after marking consumed
+    challenge.mark_consumed(t4);
+    assert!(challenge.is_consumed());
+    assert!(!challenge.can_be_purged(t4));
+    assert!(challenge.can_be_purged(t3 + Duration::seconds(OTP_TTL_SECS)));
+
+    // 5. OtpShareGrant scope, expiry & redacted Debug
+    let token = OtpGrantToken::parse("A".repeat(43)).unwrap();
+    assert_eq!(format!("{token:?}"), "OtpGrantToken([REDACTED])");
+    let grant = OtpShareGrant::new(token, share.id, partner_email, created);
+    let other_share = ShareId::from_uuid(Uuid::from_u128(999));
+    assert!(grant.is_valid_for_share(share.id, created));
+    assert!(!grant.is_valid_for_share(other_share, created));
+    assert!(!grant.is_valid_for_share(share.id, created + Duration::seconds(OTP_GRANT_TTL_SECS)));
 }
 
 #[test]

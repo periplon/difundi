@@ -186,6 +186,23 @@ impl CryptoPort for MockCrypto {
     fn generate_random_bytes(&self, len: usize) -> AppResult<Vec<u8>> {
         Ok(vec![0x42; len])
     }
+
+    fn generate_otp_code(&self) -> AppResult<String> {
+        Ok("654321".into())
+    }
+
+    fn hash_otp(&self, id: distribuk_domain::OtpChallengeId, code: &str) -> Sha256Hex {
+        self.sha256_hex(format!("otp:{id}:{code}").as_bytes())
+    }
+
+    fn verify_otp(
+        &self,
+        id: distribuk_domain::OtpChallengeId,
+        code: &str,
+        expected: &Sha256Hex,
+    ) -> bool {
+        self.hash_otp(id, code) == *expected
+    }
 }
 
 fn fixed_time() -> DateTime<Utc> {
@@ -1362,4 +1379,107 @@ async fn audit_log_min_max_chunking_rollback_detection_scoped_query_and_fail_clo
         .await
         .unwrap_err();
     assert!(matches!(export_err, ApplicationError::IntegrityMismatch(_)));
+}
+
+#[tokio::test]
+async fn encrypted_metadata_store_otp_challenges_grants_aad_tamper_and_purge() {
+    use distribuk_application::OtpChallengeWrite;
+    use distribuk_domain::{OtpChallenge, OtpChallengeId, OtpGrantToken, OtpShareGrant};
+
+    let dir = TempDir::new("otp-storage");
+    let crypto: Arc<dyn CryptoPort> = Arc::new(MockCrypto::new());
+    let store = EncryptedFileMetadataStore::new(&dir.path, crypto.clone()).unwrap();
+    let now = Utc.with_ymd_and_hms(2026, 12, 10, 12, 0, 0).unwrap();
+
+    let share_a = ShareId::from_uuid(Uuid::new_v4());
+    let share_b = ShareId::from_uuid(Uuid::new_v4());
+    let email_bob = Email::parse("bob@partner.test").unwrap();
+    let email_carol = Email::parse("carol@partner.test").unwrap();
+    let cid1 = OtpChallengeId::from_uuid(Uuid::new_v4());
+    let cid2 = OtpChallengeId::from_uuid(Uuid::new_v4());
+    let hmac1 = crypto.hash_otp(cid1, "123456");
+    let hmac2 = crypto.hash_otp(cid2, "654321");
+
+    // 1. Create and rotate OTP challenges under otp_{share_id}.lock
+    let ch_bob = OtpChallenge::new(cid1, share_a, email_bob.clone(), hmac1.clone(), now);
+    let ch_bob_clone = ch_bob.clone();
+    store
+        .mutate_otp_challenge(
+            share_a,
+            &email_bob,
+            Box::new(move |existing| {
+                assert!(existing.is_none());
+                Ok(OtpChallengeWrite::Write(ch_bob_clone))
+            }),
+        )
+        .await
+        .unwrap();
+
+    let ch_carol = OtpChallenge::new(cid2, share_b, email_carol.clone(), hmac2.clone(), now);
+    let ch_carol_clone = ch_carol.clone();
+    store
+        .mutate_otp_challenge(
+            share_b,
+            &email_carol,
+            Box::new(move |_| Ok(OtpChallengeWrite::Write(ch_carol_clone))),
+        )
+        .await
+        .unwrap();
+
+    // Verify encrypted filenames use hashed stem (zero raw share_id or email in path)
+    let otp_files: Vec<String> = fs::read_dir(dir.path.join("otp_challenges"))
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(otp_files.len(), 2);
+    for fname in &otp_files {
+        assert!(fname.ends_with(".otp.enc"));
+        assert!(!fname.contains(&share_a.to_string()));
+        assert!(!fname.contains("bob"));
+    }
+
+    // 2. Put, get, and AAD-swap tamper detection on grants
+    let tok_a = OtpGrantToken::parse("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa").unwrap();
+    let tok_b = OtpGrantToken::parse("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb").unwrap();
+    let grant_a = OtpShareGrant::new(tok_a.clone(), share_a, email_bob.clone(), now);
+    let grant_b = OtpShareGrant::new(tok_b.clone(), share_b, email_carol.clone(), now);
+    store.put_otp_grant(&grant_a).await.unwrap();
+    store.put_otp_grant(&grant_b).await.unwrap();
+
+    let loaded_a = store.get_otp_grant(&tok_a).await.unwrap().unwrap();
+    assert_eq!(loaded_a.share_id, share_a);
+    assert_eq!(loaded_a.email, email_bob);
+
+    // File-swap attack across otp_grants/*.grant.enc MUST fail AAD verification
+    let grant_files: Vec<PathBuf> = fs::read_dir(dir.path.join("otp_grants"))
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .collect();
+    assert_eq!(grant_files.len(), 2);
+    let bytes_0 = fs::read(&grant_files[0]).unwrap();
+    let bytes_1 = fs::read(&grant_files[1]).unwrap();
+    fs::write(&grant_files[0], &bytes_1).unwrap();
+    let swap_err_a = store.get_otp_grant(&tok_a).await;
+    let swap_err_b = store.get_otp_grant(&tok_b).await;
+    assert!(
+        swap_err_a.is_err() || swap_err_b.is_err(),
+        "swapped .grant.enc file must fail AAD authentication"
+    );
+    // Restore original file before continuing
+    fs::write(&grant_files[0], &bytes_0).unwrap();
+
+    // 3. Per-share artifact deletion removes ONLY share_a's challenge & grant
+    let (removed_ch, removed_gr) = store.delete_otp_artifacts_for_share(share_a).await.unwrap();
+    assert_eq!(removed_ch, 1);
+    assert_eq!(removed_gr, 1);
+    assert!(store.get_otp_grant(&tok_a).await.unwrap().is_none());
+    assert!(store.get_otp_grant(&tok_b).await.unwrap().is_some());
+
+    // 4. Expired challenge & grant purging cleans share_b after TTL
+    let far_future = now + Duration::seconds(3600);
+    let purged_ch = store.purge_expired_otp_challenges(far_future).await.unwrap();
+    let purged_gr = store.purge_expired_otp_grants(far_future).await.unwrap();
+    assert_eq!(purged_ch, 1);
+    assert_eq!(purged_gr, 1);
+    assert!(store.get_otp_grant(&tok_b).await.unwrap().is_none());
 }

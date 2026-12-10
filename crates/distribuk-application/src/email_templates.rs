@@ -748,3 +748,83 @@ pub fn build_abuse_report_receipt_email(
         category: EmailCategory::AbuseReportReceipt,
     }
 }
+
+/// 8. Builds a localized `ShareOtpCode` verification email with a BiDi-isolated 6-digit code.
+///
+/// Passphrases are NEVER included and the code is NEVER logged.
+pub fn build_share_otp_email(
+    locale: Locale,
+    recipient: Email,
+    share_title: &str,
+    code: &str,
+    expires_in_minutes: u64,
+) -> EmailMessage {
+    let (subject, heading, intro, expiry_note, ignore_note) = match locale {
+        Locale::En => (
+            format!("Your Distribuk verification code for \"{share_title}\""),
+            "Email Verification Code",
+            format!("Use the one-time 6-digit verification code below to access \"{share_title}\":"),
+            format!("This code expires in {expires_in_minutes} minutes and can only be used once."),
+            "If you did not request this code, you can safely ignore this email.",
+        ),
+        Locale::Es => (
+            format!("Tu código de verificación de Distribuk para \"{share_title}\""),
+            "Código de verificación por correo",
+            format!("Usa el código de verificación de 6 dígitos de un solo uso para acceder a \"{share_title}\":"),
+            format!("Este código caduca en {expires_in_minutes} minutos y solo puede utilizarse una vez."),
+            "Si no solicitaste este código, puedes ignorar este correo de forma segura.",
+        ),
+        Locale::Fr => (
+            format!("Votre code de vérification Distribuk pour « {share_title} »"),
+            "Code de vérification par e-mail",
+            format!("Utilisez le code de vérification unique à 6 chiffres ci-dessous pour accéder à « {share_title} » :"),
+            format!("Ce code expire dans {expires_in_minutes} minutes et est à usage unique."),
+            "Si vous n'avez pas demandé ce code, vous pouvez ignorer cet e-mail en toute sécurité.",
+        ),
+        Locale::De => (
+            format!("Ihr Distribuk-Bestätigungscode für „{share_title}“"),
+            "E-Mail-Bestätigungscode",
+            format!("Verwenden Sie den folgenden einmaligen 6-stelligen Bestätigungscode für den Zugriff auf „{share_title}“:"),
+            format!("Dieser Code läuft in {expires_in_minutes} Minuten ab und kann nur einmal verwendet werden."),
+            "Falls Sie diesen Code nicht angefordert haben, können Sie diese E-Mail ignorieren.",
+        ),
+        Locale::Ja => (
+            format!("Distribuk 認証コード:「{share_title}」"),
+            "メール認証コード",
+            format!("「{share_title}」にアクセスするには、以下の6桁のワンタイム認証コードを入力してください:"),
+            format!("このコードの有効期限は {expires_in_minutes} 分間で、1回のみ使用できます。"),
+            "このコードに心当たりがない場合は、このメールを無視してください。",
+        ),
+        Locale::Ar => (
+            format!("رمز التحقق الخاص بك في Distribuk للمشاركة \"{share_title}\""),
+            "رمز التحقق عبر البريد الإلكتروني",
+            format!("استخدم رمز التحقق المكوّن من 6 أرقام لمرة واحدة أدناه للوصول إلى \"{share_title}\":"),
+            format!("تنتهي صلاحية هذا الرمز خلال {expires_in_minutes} دقائق ولا يمكن استخدامه إلا مرة واحدة."),
+            "إذا لم تطلب هذا الرمز، يمكنك تجاهل هذه الرسالة بأمان.",
+        ),
+    };
+
+    let text_body = format!("{intro}\n\n{code}\n\n{expiry_note}\n\n{ignore_note}\n");
+    let inner = format!(
+        "<h2>{}</h2>\
+         <p>{}</p>\
+         <div dir=\"ltr\" style=\"unicode-bidi:isolate;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;\
+          font-size:28px;font-weight:700;letter-spacing:0.25em;padding:14px 20px;margin:16px 0;\
+          background:#ECFEFF;border:1px solid #A5F3FC;border-radius:10px;color:#0F5E6B;display:inline-block;\">{}</div>\
+         <p>{}</p>\
+         <p style=\"color:#475569;font-size:13px;\">{}</p>",
+        escape_html(heading),
+        escape_html(&intro),
+        escape_html(code),
+        escape_html(&expiry_note),
+        escape_html(ignore_note),
+    );
+
+    EmailMessage {
+        to: recipient,
+        subject,
+        text_body,
+        html_body: wrap_html(locale, &inner),
+        category: EmailCategory::ShareOtpCode,
+    }
+}

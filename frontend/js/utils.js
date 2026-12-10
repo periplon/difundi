@@ -130,6 +130,11 @@ const ICON_PATHS = {
     ['line', { x1: '9', y1: '12', x2: '15', y2: '12' }],
     ['line', { x1: '9', y1: '16', x2: '13', y2: '16' }],
   ],
+  mailCheck: [
+    ['path', { d: 'M22 13V6a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v12c0 1.1.9 2 2 2h8' }],
+    ['polyline', { points: '22 7 12 13 2 7' }],
+    ['polyline', { points: '16 19 18 21 22 17' }],
+  ],
   check: [
     ['polyline', { points: '20 6 9 17 4 12' }],
   ],
@@ -575,14 +580,21 @@ export function describeAccessPolicy(policy, fallbackType) {
   let type = fallbackType || '';
   let emails = [];
   let domains = [];
+  let hasFullPolicyObject = false;
 
   if (typeof policy === 'string') {
     type = policy;
   } else if (policy && typeof policy === 'object') {
+    hasFullPolicyObject = true;
     if (policy.type) {
       type = policy.type;
-      emails = policy.emails || [];
-      domains = policy.domains || [];
+      emails = policy.allowed_emails || policy.emails || [];
+      domains = policy.allowed_domains || policy.domains || [];
+    } else if (policy.EmailOtp || policy.email_otp) {
+      type = 'email_otp';
+      const inner = policy.EmailOtp || policy.email_otp || {};
+      emails = inner.allowed_emails || inner.emails || [];
+      domains = inner.allowed_domains || inner.domains || [];
     } else if (policy.SpecificEmails || policy.specific_emails) {
       type = 'specific_emails';
       emails = policy.SpecificEmails || policy.specific_emails || [];
@@ -625,6 +637,34 @@ export function describeAccessPolicy(policy, fallbackType) {
       domains,
     };
   }
+  if (normalized === 'emailotp' || normalized === 'email_otp') {
+    if (!hasFullPolicyObject) {
+      // Recipient portal anti-enumeration: never disclose whether allowlists are configured.
+      return {
+        type: 'email_otp',
+        restricted: null,
+        label: t('policy.emailOtp'),
+        icon: 'mailCheck',
+        tone: 'otp',
+        detail: t('policy.emailOtpPortalDetail'),
+        emails: [],
+        domains: [],
+      };
+    }
+    const restricted = emails.length > 0 || domains.length > 0;
+    return {
+      type: 'email_otp',
+      restricted,
+      label: restricted ? t('policy.emailOtpRestricted') : t('policy.emailOtpAny'),
+      icon: 'mailCheck',
+      tone: 'otp',
+      detail: restricted
+        ? [...emails, ...domains.map((d) => `@${d}`)].join(', ')
+        : t('policy.emailOtpAnyDetail'),
+      emails,
+      domains,
+    };
+  }
   return { type: normalized, label: normalized || t('policy.restricted'), icon: 'lock', detail: '', emails, domains };
 }
 
@@ -651,8 +691,17 @@ export function getShareUrl(share) {
   return window.location.origin;
 }
 
+const LOCALIZED_AUDIT_EVENT_KEYS = new Set(['otp_requested', 'otp_verified', 'otp_failed']);
+
 export function formatEventTypeLabel(eventType) {
   if (!eventType) return t('common.unknown');
+  const snake = String(eventType)
+    .replace(/([a-z])([A-Z])/g, '$1_$2')
+    .replace(/\s+/g, '_')
+    .toLowerCase();
+  if (LOCALIZED_AUDIT_EVENT_KEYS.has(snake)) {
+    return t(`audit.event.${snake}`);
+  }
   return String(eventType)
     .replace(/([a-z])([A-Z])/g, '$1 $2')
     .replace(/_/g, ' ')

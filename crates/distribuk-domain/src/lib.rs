@@ -10,6 +10,7 @@ pub mod email;
 pub mod entities;
 pub mod error;
 pub mod i18n;
+pub mod otp;
 pub mod policy;
 pub mod quota;
 pub mod value_objects;
@@ -37,14 +38,19 @@ pub use entities::{
 };
 pub use error::DomainError;
 pub use i18n::{Locale, LocaleMetadata, TextDirection};
+pub use otp::{
+    OTP_CODE_DIGITS, OTP_EMAIL_SEND_WINDOW_SECS, OTP_GRANT_TTL_SECS, OTP_MAX_ATTEMPTS,
+    OTP_MAX_SENDS_PER_EMAIL_WINDOW, OTP_MAX_SENDS_PER_SHARE_WINDOW, OTP_RESEND_COOLDOWN_SECS,
+    OTP_SHARE_SEND_WINDOW_SECS, OTP_TTL_SECS, OtpChallenge, OtpShareGrant, validate_otp_code,
+};
 pub use policy::{AccessPolicy, ExpirationPolicy, ShareLifecycleState};
 pub use quota::{
     DEFAULT_MAX_GROUP_BYTES, DEFAULT_MAX_SINGLE_ASSET_BYTES, DEFAULT_USER_QUOTA_BYTES, QuotaConfig,
     QuotaOverride, QuotaPolicy, UserQuotaStatus,
 };
 pub use value_objects::{
-    AssetId, AuditEntryId, ByteSize, Domain, Email, GroupId, SafeFilename, SessionId, Sha256Hex,
-    ShareId, ShareToken, UserId,
+    AssetId, AuditEntryId, ByteSize, Domain, Email, GroupId, OtpChallengeId, OtpGrantToken,
+    SafeFilename, SessionId, Sha256Hex, ShareId, ShareToken, UserId,
 };
 
 #[cfg(test)]

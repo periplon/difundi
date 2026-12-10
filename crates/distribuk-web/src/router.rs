@@ -84,6 +84,14 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/shares/{id}/revoke", post(shares::revoke_share))
         .route("/api/shares/{id}/info", get(portal::inspect_share))
         .route(
+            "/api/shares/{id}/otp/request",
+            post(portal::request_share_otp),
+        )
+        .route(
+            "/api/shares/{id}/otp/verify",
+            post(portal::verify_share_otp),
+        )
+        .route(
             "/api/shares/{id}/verify-passphrase",
             post(portal::verify_passphrase),
         )

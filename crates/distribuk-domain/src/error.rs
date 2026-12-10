@@ -40,6 +40,24 @@ pub enum DomainError {
     #[error("invalid passphrase")]
     InvalidPassphrase,
 
+    #[error("email verification code is required to access this share")]
+    OtpRequired,
+
+    #[error("invalid verification code")]
+    InvalidOtp,
+
+    #[error("verification code has expired")]
+    OtpExpired,
+
+    #[error("too many incorrect verification code attempts")]
+    OtpLockedOut,
+
+    #[error("please wait {retry_after_secs} seconds before requesting another verification code")]
+    OtpCooldownActive { retry_after_secs: u64 },
+
+    #[error("email OTP shares require a configured email delivery provider")]
+    EmailProviderRequiredForOtp,
+
     #[error("share has been revoked")]
     ShareRevoked,
 

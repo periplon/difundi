@@ -62,6 +62,9 @@ const AUDIT_EVENT_TYPES = [
   'share_accessed',
   'unauthorized_access_attempt',
   'passphrase_failed',
+  'otp_requested',
+  'otp_verified',
+  'otp_failed',
   'quota_override_updated',
   'audit_log_verified',
   'audit_log_exported',
@@ -133,6 +136,7 @@ const DEFAULT_CONFIG = {
   max_group_bytes: 209_715_200,
   default_user_quota_bytes: 1_073_741_824,
   email_capture_enabled: false,
+  otp_shares_enabled: false,
 };
 
 export async function renderDashboard(root, { user, publicConfig, health, onSignedOut }) {
@@ -901,7 +905,7 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
       el(
         'div',
         { className: 'badge-row center-row' },
-        el('span', { className: 'badge badge-neutral' }, icon(policy.icon, { size: 14 }), policy.label),
+        el('span', { className: policy.type === 'email_otp' ? 'badge badge-otp' : 'badge badge-neutral' }, icon(policy.icon, { size: 14 }), policy.label),
         hasPass ? el('span', { className: 'badge badge-pq' }, icon('key', { size: 14 }), t('qr.passphraseProtected')) : null,
       ),
       el(
@@ -980,11 +984,14 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
     let policyType = 'public_link';
     let emailChips = [];
     let domainChips = [];
+    let otpEmailChips = [];
+    let otpDomainChips = [];
     let usePassphrase = false;
     let showPass = false;
     let expiryPreset = '24h';
     let burnAfterRead = false;
     let submitting = false;
+    const otpEnabled = Boolean(state.config.otp_shares_enabled);
 
     const errorBanner = el('div', { className: 'inline-alert inline-alert-danger', role: 'alert', hidden: true });
 
@@ -1047,11 +1054,23 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
     });
 
     const policyOptions = [
-      { id: 'public_link', title: t('policy.publicLink'), desc: t('policy.publicLinkCardDesc'), icon: 'globe' },
-      { id: 'authenticated_any', title: t('policy.authenticatedAnyTitle'), desc: t('policy.authenticatedCardDesc'), icon: 'user' },
-      { id: 'specific_emails', title: t('policy.specificEmails'), desc: t('policy.specificEmailsCardDesc'), icon: 'mail' },
-      { id: 'allowed_domains', title: t('policy.allowedDomains'), desc: t('policy.allowedDomainsCardDesc'), icon: 'users' },
+      { id: 'public_link', title: t('policy.publicLink'), desc: t('policy.publicLinkCardDesc'), icon: 'globe', disabled: false },
+      { id: 'authenticated_any', title: t('policy.authenticatedAnyTitle'), desc: t('policy.authenticatedCardDesc'), icon: 'user', disabled: false },
+      { id: 'specific_emails', title: t('policy.specificEmails'), desc: t('policy.specificEmailsCardDesc'), icon: 'mail', disabled: false },
+      { id: 'allowed_domains', title: t('policy.allowedDomains'), desc: t('policy.allowedDomainsCardDesc'), icon: 'users', disabled: false },
+      { id: 'email_otp', title: t('policy.emailOtp'), desc: t('policy.emailOtpCardDesc'), icon: 'mailCheck', disabled: !otpEnabled },
     ];
+
+    const otpDisabledNote = el(
+      'div',
+      {
+        id: 'share-otp-disabled-note',
+        className: 'inline-alert inline-alert-info',
+        hidden: otpEnabled,
+      },
+      icon('alert', { size: 16 }),
+      el('span', null, t('shareModal.otpDisabledNote')),
+    );
 
     const emailPanel = el('div', { className: 'subpanel', hidden: true });
     const emailChipList = el('div', { className: 'chip-list' });
@@ -1072,6 +1091,53 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
       placeholder: t('shareModal.domainsPlaceholder'),
     });
     const domainValidationMsg = el('p', { className: 'field-error', hidden: true });
+
+    const otpPanel = el('div', { id: 'share-otp-panel', className: 'subpanel otp-restriction-panel', hidden: true });
+    const otpEmailChipList = el('div', { id: 'share-otp-email-chips', className: 'chip-list' });
+    const otpEmailValidationMsg = el('p', {
+      id: 'share-otp-email-error',
+      className: 'field-error',
+      role: 'alert',
+      hidden: true,
+    });
+    const otpEmailEntryInput = el('input', {
+      id: 'share-otp-email-input',
+      type: 'text',
+      className: 'input mono bidi-ltr',
+      dir: 'ltr',
+      placeholder: t('shareModal.otpEmailsPlaceholder'),
+      'aria-describedby': 'share-otp-email-error',
+      onInput: () => {
+        if (!otpEmailValidationMsg.hidden) {
+          otpEmailValidationMsg.hidden = true;
+          otpEmailValidationMsg.textContent = '';
+          otpEmailEntryInput.removeAttribute('aria-invalid');
+        }
+      },
+    });
+
+    const otpDomainChipList = el('div', { id: 'share-otp-domain-chips', className: 'chip-list' });
+    const otpDomainValidationMsg = el('p', {
+      id: 'share-otp-domain-error',
+      className: 'field-error',
+      role: 'alert',
+      hidden: true,
+    });
+    const otpDomainEntryInput = el('input', {
+      id: 'share-otp-domain-input',
+      type: 'text',
+      className: 'input mono bidi-ltr',
+      dir: 'ltr',
+      placeholder: t('shareModal.otpDomainsPlaceholder'),
+      'aria-describedby': 'share-otp-domain-error',
+      onInput: () => {
+        if (!otpDomainValidationMsg.hidden) {
+          otpDomainValidationMsg.hidden = true;
+          otpDomainValidationMsg.textContent = '';
+          otpDomainEntryInput.removeAttribute('aria-invalid');
+        }
+      },
+    });
 
     function renderChips(listNode, items, onRemove, prefix = '') {
       clear(listNode);
@@ -1130,6 +1196,72 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
         domainChips = domainChips.filter((x) => x !== val);
         syncChips();
       }, '@');
+      renderChips(otpEmailChipList, otpEmailChips, (val) => {
+        otpEmailChips = otpEmailChips.filter((x) => x !== val);
+        syncChips();
+        updateInviteRowState();
+      });
+      renderChips(otpDomainChipList, otpDomainChips, (val) => {
+        otpDomainChips = otpDomainChips.filter((x) => x !== val);
+        syncChips();
+      }, '@');
+    }
+
+    function commitOtpEmailInput() {
+      const raw = otpEmailEntryInput.value.trim();
+      if (!raw) return true;
+      const parts = raw.split(/[\s,;]+/).filter(Boolean);
+      const bad = [];
+      for (const part of parts) {
+        const valid = validateEmail(part);
+        if (valid) {
+          if (!otpEmailChips.includes(valid)) otpEmailChips.push(valid);
+        } else {
+          bad.push(part);
+        }
+      }
+      if (bad.length > 0) {
+        otpEmailValidationMsg.textContent = t('shareModal.invalidEmails', { list: bad.join(', ') });
+        otpEmailValidationMsg.hidden = false;
+        otpEmailEntryInput.setAttribute('aria-invalid', 'true');
+        otpEmailEntryInput.value = bad.join(', ');
+      } else {
+        otpEmailValidationMsg.hidden = true;
+        otpEmailValidationMsg.textContent = '';
+        otpEmailEntryInput.removeAttribute('aria-invalid');
+        otpEmailEntryInput.value = '';
+      }
+      syncChips();
+      updateInviteRowState();
+      return bad.length === 0;
+    }
+
+    function commitOtpDomainInput() {
+      const raw = otpDomainEntryInput.value.trim();
+      if (!raw) return true;
+      const parts = raw.split(/[\s,;]+/).filter(Boolean);
+      const bad = [];
+      for (const part of parts) {
+        const valid = validateDomain(part);
+        if (valid) {
+          if (!otpDomainChips.includes(valid)) otpDomainChips.push(valid);
+        } else {
+          bad.push(part);
+        }
+      }
+      if (bad.length > 0) {
+        otpDomainValidationMsg.textContent = t('shareModal.invalidDomains', { list: bad.join(', ') });
+        otpDomainValidationMsg.hidden = false;
+        otpDomainEntryInput.setAttribute('aria-invalid', 'true');
+        otpDomainEntryInput.value = bad.join(', ');
+      } else {
+        otpDomainValidationMsg.hidden = true;
+        otpDomainValidationMsg.textContent = '';
+        otpDomainEntryInput.removeAttribute('aria-invalid');
+        otpDomainEntryInput.value = '';
+      }
+      syncChips();
+      return bad.length === 0;
     }
 
     function commitDomainInput() {
@@ -1197,7 +1329,72 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
       domainChipList,
     );
 
+    otpEmailEntryInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ',') {
+        e.preventDefault();
+        commitOtpEmailInput();
+      }
+    });
+    otpEmailEntryInput.addEventListener('blur', () => commitOtpEmailInput());
+
+    otpDomainEntryInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ',') {
+        e.preventDefault();
+        commitOtpDomainInput();
+      }
+    });
+    otpDomainEntryInput.addEventListener('blur', () => commitOtpDomainInput());
+
+    otpPanel.append(
+      el('p', { className: 'field-hint otp-panel-hint' }, t('shareModal.otpRestrictionHint')),
+      el(
+        'div',
+        { className: 'field' },
+        el('label', { for: 'share-otp-email-input', className: 'field-label' }, t('shareModal.otpEmailsLabel')),
+        el(
+          'div',
+          { className: 'input-group' },
+          otpEmailEntryInput,
+          el(
+            'button',
+            {
+              id: 'share-otp-email-add-btn',
+              type: 'button',
+              className: 'btn btn-secondary',
+              onClick: () => commitOtpEmailInput(),
+            },
+            t('common.add'),
+          ),
+        ),
+        otpEmailValidationMsg,
+        otpEmailChipList,
+      ),
+      el(
+        'div',
+        { className: 'field' },
+        el('label', { for: 'share-otp-domain-input', className: 'field-label' }, t('shareModal.otpDomainsLabel')),
+        el(
+          'div',
+          { className: 'input-group' },
+          otpDomainEntryInput,
+          el(
+            'button',
+            {
+              id: 'share-otp-domain-add-btn',
+              type: 'button',
+              className: 'btn btn-secondary',
+              onClick: () => commitOtpDomainInput(),
+            },
+            t('common.add'),
+          ),
+        ),
+        otpDomainValidationMsg,
+        otpDomainChipList,
+      ),
+    );
+
     const inviteCheckbox = el('input', { id: 'share-send-invites', type: 'checkbox', checked: false });
+    const inviteDescSpan = el('span', { className: 'toggle-desc' }, t('shareModal.sendInvitesDesc'));
     const inviteRow = el(
       'label',
       { for: 'share-send-invites', className: 'toggle-row' },
@@ -1206,9 +1403,36 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
         'span',
         { className: 'toggle-copy' },
         el('span', { className: 'toggle-title' }, t('shareModal.sendInvitesTitle')),
-        el('span', { className: 'toggle-desc' }, t('shareModal.sendInvitesDesc')),
+        inviteDescSpan,
       ),
     );
+
+    const twoFactorBadge = el(
+      'div',
+      { id: 'share-2fa-note', className: 'badge badge-pq', hidden: true },
+      icon('shieldCheck', { size: 14 }),
+      el('span', null, t('shareModal.otpPassphrase2faBadge')),
+    );
+
+    function updateInviteRowState() {
+      const canInvite =
+        policyType === 'specific_emails' ||
+        (policyType === 'email_otp' && otpEmailChips.length > 0);
+      inviteRow.classList.toggle('muted-row', !canInvite);
+      inviteCheckbox.disabled = !canInvite;
+      if (!canInvite) inviteCheckbox.checked = false;
+      if (policyType === 'email_otp') {
+        inviteDescSpan.textContent = otpEmailChips.length > 0
+          ? t('shareModal.sendInvitesOtpDesc')
+          : t('shareModal.sendInvitesOtpEmptyDesc');
+      } else {
+        inviteDescSpan.textContent = t('shareModal.sendInvitesDesc');
+      }
+    }
+
+    function updateTwoFactorBadge() {
+      twoFactorBadge.hidden = !(policyType === 'email_otp' && usePassphrase);
+    }
 
     const policyCards = policyOptions.map((opt) => {
       const radioId = `policy-${opt.id}`;
@@ -1218,21 +1442,35 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
         name: 'access_policy_type',
         value: opt.id,
         checked: policyType === opt.id,
+        disabled: Boolean(opt.disabled),
+        'aria-describedby': opt.id === 'email_otp' && opt.disabled ? 'share-otp-disabled-note' : null,
         className: 'sr-only',
         onChange: () => {
+          if (opt.disabled) return;
           policyType = opt.id;
           updatePolicyUI();
         },
       });
       return el(
         'label',
-        { for: radioId, className: `policy-card ${policyType === opt.id ? 'selected' : ''}`, dataset: { policy: opt.id } },
+        {
+          for: radioId,
+          className: `policy-card ${policyType === opt.id ? 'selected' : ''} ${opt.disabled ? 'is-disabled' : ''}`,
+          dataset: { policy: opt.id },
+        },
         radio,
         el('span', { className: 'policy-card-icon' }, icon(opt.icon, { size: 18 })),
         el(
           'span',
           { className: 'policy-card-text' },
-          el('strong', null, opt.title),
+          el(
+            'span',
+            { className: 'policy-card-header' },
+            el('strong', null, opt.title),
+            opt.disabled
+              ? el('span', { className: 'badge badge-neutral badge-xs' }, t('policy.emailOtpUnavailableBadge'))
+              : null,
+          ),
           el('span', { className: 'caption-muted' }, opt.desc),
         ),
       );
@@ -1244,9 +1482,9 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
       }
       emailPanel.hidden = policyType !== 'specific_emails';
       domainPanel.hidden = policyType !== 'allowed_domains';
-      inviteRow.classList.toggle('muted-row', policyType !== 'specific_emails');
-      inviteCheckbox.disabled = policyType !== 'specific_emails';
-      if (policyType !== 'specific_emails') inviteCheckbox.checked = false;
+      otpPanel.hidden = policyType !== 'email_otp';
+      updateInviteRowState();
+      updateTwoFactorBadge();
     }
 
     const passToggle = el('input', {
@@ -1255,6 +1493,7 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
       onChange: () => {
         usePassphrase = passToggle.checked;
         passPanel.hidden = !usePassphrase;
+        updateTwoFactorBadge();
         if (usePassphrase) passInput.focus();
       },
     });
@@ -1462,6 +1701,16 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
               return;
             }
           }
+          if (policyType === 'email_otp') {
+            if (!commitOtpEmailInput()) {
+              otpEmailEntryInput.focus();
+              return;
+            }
+            if (!commitOtpDomainInput()) {
+              otpDomainEntryInput.focus();
+              return;
+            }
+          }
 
           let passphraseVal = null;
           if (usePassphrase) {
@@ -1518,7 +1767,13 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
           if (policyType === 'public_link') access_policy = { type: 'public_link' };
           else if (policyType === 'authenticated_any') access_policy = { type: 'authenticated_any' };
           else if (policyType === 'specific_emails') access_policy = { type: 'specific_emails', emails: emailChips };
-          else access_policy = { type: 'allowed_domains', domains: domainChips };
+          else if (policyType === 'email_otp') {
+            access_policy = {
+              type: 'email_otp',
+              allowed_emails: otpEmailChips,
+              allowed_domains: otpDomainChips,
+            };
+          } else access_policy = { type: 'allowed_domains', domains: domainChips };
 
           const payload = {
             target,
@@ -1533,7 +1788,10 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
               inactivity_duration_secs: inactivitySecs,
             },
             notify_owner_on_download: notifyOwnerCheckbox.checked,
-            send_invite_emails: policyType === 'specific_emails' && inviteCheckbox.checked,
+            send_invite_emails:
+              ((policyType === 'specific_emails' && emailChips.length > 0) ||
+                (policyType === 'email_otp' && otpEmailChips.length > 0)) &&
+              inviteCheckbox.checked,
           };
 
           submitting = true;
@@ -1577,8 +1835,10 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
         { className: 'form-section' },
         el('legend', { className: 'form-section-title' }, t('shareModal.step2')),
         el('div', { className: 'policy-grid' }, policyCards),
+        otpDisabledNote,
         emailPanel,
         domainPanel,
+        otpPanel,
         el(
           'label',
           { for: 'share-use-passphrase', className: 'toggle-row' },
@@ -1590,6 +1850,7 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
             el('span', { className: 'toggle-desc' }, t('shareModal.requirePassphraseDesc')),
           ),
         ),
+        twoFactorBadge,
         passPanel,
       ),
       el(
@@ -3119,7 +3380,10 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
           ),
           el(
             'span',
-            { className: 'meta-pill', title: policy.detail || policy.label },
+            {
+              className: policy.type === 'email_otp' ? 'meta-pill meta-pill-otp' : 'meta-pill',
+              title: policy.detail || policy.label,
+            },
             icon(policy.icon, { size: 14 }),
             el('span', null, policy.label),
           ),
@@ -3317,6 +3581,7 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
       const hay = [
         entry.sequence,
         entry.event_type,
+        formatEventTypeLabel(entry.event_type),
         entry.actor_email,
         entry.target_type,
         entry.target_id,

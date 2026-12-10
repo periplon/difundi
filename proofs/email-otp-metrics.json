@@ -1,0 +1,186 @@
+{
+  "generatedAt": "2026-12-10T15:30:48.083Z",
+  "localesChecked": [
+    "en",
+    "es",
+    "fr",
+    "de",
+    "ja",
+    "ar"
+  ],
+  "totalMissingI18nKeys": 0,
+  "viewsAudited": 6,
+  "totalAxeViolations": 0,
+  "overflowViews": [],
+  "topbarCollisions": [],
+  "tableWrapOverflows": [],
+  "typographyFailures": [],
+  "totalSmallTapTargets": 0,
+  "consoleErrors": [],
+  "pageErrors": [],
+  "serverErrors": [],
+  "audits": [
+    {
+      "label": "otp-create-share-modal-1440",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "axeViolations": [],
+      "overflow": {
+        "scrollWidth": 1440,
+        "clientWidth": 1440,
+        "hasHorizontalOverflow": false
+      },
+      "typography": {
+        "bodyPx": 15,
+        "h1Count": 1,
+        "maxH1Px": 32,
+        "maxH2Px": 20,
+        "bodyAtLeast14": true,
+        "hierarchyValid": true
+      },
+      "checkedTargets": 53,
+      "smallTargets": [],
+      "topbarCollisions": [],
+      "tableWrapOverflows": [],
+      "missingI18nKeys": [],
+      "screenshot": "31-otp-create-share-modal-1440.png"
+    },
+    {
+      "label": "otp-portal-step1-email-1440",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "axeViolations": [],
+      "overflow": {
+        "scrollWidth": 1440,
+        "clientWidth": 1440,
+        "hasHorizontalOverflow": false
+      },
+      "typography": {
+        "bodyPx": 15,
+        "h1Count": 1,
+        "maxH1Px": 32,
+        "maxH2Px": null,
+        "bodyAtLeast14": true,
+        "hierarchyValid": true
+      },
+      "checkedTargets": 12,
+      "smallTargets": [],
+      "topbarCollisions": [],
+      "tableWrapOverflows": [],
+      "missingI18nKeys": [],
+      "screenshot": "32-otp-portal-step1-email-1440.png"
+    },
+    {
+      "label": "otp-portal-step2-code-1440",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "axeViolations": [],
+      "overflow": {
+        "scrollWidth": 1440,
+        "clientWidth": 1440,
+        "hasHorizontalOverflow": false
+      },
+      "typography": {
+        "bodyPx": 15,
+        "h1Count": 1,
+        "maxH1Px": 32,
+        "maxH2Px": null,
+        "bodyAtLeast14": true,
+        "hierarchyValid": true
+      },
+      "checkedTargets": 14,
+      "smallTargets": [],
+      "topbarCollisions": [],
+      "tableWrapOverflows": [],
+      "missingI18nKeys": [],
+      "screenshot": "33-otp-portal-step2-code-1440.png"
+    },
+    {
+      "label": "otp-portal-unlocked-2fa-1440",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "axeViolations": [],
+      "overflow": {
+        "scrollWidth": 1440,
+        "clientWidth": 1440,
+        "hasHorizontalOverflow": false
+      },
+      "typography": {
+        "bodyPx": 15,
+        "h1Count": 1,
+        "maxH1Px": 32,
+        "maxH2Px": null,
+        "bodyAtLeast14": true,
+        "hierarchyValid": true
+      },
+      "checkedTargets": 12,
+      "smallTargets": [],
+      "topbarCollisions": [],
+      "tableWrapOverflows": [],
+      "missingI18nKeys": [],
+      "screenshot": "34-otp-portal-unlocked-2fa-1440.png"
+    },
+    {
+      "label": "otp-portal-mobile-390",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "axeViolations": [],
+      "overflow": {
+        "scrollWidth": 390,
+        "clientWidth": 390,
+        "hasHorizontalOverflow": false
+      },
+      "typography": {
+        "bodyPx": 15,
+        "h1Count": 1,
+        "maxH1Px": 26,
+        "maxH2Px": null,
+        "bodyAtLeast14": true,
+        "hierarchyValid": true
+      },
+      "checkedTargets": 14,
+      "smallTargets": [],
+      "topbarCollisions": [],
+      "tableWrapOverflows": [],
+      "missingI18nKeys": [],
+      "screenshot": "35-otp-portal-mobile-390.png"
+    },
+    {
+      "label": "otp-portal-arabic-rtl-aaa-125",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "axeViolations": [],
+      "overflow": {
+        "scrollWidth": 1440,
+        "clientWidth": 1440,
+        "hasHorizontalOverflow": false
+      },
+      "typography": {
+        "bodyPx": 18.75,
+        "h1Count": 1,
+        "maxH1Px": 36,
+        "maxH2Px": null,
+        "bodyAtLeast14": true,
+        "hierarchyValid": true
+      },
+      "checkedTargets": 14,
+      "smallTargets": [],
+      "topbarCollisions": [],
+      "tableWrapOverflows": [],
+      "missingI18nKeys": [],
+      "screenshot": "36-otp-portal-arabic-rtl-aaa-125.png"
+    }
+  ]
+}

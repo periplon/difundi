@@ -137,6 +137,9 @@ impl ShareUseCases for ShareService {
             self.auto_clamp_retention,
         )?;
         cmd.access_policy.validate()?;
+        if cmd.access_policy.requires_email_otp() && self.email.provider_name() == "noop" {
+            return Err(DomainError::EmailProviderRequiredForOtp.into());
+        }
         let default_title = self
             .verify_target_ownership_and_default_title(&cmd.caller, &cmd.target)
             .await?;
@@ -212,13 +215,27 @@ impl ShareUseCases for ShareService {
             })
             .await?;
 
-        if share.send_invite_emails
-            && let AccessPolicy::SpecificEmails { ref emails } = share.access_policy
-        {
+        let invite_recipients: Option<&[distribuk_domain::Email]> = if share.send_invite_emails {
+            match &share.access_policy {
+                AccessPolicy::SpecificEmails { emails } if !emails.is_empty() => Some(emails),
+                AccessPolicy::EmailOtp { allowed_emails, .. } if !allowed_emails.is_empty() => {
+                    Some(allowed_emails)
+                }
+                _ => None,
+            }
+        } else {
+            None
+        };
+
+        if let Some(emails) = invite_recipients {
             let url = self.share_url(&share.token);
             let display_title = share.title.as_deref().unwrap_or(&default_title);
             let owner_locale = self.resolve_user_locale(cmd.caller.user_id).await;
+            let mut seen = std::collections::HashSet::new();
             for recipient in emails {
+                if !seen.insert(recipient.clone()) {
+                    continue;
+                }
                 let recipient_locale = self
                     .metadata
                     .get_user_by_email(recipient)
@@ -320,6 +337,8 @@ impl ShareUseCases for ShareService {
             })
             .await?;
 
+        let _ = self.metadata.delete_otp_artifacts_for_share(share_id).await;
+
         Ok(updated)
     }
 
@@ -390,5 +409,12 @@ impl ShareUseCases for ShareService {
         }
 
         Ok(notified_count)
+    }
+
+    async fn purge_expired_otp_artifacts(&self) -> AppResult<(u64, u64)> {
+        let now = self.clock.now();
+        let challenges = self.metadata.purge_expired_otp_challenges(now).await?;
+        let grants = self.metadata.purge_expired_otp_grants(now).await?;
+        Ok((challenges, grants))
     }
 }

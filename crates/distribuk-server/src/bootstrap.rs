@@ -83,6 +83,8 @@ pub async fn compose_application(config: DistribukConfig) -> Result<ComposedApp,
         "shares",
         "sessions",
         "oauth_states",
+        "otp_challenges",
+        "otp_grants",
         "quotas",
         "consents",
         "abuse_reports",
@@ -335,8 +337,10 @@ pub async fn compose_application(config: DistribukConfig) -> Result<ComposedApp,
             Arc::clone(&audit_log),
             Arc::clone(&email),
             Arc::clone(&clock),
+            Arc::clone(&ids),
         )
-        .with_blocking_executor(Arc::clone(&blocking)),
+        .with_blocking_executor(Arc::clone(&blocking))
+        .with_otp_share_hourly_limit(config.rate_limits.otp_requests_per_share_hour as usize),
     );
 
     let mut audit_service_inner = AuditService::new(

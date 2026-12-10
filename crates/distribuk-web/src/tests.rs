@@ -114,6 +114,20 @@ impl CryptoPort for MockCrypto {
     fn generate_random_bytes(&self, len: usize) -> AppResult<Vec<u8>> {
         Ok(vec![1; len])
     }
+    fn generate_otp_code(&self) -> AppResult<String> {
+        Ok("314159".into())
+    }
+    fn hash_otp(&self, id: distribuk_domain::OtpChallengeId, code: &str) -> Sha256Hex {
+        self.sha256_hex(format!("web-otp:{id}:{code}").as_bytes())
+    }
+    fn verify_otp(
+        &self,
+        id: distribuk_domain::OtpChallengeId,
+        code: &str,
+        expected: &Sha256Hex,
+    ) -> bool {
+        self.hash_otp(id, code) == *expected
+    }
 }
 
 struct DummyLock;
@@ -158,6 +172,8 @@ struct MemMeta {
     quotas: Mutex<BTreeMap<Email, u64>>,
     consents: Mutex<HashMap<ConsentId, ConsentRecord>>,
     abuse_reports: Mutex<HashMap<AbuseReportId, AbuseReport>>,
+    otp_challenges: Mutex<HashMap<(ShareId, Email), distribuk_domain::OtpChallenge>>,
+    otp_grants: Mutex<HashMap<distribuk_domain::OtpGrantToken, distribuk_domain::OtpShareGrant>>,
 }
 #[async_trait]
 impl MetadataStorePort for MemMeta {
@@ -317,6 +333,65 @@ impl MetadataStorePort for MemMeta {
     }
     async fn list_abuse_reports(&self) -> AppResult<Vec<AbuseReport>> {
         Ok(self.abuse_reports.lock().unwrap().values().cloned().collect())
+    }
+    async fn mutate_otp_challenge(
+        &self,
+        share_id: ShareId,
+        email: &Email,
+        mutator: distribuk_application::OtpChallengeMutator,
+    ) -> AppResult<()> {
+        let mut g = self.otp_challenges.lock().unwrap();
+        let key = (share_id, email.clone());
+        let current = g.get(&key).cloned();
+        match mutator(current)? {
+            distribuk_application::OtpChallengeWrite::KeepUnchanged => Ok(()),
+            distribuk_application::OtpChallengeWrite::Write(ch) => {
+                g.insert(key, ch);
+                Ok(())
+            }
+            distribuk_application::OtpChallengeWrite::Delete => {
+                g.remove(&key);
+                Ok(())
+            }
+        }
+    }
+    async fn put_otp_grant(&self, grant: &distribuk_domain::OtpShareGrant) -> AppResult<()> {
+        self.otp_grants
+            .lock()
+            .unwrap()
+            .insert(grant.token.clone(), grant.clone());
+        Ok(())
+    }
+    async fn get_otp_grant(
+        &self,
+        token: &distribuk_domain::OtpGrantToken,
+    ) -> AppResult<Option<distribuk_domain::OtpShareGrant>> {
+        Ok(self.otp_grants.lock().unwrap().get(token).cloned())
+    }
+    async fn delete_otp_grant(&self, token: &distribuk_domain::OtpGrantToken) -> AppResult<()> {
+        self.otp_grants.lock().unwrap().remove(token);
+        Ok(())
+    }
+    async fn delete_otp_artifacts_for_share(&self, share_id: ShareId) -> AppResult<(u64, u64)> {
+        let mut cg = self.otp_challenges.lock().unwrap();
+        let cb = cg.len();
+        cg.retain(|(sid, _), _| *sid != share_id);
+        let mut gg = self.otp_grants.lock().unwrap();
+        let gb = gg.len();
+        gg.retain(|_, g| g.share_id != share_id);
+        Ok(((cb - cg.len()) as u64, (gb - gg.len()) as u64))
+    }
+    async fn purge_expired_otp_challenges(&self, now: DateTime<Utc>) -> AppResult<u64> {
+        let mut cg = self.otp_challenges.lock().unwrap();
+        let b = cg.len();
+        cg.retain(|_, c| !c.can_be_purged(now));
+        Ok((b - cg.len()) as u64)
+    }
+    async fn purge_expired_otp_grants(&self, now: DateTime<Utc>) -> AppResult<u64> {
+        let mut gg = self.otp_grants.lock().unwrap();
+        let b = gg.len();
+        gg.retain(|_, g| !g.is_expired(now));
+        Ok((b - gg.len()) as u64)
     }
 }
 
@@ -566,6 +641,7 @@ fn build_test_app_with_quotas(
         Arc::clone(&audit_log),
         Arc::clone(&email_port),
         Arc::clone(&clock),
+        Arc::clone(&ids),
     ));
     let audit = Arc::new(AuditService::new(
         Arc::clone(&audit_log),
@@ -1144,6 +1220,7 @@ async fn rate_limiting_enforces_429_with_retry_after() {
             download_per_minute: 2,
             passphrase_failures_per_15m: 2,
             abuse_reports_per_15m: 2,
+            ..RateLimitConfig::default()
         },
         false,
     );
@@ -2192,4 +2269,203 @@ async fn create_text_asset_large_payload_body_limit_and_quota_enforcement() {
         body_json(over_user).await["error"]["code"],
         "USER_QUOTA_EXCEEDED"
     );
+}
+
+#[tokio::test]
+async fn email_otp_http_endpoints_scoped_cookie_2fa_and_anti_enumeration() {
+    let app = build_test_app(RateLimitConfig::default(), true);
+    let (cookie, csrf) = login_with_csrf(&app, "ok-code").await;
+
+    // 1. /api/config/public exposes otp_shares_enabled = true (non-noop email provider)
+    let cfg_resp = app
+        .clone()
+        .oneshot(Request::get("/api/config/public").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(cfg_resp.status(), StatusCode::OK);
+    assert_eq!(body_json(cfg_resp).await["otp_shares_enabled"], true);
+
+    // 2. Owner creates a text asset and an EmailOtp + Passphrase share restricted to partner@ext.test
+    let asset_resp = app
+        .clone()
+        .oneshot(
+            Request::post("/api/assets/text")
+                .header(header::COOKIE, &cookie)
+                .header("x-distribuk-csrf", "1")
+                .header("x-csrf-token", &csrf)
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    serde_json::json!({
+                        "filename": "otp-doc.txt",
+                        "content": "OTP-HTTP-SECRET-CONTENT"
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(asset_resp.status(), StatusCode::CREATED);
+    let asset_id = body_json(asset_resp).await["id"].as_str().unwrap().to_owned();
+
+    let share_resp = app
+        .clone()
+        .oneshot(
+            Request::post("/api/shares")
+                .header(header::COOKIE, &cookie)
+                .header("x-distribuk-csrf", "1")
+                .header("x-csrf-token", &csrf)
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    serde_json::json!({
+                        "target": { "type": "single_asset", "asset_id": asset_id },
+                        "title": "HTTP OTP 2FA Share",
+                        "access_policy": {
+                            "type": "email_otp",
+                            "allowed_emails": ["partner@ext.test"],
+                            "allowed_domains": []
+                        },
+                        "passphrase": "SecondFactor2026!",
+                        "expiration_policy": {}
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(share_resp.status(), StatusCode::CREATED);
+    let share_token = body_json(share_resp).await["token"].as_str().unwrap().to_owned();
+
+    // 3. Unauthenticated /info reports requires_email_otp=true, requires_authentication=false, assets=[]
+    let info_resp = app
+        .clone()
+        .oneshot(
+            Request::get(format!("/api/shares/{share_token}/info"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(info_resp.status(), StatusCode::OK);
+    let info_json = body_json(info_resp).await;
+    assert_eq!(info_json["requires_email_otp"], true);
+    assert_eq!(info_json["requires_authentication"], false);
+    assert_eq!(info_json["otp_verified"], false);
+    assert_eq!(info_json["assets"].as_array().unwrap().len(), 0);
+
+    // 4. CSRF required on /otp/request
+    let no_csrf = app
+        .clone()
+        .oneshot(
+            Request::post(format!("/api/shares/{share_token}/otp/request"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    serde_json::json!({ "email": "partner@ext.test" }).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(no_csrf.status(), StatusCode::FORBIDDEN);
+
+    // 5. Anti-enumeration: outsider and allowed email get identical 200 JSON payload
+    let outsider_req = app
+        .clone()
+        .oneshot(
+            Request::post(format!("/api/shares/{share_token}/otp/request"))
+                .header("x-distribuk-csrf", "1")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    serde_json::json!({ "email": "eve@outsider.test" }).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(outsider_req.status(), StatusCode::OK);
+    let outsider_body = body_json(outsider_req).await;
+
+    let partner_req = app
+        .clone()
+        .oneshot(
+            Request::post(format!("/api/shares/{share_token}/otp/request"))
+                .header("x-distribuk-csrf", "1")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    serde_json::json!({ "email": "partner@ext.test" }).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(partner_req.status(), StatusCode::OK);
+    let partner_body = body_json(partner_req).await;
+    assert_eq!(outsider_body, partner_body);
+    assert_eq!(partner_body["sent"], true);
+
+    // 6. Verify OTP sets HttpOnly SameSite=Lax Path=/api/shares/{token} cookie and keeps assets gated on passphrase
+    let verify_resp = app
+        .clone()
+        .oneshot(
+            Request::post(format!("/api/shares/{share_token}/otp/verify"))
+                .header("x-distribuk-csrf", "1")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    serde_json::json!({ "email": "partner@ext.test", "code": "314159" })
+                        .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(verify_resp.status(), StatusCode::OK);
+    let set_cookie = verify_resp
+        .headers()
+        .get(header::SET_COOKIE)
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .to_owned();
+    assert!(set_cookie.starts_with("distribuk_otp_grant="));
+    assert!(set_cookie.contains("HttpOnly"));
+    assert!(set_cookie.contains("SameSite=Lax"));
+    assert!(set_cookie.contains(&format!("Path=/api/shares/{share_token}")));
+    let otp_cookie_pair = set_cookie.split(';').next().unwrap().to_owned();
+
+    let verify_json = body_json(verify_resp).await;
+    assert_eq!(verify_json["otp_verified"], true);
+    assert_eq!(verify_json["otp_verified_email"], "partner@ext.test");
+    assert_eq!(verify_json["requires_passphrase"], true);
+    assert_eq!(verify_json["passphrase_verified"], false);
+    assert_eq!(verify_json["assets"].as_array().unwrap().len(), 0);
+
+    // 7. Download without passphrase -> 401 PASSPHRASE_REQUIRED; with OTP cookie + passphrase -> 200 OK
+    let dl_no_pw = app
+        .clone()
+        .oneshot(
+            Request::get(format!("/api/shares/{share_token}/download/{asset_id}"))
+                .header(header::COOKIE, &otp_cookie_pair)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(dl_no_pw.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(body_json(dl_no_pw).await["error"]["code"], "PASSPHRASE_REQUIRED");
+
+    let dl_ok = app
+        .clone()
+        .oneshot(
+            Request::get(format!("/api/shares/{share_token}/download/{asset_id}"))
+                .header(header::COOKIE, &otp_cookie_pair)
+                .header("x-share-passphrase", "SecondFactor2026!")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(dl_ok.status(), StatusCode::OK);
+    let body_bytes = axum::body::to_bytes(dl_ok.into_body(), usize::MAX).await.unwrap();
+    assert_eq!(body_bytes.as_ref(), b"OTP-HTTP-SECRET-CONTENT");
 }

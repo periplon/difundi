@@ -7,7 +7,7 @@ use argon2::{
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use distribuk_application::{AppResult, ApplicationError, CryptoPort, PqSignature};
-use distribuk_domain::Sha256Hex;
+use distribuk_domain::{OtpChallengeId, Sha256Hex};
 use fips204::ml_dsa_65;
 use fips204::traits::{SerDes as DsaSerDes, Signer as _, Verifier as _};
 use hmac::{Hmac, KeyInit as HmacKeyInit, Mac as _};
@@ -231,5 +231,49 @@ impl CryptoPort for PqCryptoAdapter {
             out.extend_from_slice(&chunk[..take]);
         }
         Ok(out)
+    }
+
+    fn generate_otp_code(&self) -> AppResult<String> {
+        const OTP_SPACE: u32 = 1_000_000;
+        // Exact largest multiple of 1_000_000 below 2^32 (4_294_000_000) for zero modulo bias.
+        const REJECTION_LIMIT: u32 = 4_294_000_000;
+        loop {
+            let buf = Zeroizing::new(
+                <[u8; 4]>::try_generate()
+                    .map_err(|e| CryptoError::Rng(format!("OTP CSPRNG failed: {e}")))?,
+            );
+            let n = u32::from_be_bytes(*buf);
+            if n < REJECTION_LIMIT {
+                return Ok(format!("{:06}", n % OTP_SPACE));
+            }
+        }
+    }
+
+    fn hash_otp(&self, challenge_id: OtpChallengeId, code: &str) -> Sha256Hex {
+        let mut mac = <HmacSha256 as HmacKeyInit>::new_from_slice(self.master.otp_hmac_key())
+            .expect("HMAC-SHA256 accepts any 32-byte key");
+        mac.update(b"distribuk:v1:otp:");
+        mac.update(challenge_id.as_uuid().as_bytes());
+        mac.update(b":");
+        mac.update(code.as_bytes());
+        let tag = mac.finalize().into_bytes();
+        let hex_digest = hex::encode(tag);
+        Sha256Hex::parse(hex_digest)
+            .expect("HMAC-SHA256 hex digest is always 64 lowercase hex chars")
+    }
+
+    fn verify_otp(
+        &self,
+        challenge_id: OtpChallengeId,
+        code: &str,
+        expected_hmac: &Sha256Hex,
+    ) -> bool {
+        let computed = self.hash_otp(challenge_id, code);
+        bool::from(
+            computed
+                .as_str()
+                .as_bytes()
+                .ct_eq(expected_hmac.as_str().as_bytes()),
+        )
     }
 }
