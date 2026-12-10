@@ -184,8 +184,8 @@ pub fn is_trusted_proxy(ip: IpAddr, trusted_proxies: &[TrustedProxyCidr]) -> boo
 
 /// Extracts the authenticated client IP securely:
 /// - Defaults strictly to the direct TCP peer IP (`connect_info`).
-/// - ONLY inspects `X-Forwarded-For` (right-to-left skipping trusted proxies) or `X-Real-IP`
-///   when the direct peer IP matches a configured trusted proxy.
+/// - ONLY inspects `Fly-Client-IP`, `X-Forwarded-For` (right-to-left skipping trusted proxies),
+///   or `X-Real-IP` when the direct peer IP matches a configured trusted proxy.
 pub fn extract_client_ip(
     headers: &HeaderMap,
     connect_info: Option<SocketAddr>,
@@ -197,6 +197,15 @@ pub fn extract_client_ip(
 
     if !is_trusted_proxy(peer_ip, trusted_proxies) {
         return peer_ip.to_string();
+    }
+
+    if let Some(fly_ip) = headers
+        .get("fly-client-ip")
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .and_then(|s| s.parse::<IpAddr>().ok())
+    {
+        return fly_ip.to_string();
     }
 
     if let Some(xff) = headers.get("x-forwarded-for").and_then(|v| v.to_str().ok()) {

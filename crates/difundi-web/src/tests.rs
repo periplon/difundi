@@ -15,9 +15,9 @@ use difundi_application::audit_helpers::{
 use difundi_application::{
     AppResult, ApplicationError, AssetService, AuditLogPort, AuditService, AuthService,
     AuthServiceConfig, BlobStoragePort, ClockPort, ComplianceService, ComplianceServiceConfig,
-    CryptoPort, DownloadService, EmailCaptureReadPort, EmailPort, IdGeneratorPort, LockGuard,
-    MetadataStorePort, OAuthProviderPort, OAuthUserInfo, PqSignature, ShareService, ShareUpdater,
-    UserQuotaService,
+    CryptoPort, DeployService, DownloadService, EmailCaptureReadPort, EmailPort, IdGeneratorPort,
+    LockGuard, MetadataStorePort, OAuthProviderPort, OAuthUserInfo, PqSignature, ShareService,
+    ShareUpdater, UserQuotaService,
 };
 use difundi_domain::{
     AbuseReport, AbuseReportId, Asset, AssetGroup, AssetId, AuditEntry, AuditEntryDraft,
@@ -454,13 +454,22 @@ impl OAuthProviderPort for FakeOAuth {
 }
 
 fn build_test_app(rate_limits: RateLimitConfig, enable_email_capture: bool) -> axum::Router {
-    build_test_app_with_proxies(rate_limits, enable_email_capture, vec![])
+    build_test_app_with_options(rate_limits, enable_email_capture, vec![], None)
 }
 
 fn build_test_app_with_proxies(
     rate_limits: RateLimitConfig,
     enable_email_capture: bool,
     trusted_proxies: Vec<String>,
+) -> axum::Router {
+    build_test_app_with_options(rate_limits, enable_email_capture, trusted_proxies, None)
+}
+
+fn build_test_app_with_options(
+    rate_limits: RateLimitConfig,
+    enable_email_capture: bool,
+    trusted_proxies: Vec<String>,
+    fly_region: Option<String>,
 ) -> axum::Router {
     let clock: Arc<dyn ClockPort> = Arc::new(FixedClock(
         Utc.with_ymd_and_hms(2026, 12, 10, 12, 0, 0).unwrap(),
@@ -571,6 +580,8 @@ fn build_test_app_with_proxies(
         },
     ));
 
+    let deploy = Arc::new(DeployService::new());
+
     let state = AppState::new(
         auth,
         assets,
@@ -579,6 +590,7 @@ fn build_test_app_with_proxies(
         audit,
         quotas,
         compliance,
+        deploy,
         clock,
         email_capture,
         WebConfig {
@@ -594,6 +606,7 @@ fn build_test_app_with_proxies(
             enable_dev_email_api: enable_email_capture,
             default_jurisdiction: ComplianceJurisdiction::GlobalStrict,
             default_locale: Locale::En,
+            fly_region,
         },
     );
     build_router(state)
@@ -1160,4 +1173,152 @@ async fn trusted_proxy_jurisdiction_cannot_be_downgraded_on_consent_post() {
         json["jurisdiction"], "eu_eea",
         "trusted proxy CF-IPCountry: DE MUST take precedence over body jurisdiction downgrade to us_ca"
     );
+}
+
+#[test]
+fn fly_client_ip_honored_behind_trusted_fly_proxy_and_ignored_when_untrusted() {
+    use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+    use axum::http::HeaderMap;
+    use crate::extractors::{TrustedProxyCidr, extract_client_ip};
+
+    let mut headers = HeaderMap::new();
+    headers.insert("fly-client-ip", "203.0.113.42".parse().unwrap());
+    headers.insert("x-forwarded-for", "198.51.100.77, 172.16.0.1".parse().unwrap());
+
+    let fly_cidrs = vec![
+        TrustedProxyCidr::parse("172.16.0.0/12").unwrap(),
+        TrustedProxyCidr::parse("fdaa::/16").unwrap(),
+    ];
+
+    // Direct untrusted peer MUST ignore Fly-Client-IP and X-Forwarded-For!
+    let untrusted_peer = Some(SocketAddr::new(IpAddr::V4(Ipv4Addr::new(198, 51, 100, 9)), 54321));
+    assert_eq!(
+        extract_client_ip(&headers, untrusted_peer, &fly_cidrs),
+        "198.51.100.9"
+    );
+
+    // Trusted Fly IPv4 internal proxy honors Fly-Client-IP first (before XFF)
+    let fly_v4_peer = Some(SocketAddr::new(IpAddr::V4(Ipv4Addr::new(172, 16, 0, 1)), 443));
+    assert_eq!(
+        extract_client_ip(&headers, fly_v4_peer, &fly_cidrs),
+        "203.0.113.42"
+    );
+
+    // Trusted Fly 6PN IPv6 proxy (`fdaa::1`) also honors Fly-Client-IP
+    let fly_v6_peer = Some(SocketAddr::new(
+        IpAddr::V6("fdaa::1".parse::<Ipv6Addr>().unwrap()),
+        443,
+    ));
+    assert_eq!(
+        extract_client_ip(&headers, fly_v6_peer, &fly_cidrs),
+        "203.0.113.42"
+    );
+}
+
+#[tokio::test]
+async fn fly_deploy_endpoints_and_health_fly_region() {
+    let app = build_test_app_with_options(
+        RateLimitConfig::default(),
+        false,
+        vec![],
+        Some("fra".into()),
+    );
+
+    // 1. GET /api/health reports fly_region when running on Fly.io
+    let health_resp = app
+        .clone()
+        .oneshot(Request::get("/api/health").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(health_resp.status(), StatusCode::OK);
+    let health = body_json(health_resp).await;
+    assert_eq!(health["fly_region"], "fra");
+
+    // 2. GET /api/deploy/fly/defaults returns regions, s3_providers, workflow URL, secrets matrix
+    let defaults_resp = app
+        .clone()
+        .oneshot(
+            Request::get("/api/deploy/fly/defaults")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(defaults_resp.status(), StatusCode::OK);
+    let defaults = body_json(defaults_resp).await;
+    assert_eq!(defaults["regions"].as_array().unwrap().len(), 18);
+    assert_eq!(defaults["s3_providers"].as_array().unwrap().len(), 4);
+    assert_eq!(
+        defaults["github_actions_workflow_url"],
+        "https://github.com/periplon/difundi/actions/workflows/fly-deploy.yml"
+    );
+
+    // 3. POST /api/deploy/fly/plan without X-Difundi-CSRF: 1 is rejected (403)
+    let no_csrf = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/deploy/fly/plan")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(r#"{"app_name":"difundi-cloud","primary_region":"fra"}"#))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(no_csrf.status(), StatusCode::FORBIDDEN);
+
+    // 4. POST /api/deploy/fly/plan with Tigris S3 returns 200 OK with fly.toml & fly storage create
+    let plan_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/deploy/fly/plan")
+                .header("x-difundi-csrf", "1")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({
+                        "app_name": "difundi-cloud",
+                        "primary_region": "fra",
+                        "volume_size_gb": 10,
+                        "vm_memory_mb": 512,
+                        "auto_stop_machines": "off",
+                        "blob_backend": "s3",
+                        "s3_provider": "tigris",
+                        "email_provider": "resend"
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(plan_resp.status(), StatusCode::OK);
+    let plan = body_json(plan_resp).await;
+    assert_eq!(plan["oauth_redirect_uri"], "https://difundi-cloud.fly.dev/auth/callback");
+    assert_eq!(
+        plan["cli_commands"]["fly_storage_cmd"],
+        "fly storage create --app difundi-cloud"
+    );
+    assert!(plan["fly_toml"].as_str().unwrap().contains("DIFUNDI_BLOB_BACKEND = \"s3\""));
+
+    // 5. Invalid plan (injection attempt in app_name) returns 400 VALIDATION_ERROR
+    let bad_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/deploy/fly/plan")
+                .header("x-difundi-csrf", "1")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    r#"{"app_name":"evil\"\n[env]","primary_region":"fra"}"#,
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(bad_resp.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(body_json(bad_resp).await["error"]["code"], "VALIDATION_ERROR");
 }

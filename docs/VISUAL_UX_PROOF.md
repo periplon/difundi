@@ -16,18 +16,20 @@ All walkthroughs were recorded in Chromium via Playwright against the real compi
    - Smooth scrolled tour across mobile Landing, `2+2+1` 5-tab navigation + compact 2×2 KPI grid on Assets & Groups, Managed Shares, Audit Log, Privacy & Rights, Quota & Security, persistent Legal Footer, and the Recipient Share Portal with zero horizontal overflow.
 4. **i18n, Multi-Country Compliance & WCAG 2.2 AA/AAA Walkthrough (`1280×800`)**: [`proofs/videos/compliance-i18n-a11y-walkthrough.webm`](../proofs/videos/compliance-i18n-a11y-walkthrough.webm)
    - Equal-prominence zero-dark-pattern Cookie Consent Banner → live switching across German (`de`, including DDG §5 Impressum), Japanese (`ja`), and Arabic (`ar`, full RTL mirroring with BiDi-isolated byte readouts & locale persistence across Google OAuth2 sign-in) → WCAG 2.2 AAA Accessibility Preferences Drawer (High-Contrast AAA, 125% Text Scaling, Dyslexia-Friendly spacing, Reduced Motion, Enhanced Focus Rings) → EU DSA Art. 16 Abuse Report submission & UUID receipt → DSAR Privacy & Rights Center (Profile Rectification, ML-DSA-65 Signed Personal Data Export, Consent Withdrawal, and GDPR Art. 17 Right to Erasure preserving 100% ML-DSA-65 audit chain integrity).
+5. **Deploy to Fly.io & S3 Configuration Walkthrough (`1280×800`)**: [`proofs/videos/deploy-fly-walkthrough.webm`](../proofs/videos/deploy-fly-walkthrough.webm)
+   - Landing page `Deploy to Fly.io` button → live validation & injection rejection → **Fly.io Tigris (Auto-Provisioned S3)** plan with `fly storage create` command & auto-injected secrets → **External AWS S3 / Cloudflare R2** plan with `fly.toml`, OAuth2 Redirect URI, Required Secrets checklist, and `./scripts/fly-deploy.sh` commands → Dashboard `Quota & Security` deployment card (`4/4` real `fly config validate` & `2/2` real `./scripts/fly-deploy.sh --dry-run` verified).
 
 ---
 
 ## 2. Automated UX, Accessibility, Compliance & Responsive Proof Metrics
 
-Sources: [`proofs/ux-a11y-metrics.json`](../proofs/ux-a11y-metrics.json) (13 baseline views across `1440×900`, `768×1024`, `390×844`) and [`proofs/compliance-a11y-metrics.json`](../proofs/compliance-a11y-metrics.json) (6 compliance/RTL/High-Contrast/GPC views):
+Sources: [`proofs/ux-a11y-metrics.json`](../proofs/ux-a11y-metrics.json) (13 baseline views across `1440×900`, `768×1024`, `390×844`), [`proofs/compliance-a11y-metrics.json`](../proofs/compliance-a11y-metrics.json) (6 compliance/RTL/High-Contrast/GPC views), and [`proofs/deploy-fly-metrics.json`](../proofs/deploy-fly-metrics.json) (3 Deploy-to-Fly views across EN Desktop, Arabic RTL, and 390px Mobile):
 
 | Metric | Measured Result | Threshold / Standard | Status |
 |---|---|---|---|
-| Total Views Audited | **19** (13 baseline + 6 compliance/RTL/AAA/GPC) | All core views, locales & viewports | PASS |
+| Total Views Audited | **22** (13 baseline + 6 compliance/RTL/AAA/GPC + 3 Deploy-to-Fly) | All core views, locales & viewports | PASS |
 | `@axe-core/playwright` Violations (`wcag2a`, `wcag2aa`, `wcag21aa`) | **0** | `0` violations | PASS |
-| 6-Locale Translation Key Parity (`en`, `es`, `fr`, `de`, `ja`, `ar`) | **725 keys × 6 locales, 0 missing** | `0` missing / `0` mismatched placeholders | PASS |
+| 6-Locale Translation Key Parity (`en`, `es`, `fr`, `de`, `ja`, `ar`) | **846 keys × 6 locales, 0 missing** | `0` missing / `0` mismatched placeholders | PASS |
 | Horizontal Overflow (`1440px`, `768px`, `390px`, Arabic RTL, `125%` scale) | **0 views** | `0px` overflow | PASS |
 | Fitts's Law Interactive Tap Targets `< 44px` | **0 controls** | `100%` >= 44px | PASS |
 | Zero-Dark-Pattern CMP Equal Prominence (`Reject All` vs `Accept All`) | **`44px` vs `44px` (`heightDiffPx: 0`)** | Equal visual weight & height | PASS |
@@ -52,3 +54,4 @@ Sources: [`proofs/ux-a11y-metrics.json`](../proofs/ux-a11y-metrics.json) (13 bas
 | **Zero-Dark-Pattern CMP & `Sec-GPC: 1` Enforcement** | Equal-prominence `Reject All Non-Essential` and `Accept All` (`44px` each, `heightDiffPx: 0`), live `Global Privacy Control (Sec-GPC: 1) Honored` banner, non-essential toggles locked OFF under GPC, full Cookie & Local Storage Catalog. | [`10-cookie-consent-banner.png`](../proofs/screenshots/10-cookie-consent-banner.png), [`11-gpc-honored-ccpa.png`](../proofs/screenshots/11-gpc-honored-ccpa.png) |
 | **6-Locale i18n, Arabic RTL & Localized Legal Disclosures** | Full CSS logical-property RTL mirroring (`dir="rtl"`) with BiDi-isolated byte/quota readouts (`127 B / 512 KiB`) and authentic localized legal prose (German DDG §5 Impressum). | [`12-i18n-arabic-rtl.png`](../proofs/screenshots/12-i18n-arabic-rtl.png), [`13-i18n-german-impressum.png`](../proofs/screenshots/13-i18n-german-impressum.png) |
 | **Self-Service DSAR, WCAG 2.2 AAA Drawer & EU DSA Reporting** | GDPR Art. 15–21 / CCPA / LGPD Privacy & Rights tab (Rectification, ML-DSA-65 Signed Export, Consent Withdrawal, Right to Erasure), WCAG AAA High-Contrast / 125% Scale / Dyslexia-Friendly drawer, and PQ-encrypted EU DSA Art. 16 abuse report receipt. | [`14-privacy-dsar-center.png`](../proofs/screenshots/14-privacy-dsar-center.png), [`15-accessibility-high-contrast.png`](../proofs/screenshots/15-accessibility-high-contrast.png), [`16-dsa-abuse-report.png`](../proofs/screenshots/16-dsa-abuse-report.png) |
+| **Deploy to Fly.io & S3 Wizard (Tigris + AWS S3 / R2)** | Interactive Deployment Planner generating `fly config validate`-verified `fly.toml`, OAuth2 Redirect URI, Required & Conditional Secrets checklist, and dry-run-verified `./scripts/fly-deploy.sh` & `fly storage create` CLI commands. | [`17-deploy-to-fly-modal.png`](../proofs/screenshots/17-deploy-to-fly-modal.png), [`18-deploy-to-fly-tigris-s3.png`](../proofs/screenshots/18-deploy-to-fly-tigris-s3.png) |

@@ -17,6 +17,7 @@ import {
   renderComplianceFooter,
   renderPrivacyRightsView,
 } from './compliance.js';
+import { createDeployFlyButton } from './deploy.js';
 import {
   el,
   clear,
@@ -3070,7 +3071,32 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
       ),
     );
 
-    const sections = [quotaCard, postureCard];
+    const deployCard = el(
+      'section',
+      { className: 'card section-card deploy-security-card', 'aria-labelledby': 'deploy-fly-heading' },
+      el(
+        'div',
+        { className: 'section-header' },
+        el(
+          'div',
+          null,
+          el('h2', { id: 'deploy-fly-heading', className: 'section-title' }, t('deploy.securityCardTitle')),
+          el('p', { className: 'section-sub' }, t('deploy.securityCardSub')),
+        ),
+        el('span', { className: 'badge badge-pq' }, icon('cloud', { size: 14 }), t('deploy.securityCardBadge')),
+      ),
+      el(
+        'div',
+        { className: 'btn-row' },
+        createDeployFlyButton({
+          id: 'btn-deploy-fly-security',
+          variant: 'primary',
+          size: 'md',
+        }),
+      ),
+    );
+
+    const sections = [quotaCard, postureCard, deployCard];
 
     if (state.user?.is_admin) {
       sections.push(renderAdminQuotasCard());

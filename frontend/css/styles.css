@@ -3720,3 +3720,174 @@ html[data-contrast="high"] :focus-visible {
     width: 100%;
   }
 }
+
+
+/* ==========================================================================
+   Deploy to Fly.io Button & Interactive Deployment Wizard Modal
+   ========================================================================== */
+
+.landing-cta-group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  width: 100%;
+}
+
+/* Fly.io Brand Purple (WCAG AA/AAA >= 7.0:1 with #FFFFFF text) */
+.btn-fly {
+  background: #5B21B6;
+  color: #FFFFFF;
+  border-color: #5B21B6;
+}
+
+.btn-fly:hover:not(:disabled) {
+  background: #4C1D95;
+  border-color: #4C1D95;
+  color: #FFFFFF;
+}
+
+.btn-fly-secondary {
+  background: #F5F3FF;
+  color: #4C1D95;
+  border-color: #C4B5FD;
+}
+
+.btn-fly-secondary:hover:not(:disabled) {
+  background: #EDE9FE;
+  border-color: #7C3AED;
+  color: #3B0764;
+}
+
+.deploy-security-card {
+  border-color: #DDD6FE;
+  background: linear-gradient(180deg, #F5F3FF 0%, var(--bg-surface) 42%);
+}
+
+.deploy-s3-panel {
+  border-color: #C4B5FD;
+  background: #FAF5FF;
+}
+
+.deploy-invariants-strip {
+  padding: var(--space-4);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--success-border);
+  background: var(--success-bg);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.deploy-invariants-label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--text-caption);
+  font-weight: 700;
+  color: var(--success-ink);
+}
+
+.deploy-output-card {
+  padding: var(--space-4);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-canvas);
+}
+
+.deploy-output-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  margin-bottom: var(--space-3);
+}
+
+.deploy-output-heading {
+  font-size: var(--text-h3);
+  font-weight: 700;
+  color: var(--ink-primary);
+}
+
+.deploy-secret-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.code-preview {
+  direction: ltr;
+  unicode-bidi: isolate;
+  text-align: start;
+  max-width: 100%;
+  overflow-x: auto;
+  padding: var(--space-4);
+  border-radius: var(--radius-md);
+  border: 1px solid #1E293B;
+  background: #0F172A;
+  color: #F8FAFC;
+  font-size: var(--text-micro);
+  line-height: 1.55;
+  white-space: pre;
+}
+
+.code-preview-compact {
+  padding: var(--space-3);
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
+.deploy-cli-block {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.deploy-cli-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+/* High-Contrast AAA Overrides for Fly.io Deployment UI */
+html[data-contrast="high"] .btn-fly {
+  background: #000080;
+  border-color: #000000;
+  color: #FFFFFF;
+}
+
+html[data-contrast="high"] .btn-fly-secondary {
+  background: #FFFFFF;
+  border-color: #000000;
+  color: #000000;
+}
+
+html[data-contrast="high"] .deploy-security-card,
+html[data-contrast="high"] .deploy-s3-panel,
+html[data-contrast="high"] .deploy-output-card,
+html[data-contrast="high"] .deploy-invariants-strip {
+  background: #FFFFFF;
+  border-width: 2px;
+  border-color: #000000;
+}
+
+html[data-contrast="high"] .code-preview {
+  background: #000000;
+  color: #FFFFFF;
+  border: 2px solid #000000;
+}
+
+@media (max-width: 768px) {
+  .deploy-secrets-table td:last-child {
+    flex-direction: column;
+    align-items: flex-start;
+    text-align: start;
+  }
+
+  .deploy-secret-copy {
+    text-align: start;
+  }
+}

@@ -1,5 +1,7 @@
 # Difundi — Post-Quantum Encrypted Digital Asset Sharing
 
+[![Deploy to Fly.io](docs/assets/deploy-to-fly.svg)](https://github.com/periplon/difundi/actions/workflows/fly-deploy.yml)
+
 **Difundi** is a security-first Rust web application for sharing digital assets and asset groups with multi-mode expiration, fine-grained recipient access control, post-quantum encryption at rest, tamper-proof post-quantum-signed audit trails, Google OAuth2 authentication, configurable Local/S3 blob storage, configurable multi-provider email notifications, and **zero database dependencies**.
 
 ---
@@ -39,7 +41,7 @@
   - **WCAG 2.2 AA/AAA Accessibility Preferences Drawer** (`Alt+A`: High-Contrast AAA, 100%–150% Text Scale, Dyslexia-Friendly Reading, Reduced Motion, Enhanced Focus Rings, ARIA `tablist` keyboard nav, modal focus traps).
   - See [docs/COMPLIANCE_AND_I18N.md](docs/COMPLIANCE_AND_I18N.md) for the complete compliance specification.
 - **Formal Verification with Verus (`formal/`)**
-  - **116 verified proof obligations, 0 errors** under `verus --no-cheating` across 4 proof modules covering expiration & access control, per-recipient caps, overflow-safe quota enforcement, 1-based tamper-proof audit chains, opt-in prior consent soundness, `Sec-GPC: 1` dominance, retention upper bounds, and DSAR erasure soundness.
+  - **154 verified proof obligations across 5 proof modules with 0 errors** under `verus --no-cheating` (`expiration_and_access.rs`, `quota_enforcement.rs`, `audit_chain.rs`, `compliance_and_consent.rs`, and `fly_deploy.rs`) covering expiration & access control, per-recipient caps, overflow-safe quota enforcement, 1-based tamper-proof audit chains, opt-in prior consent soundness, `Sec-GPC: 1` dominance, retention upper bounds, DSAR erasure soundness, and single-machine Fly.io deployment / S3 configuration invariants.
 
 ---
 
@@ -60,6 +62,25 @@ cargo run --bin difundi-server
 ```
 
 Open `http://127.0.0.1:8080`.
+
+---
+
+## Deploy to Fly.io
+
+[![Deploy to Fly.io](docs/assets/deploy-to-fly.svg)](https://github.com/periplon/difundi/actions/workflows/fly-deploy.yml)
+
+Deploy Difundi to **Fly.io** on a single hardened Machine (`--ha=false`) with an encrypted persistent `/data` Fly Volume and optional **S3 blob storage** (**Fly.io Tigris** native S3, **AWS S3**, **Cloudflare R2**, or **MinIO** — all blobs are post-quantum encrypted client-side before upload):
+
+- **1-Click GitHub Actions**: Click **Deploy to Fly.io** above (or open `.github/workflows/fly-deploy.yml` → **Run workflow**). Supports `dry_run: true` to validate before deploying.
+- **CLI Deploy Script**:
+  ```bash
+  # Validate fly.toml and inspect sanitized plan (zero Fly changes)
+  ./scripts/fly-deploy.sh --dry-run --app my-difundi-app --region ams
+
+  # Deploy with Fly.io Tigris S3 blob storage (auto-provisioned)
+  ./scripts/fly-deploy.sh --app my-difundi-app --region ams --blob-backend s3 --s3-provider tigris
+  ```
+- **Full Guide & Secrets Reference**: See [docs/DEPLOY_FLY.md](docs/DEPLOY_FLY.md) for all required/conditional secrets, Google OAuth callback setup, AWS IAM policy snippet, and encrypted master key backup/restore.
 
 ---
 

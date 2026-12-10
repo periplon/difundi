@@ -16,6 +16,8 @@ pub struct HealthPayload {
     pub email_provider: String,
     pub pq_kem: &'static str,
     pub pq_sig: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fly_region: Option<String>,
 }
 
 /// `GET /api/health`
@@ -27,6 +29,7 @@ pub async fn health(State(state): State<AppState>) -> Json<HealthPayload> {
         email_provider: state.config.email_provider_name.clone(),
         pq_kem: "ML-KEM-1024+X25519",
         pq_sig: "ML-DSA-65",
+        fly_region: state.config.fly_region.clone(),
     })
 }
 

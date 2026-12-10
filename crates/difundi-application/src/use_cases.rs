@@ -4,10 +4,12 @@ use difundi_domain::{
     AbuseReportCategory, AbuseReportId, AbuseReportStatus, AccessPolicy, Asset, AssetGroup,
     AssetId, AuditPage, AuditQueryFilter, AuditVerificationReport, AuthenticatedPrincipal,
     ComplianceJurisdiction, ConsentId, ConsentPreferences, CookieCatalogEntry, DataControllerInfo,
-    Email, ExpirationPolicy, GroupId, JurisdictionRules, LegalDocumentKind, Locale, LocaleMetadata,
-    PersonalDataExportArchive, QuotaOverride, SafeFilename, Session, SessionId, Sha256Hex, Share,
-    ShareId, ShareLifecycleState, ShareTarget, ShareToken, SignedAuditProofBundle, TextDirection,
-    User, UserId, UserQuotaStatus,
+    DeployBlobBackend, DeployEmailProvider, DeployS3Provider, DeployS3ProviderInfo, Email,
+    ExpirationPolicy, FlyCliCommands, FlyDeployPlan, FlyDeployRequest, FlyRegion, FlyRegionInfo,
+    FlySecretRequirement, GroupId, JurisdictionRules, LegalDocumentKind, Locale, LocaleMetadata,
+    PersonalDataExportArchive, QuotaConfig, QuotaOverride, SafeFilename, Session, SessionId,
+    Sha256Hex, Share, ShareId, ShareLifecycleState, ShareTarget, ShareToken,
+    SignedAuditProofBundle, TextDirection, User, UserId, UserQuotaStatus,
 };
 use serde::{Deserialize, Serialize};
 
@@ -537,4 +539,49 @@ pub trait ComplianceUseCases: Send + Sync + 'static {
         locale: Locale,
         jurisdiction: ComplianceJurisdiction,
     ) -> AppResult<LegalDocumentView>;
+}
+
+/// Default configuration, regions, S3 provider metadata, workflow links, and secrets
+/// reference returned by `GET /api/deploy/fly/defaults`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FlyDeployDefaultsDto {
+    pub default_app_name: String,
+    pub default_region: FlyRegion,
+    pub default_volume_size_gb: u32,
+    pub min_volume_size_gb: u32,
+    pub max_volume_size_gb: u32,
+    pub default_vm_memory_mb: u32,
+    pub allowed_vm_memory_mb: Vec<u32>,
+    pub memory_floor_group_threshold_bytes: u64,
+    pub default_auto_stop_machines: String,
+    pub default_blob_backend: DeployBlobBackend,
+    pub default_s3_provider: DeployS3Provider,
+    pub default_email_provider: DeployEmailProvider,
+    pub default_quotas: QuotaConfig,
+    pub regions: Vec<FlyRegionInfo>,
+    pub s3_providers: Vec<DeployS3ProviderInfo>,
+    pub repository_url: String,
+    pub github_actions_workflow_url: String,
+    pub secrets_reference: Vec<FlySecretRequirement>,
+}
+
+/// Command submitted to `POST /api/deploy/fly/plan` to generate a validated Fly.io deployment plan.
+pub type GenerateFlyPlanCommand = FlyDeployRequest;
+
+/// Validated Fly.io deployment plan bundle returned by `POST /api/deploy/fly/plan`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FlyDeployPlanResult {
+    pub plan: FlyDeployPlan,
+    pub fly_toml: String,
+    pub oauth_redirect_uri: String,
+    pub required_secrets: Vec<FlySecretRequirement>,
+    pub cli_commands: FlyCliCommands,
+    pub github_actions_workflow_url: String,
+    pub repository_url: String,
+}
+
+/// 8. Inbound Fly.io deployment planning & defaults use cases.
+pub trait DeployUseCases: Send + Sync + 'static {
+    fn get_fly_defaults(&self) -> FlyDeployDefaultsDto;
+    fn generate_fly_plan(&self, cmd: GenerateFlyPlanCommand) -> AppResult<FlyDeployPlanResult>;
 }

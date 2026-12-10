@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-10T06:29:27.330Z",
+  "generatedAt": "2026-12-10T07:28:30.429Z",
   "views": [
     {
       "view": "landing-1440",
@@ -25,7 +25,7 @@
           "hierarchyValid": true
         },
         "tapTargets": {
-          "totalChecked": 13,
+          "totalChecked": 14,
           "below44Count": 0,
           "below44": []
         },
@@ -480,14 +480,14 @@
           "bodyPx": 15,
           "h1Count": 1,
           "maxH1Px": 32,
-          "h2Count": 4,
+          "h2Count": 5,
           "maxH2Px": 20,
           "h3Count": 0,
           "bodyAtLeast14": true,
           "hierarchyValid": true
         },
         "tapTargets": {
-          "totalChecked": 26,
+          "totalChecked": 27,
           "below44Count": 0,
           "below44": []
         },
@@ -712,7 +712,7 @@
           "hierarchyValid": true
         },
         "tapTargets": {
-          "totalChecked": 13,
+          "totalChecked": 14,
           "below44Count": 0,
           "below44": []
         },

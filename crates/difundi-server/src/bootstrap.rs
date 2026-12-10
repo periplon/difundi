@@ -7,9 +7,9 @@ use axum::Router;
 use difundi_application::{
     AppResult, ApplicationError, AssetService, AuditLogPort, AuditService, AuthService,
     AuthServiceConfig, AuthUseCases, BlobStoragePort, BlockingExecutorPort, BlockingJob,
-    ClockPort, ComplianceService, ComplianceServiceConfig, CryptoPort, DownloadService,
-    EmailCaptureReadPort, EmailPort, IdGeneratorPort, MetadataStorePort, OAuthProviderPort,
-    ShareService, ShareUseCases, UserQuotaService,
+    ClockPort, ComplianceService, ComplianceServiceConfig, CryptoPort, DeployService,
+    DownloadService, EmailCaptureReadPort, EmailPort, IdGeneratorPort, MetadataStorePort,
+    OAuthProviderPort, ShareService, ShareUseCases, UserQuotaService,
 };
 use difundi_auth::{GoogleOAuth2Adapter, GoogleOAuth2Config, RandomIdGenerator, SystemClock};
 use difundi_crypto::PqCryptoAdapter;
@@ -314,6 +314,8 @@ pub async fn compose_application(config: DifundiConfig) -> Result<ComposedApp, B
         .with_blocking_executor(blocking),
     );
 
+    let deploy_service = Arc::new(DeployService::new());
+
     // 10. Wire inbound HTTP router (`difundi-web`).
     let web_config = WebConfig {
         public_base_url: config.server.public_base_url.clone(),
@@ -328,6 +330,7 @@ pub async fn compose_application(config: DifundiConfig) -> Result<ComposedApp, B
         enable_dev_email_api: config.server.enable_dev_email_api,
         default_jurisdiction,
         default_locale,
+        fly_region: config.server.fly_region.clone(),
     };
 
     let state = AppState::new(
@@ -338,6 +341,7 @@ pub async fn compose_application(config: DifundiConfig) -> Result<ComposedApp, B
         audit_service,
         quota_service,
         compliance_service,
+        deploy_service,
         clock,
         email_capture,
         web_config,

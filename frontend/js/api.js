@@ -503,3 +503,15 @@ export async function eraseAccount({ confirm_email, reason = null }) {
   setCsrfToken(null);
   return res;
 }
+
+// =========================================================================
+// Fly.io Self-Host Deployment Planner
+// =========================================================================
+
+export function getFlyDeployDefaults() {
+  return request('GET', '/api/deploy/fly/defaults');
+}
+
+export function generateFlyDeployPlan(payload) {
+  return request('POST', '/api/deploy/fly/plan', { json: payload });
+}

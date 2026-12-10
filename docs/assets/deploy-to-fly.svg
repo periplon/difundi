@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="196" height="40" viewBox="0 0 196 40" role="img" aria-label="Deploy to Fly.io">
+  <title>Deploy to Fly.io</title>
+  <defs>
+    <linearGradient id="flyGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#7B3FE4" />
+      <stop offset="55%" stop-color="#6D28D9" />
+      <stop offset="100%" stop-color="#4C1D95" />
+    </linearGradient>
+    <linearGradient id="flyStroke" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#C4B5FD" stop-opacity="0.55" />
+      <stop offset="100%" stop-color="#3B0764" stop-opacity="0.7" />
+    </linearGradient>
+  </defs>
+
+  <!-- Rounded pill/card background crisp on GitHub light & dark themes -->
+  <rect x="0.75" y="0.75" width="194.5" height="38.5" rx="9" ry="9" fill="url(#flyGrad)" stroke="url(#flyStroke)" stroke-width="1.5" />
+
+  <!-- Subtle top inner highlight -->
+  <rect x="2" y="2" width="192" height="17" rx="7.5" ry="7.5" fill="#FFFFFF" fill-opacity="0.06" />
+
+  <!-- Fly hot-air balloon / launch emblem -->
+  <g transform="translate(15, 7)" fill="none" stroke="#FFFFFF" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M11 2C6.58 2 3 5.45 3 9.7C3 13.72 6.42 16.95 8.45 19.35C8.76 19.72 9.22 19.95 9.7 19.95H12.3C12.78 19.95 13.24 19.72 13.55 19.35C15.58 16.95 19 13.72 19 9.7C19 5.45 15.42 2 11 2Z" fill="#FFFFFF" fill-opacity="0.16" />
+    <path d="M11 2C9.2 4.3 8.3 7.1 8.3 9.8C8.3 13.4 9.5 16.9 10.2 19.95" />
+    <path d="M11 2C12.8 4.3 13.7 7.1 13.7 9.8C13.7 13.4 12.5 16.9 11.8 19.95" />
+    <path d="M3.6 10.5H18.4" />
+    <rect x="9.1" y="22.1" width="3.8" height="2.4" rx="0.8" fill="#FFFFFF" stroke="none" />
+  </g>
+
+  <!-- High-contrast label -->
+  <text x="48" y="24.5" fill="#FFFFFF" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14.5" font-weight="600" letter-spacing="0.15">Deploy to Fly.io</text>
+</svg>

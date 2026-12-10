@@ -2226,3 +2226,82 @@ async fn all_six_legal_documents_localized_across_all_six_locales_and_cookie_cat
     assert!(ar_privacy.sections[0].heading.contains("مراقب البيانات"));
     assert!(ar_privacy.sections[0].paragraphs[0].contains("مراقب البيانات:"));
 }
+
+#[test]
+fn deploy_service_defaults_and_plan_generation_with_tigris_and_s3() {
+    use crate::{DeployService, DeployUseCases, GenerateFlyPlanCommand};
+    use difundi_domain::{
+        DeployBlobBackend, DeployEmailProvider, DeployS3Provider, FlyRegion,
+    };
+
+    let svc = DeployService::new();
+    let defaults = svc.get_fly_defaults();
+    assert_eq!(defaults.regions.len(), 18);
+    assert_eq!(defaults.s3_providers.len(), 4);
+    assert_eq!(
+        defaults.github_actions_workflow_url,
+        "https://github.com/periplon/difundi/actions/workflows/fly-deploy.yml"
+    );
+    assert_eq!(defaults.repository_url, "https://github.com/periplon/difundi");
+    assert!(defaults.secrets_reference.iter().any(|s| s.name == "DIFUNDI_GOOGLE_CLIENT_ID"));
+    assert!(defaults.secrets_reference.iter().any(|s| s.name == "BUCKET_NAME"));
+    assert!(defaults.secrets_reference.iter().any(|s| s.name == "DIFUNDI_S3_BUCKET"));
+
+    let plan_res = svc
+        .generate_fly_plan(GenerateFlyPlanCommand {
+            app_name: "difundi-eu".into(),
+            primary_region: FlyRegion::Ams,
+            volume_size_gb: 10,
+            vm_memory_mb: 512,
+            auto_stop_machines: "off".into(),
+            blob_backend: DeployBlobBackend::S3,
+            s3_provider: Some(DeployS3Provider::Tigris),
+            s3_bucket: None,
+            s3_region: None,
+            s3_endpoint_url: None,
+            s3_prefix: Some("difundi/".into()),
+            s3_force_path_style: false,
+            email_provider: DeployEmailProvider::SendGrid,
+            compliance_jurisdiction: None,
+            max_single_asset_bytes: 100 * 1024 * 1024,
+            max_group_bytes: 500 * 1024 * 1024,
+            default_user_quota_bytes: 2 * 1024 * 1024 * 1024,
+            admin_emails: vec!["ops@difundi.example".into()],
+            custom_domain: None,
+        })
+        .unwrap();
+
+    assert_eq!(plan_res.oauth_redirect_uri, "https://difundi-eu.fly.dev/auth/callback");
+    assert_eq!(
+        plan_res.cli_commands.fly_storage_cmd.as_deref(),
+        Some("fly storage create --app difundi-eu")
+    );
+    assert!(plan_res.fly_toml.contains("DIFUNDI_BLOB_BACKEND = \"s3\""));
+    assert!(plan_res.fly_toml.contains("DIFUNDI_S3_REGION = \"auto\""));
+    assert!(plan_res.fly_toml.contains("DIFUNDI_EMAIL_PROVIDER = \"sendgrid\""));
+    assert!(plan_res.required_secrets.iter().any(|s| s.name == "DIFUNDI_SENDGRID_API_KEY"));
+
+    // Invalid app_name surfaces as Validation error
+    let bad = svc.generate_fly_plan(GenerateFlyPlanCommand {
+        app_name: "bad--name".into(),
+        primary_region: FlyRegion::Fra,
+        volume_size_gb: 5,
+        vm_memory_mb: 512,
+        auto_stop_machines: "off".into(),
+        blob_backend: DeployBlobBackend::LocalFs,
+        s3_provider: None,
+        s3_bucket: None,
+        s3_region: None,
+        s3_endpoint_url: None,
+        s3_prefix: None,
+        s3_force_path_style: false,
+        email_provider: DeployEmailProvider::Noop,
+        compliance_jurisdiction: None,
+        max_single_asset_bytes: 100 * 1024 * 1024,
+        max_group_bytes: 500 * 1024 * 1024,
+        default_user_quota_bytes: 2 * 1024 * 1024 * 1024,
+        admin_emails: vec![],
+        custom_domain: None,
+    });
+    assert!(matches!(bad, Err(ApplicationError::Domain(DomainError::Validation(_)))));
+}
