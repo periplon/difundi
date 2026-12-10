@@ -39,6 +39,12 @@ const KNOWN_ERROR_CODES = new Set([
   'PASSPHRASE_REQUIRED',
   'ACCESS_DENIED',
   'INVALID_PASSPHRASE',
+  'OTP_REQUIRED',
+  'INVALID_OTP',
+  'OTP_EXPIRED',
+  'OTP_LOCKED_OUT',
+  'OTP_COOLDOWN_ACTIVE',
+  'EMAIL_PROVIDER_REQUIRED_FOR_OTP',
   'CSRF_REQUIRED',
   'NOT_FOUND',
   'SHARE_REVOKED',
@@ -53,6 +59,10 @@ const KNOWN_ERROR_CODES = new Set([
   'INTERNAL_ERROR',
 ]);
 
+export function isKnownErrorCode(code) {
+  return Boolean(code && KNOWN_ERROR_CODES.has(code));
+}
+
 function friendlyErrorMessage(code, status, fallbackKey = 'error.GENERIC') {
   if (code && KNOWN_ERROR_CODES.has(code)) {
     return t(`error.${code}`);
@@ -61,7 +71,7 @@ function friendlyErrorMessage(code, status, fallbackKey = 'error.GENERIC') {
 }
 
 async function parseErrorResponse(res) {
-  const retryAfter = res.headers.get('Retry-After');
+  let retryAfter = res.headers.get('Retry-After');
   let code = `HTTP_${res.status}`;
   let message = '';
   let details = null;
@@ -74,6 +84,9 @@ async function parseErrorResponse(res) {
         code = body.error.code || code;
         message = body.error.message || '';
         details = body.error.details || null;
+        if (!retryAfter && details && details.retry_after_secs != null) {
+          retryAfter = String(details.retry_after_secs);
+        }
       } else if (body && typeof body.message === 'string') {
         message = body.message;
       }
@@ -85,7 +98,11 @@ async function parseErrorResponse(res) {
     // Ignore parse error, fall back to status mapping
   }
 
-  if (!message) {
+  // Prefer localized dictionary copy for deterministic domain error codes (except VALIDATION_ERROR,
+  // whose server message carries field-specific context).
+  if (code && KNOWN_ERROR_CODES.has(code) && code !== 'VALIDATION_ERROR') {
+    message = t(`error.${code}`);
+  } else if (!message) {
     message = friendlyErrorMessage(code, res.status);
   }
   return new ApiError(res.status, code, message, details, retryAfter);
@@ -387,6 +404,18 @@ export function inspectShare(token, passphrase = null) {
 export function verifySharePassphrase(token, passphrase) {
   return request('POST', `/api/shares/${encodeURIComponent(token)}/verify-passphrase`, {
     json: { passphrase },
+  });
+}
+
+export function requestShareOtp(token, email) {
+  return request('POST', `/api/shares/${encodeURIComponent(token)}/otp/request`, {
+    json: { email },
+  });
+}
+
+export function verifyShareOtp(token, email, code) {
+  return request('POST', `/api/shares/${encodeURIComponent(token)}/otp/verify`, {
+    json: { email, code },
   });
 }
 

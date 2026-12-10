@@ -9,6 +9,7 @@ use fips203::ml_kem_1024;
 use fips203::traits::{Decaps as KemDecaps, Encaps as KemEncaps, KeyGen as KemKeyGen, SerDes as KemSerDes};
 use fips204::ml_dsa_65;
 use fips204::traits::{KeyGen as DsaKeyGen, SerDes as DsaSerDes, Signer as _};
+use hkdf::Hkdf;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
@@ -26,6 +27,12 @@ pub const SIGNING_KEY_ID_BYTES_LEN: usize = 16;
 /// Length in bytes of the server IP hashing HMAC secret salt.
 pub const IP_HASH_SALT_LEN: usize = 32;
 
+/// Length in bytes of the HKDF-derived Email OTP HMAC secret key.
+pub const OTP_HMAC_KEY_LEN: usize = 32;
+
+const MASTER_SUBKEY_HKDF_SALT: &[u8] = b"distribuk-master-subkeys-v1";
+const OTP_HMAC_SUBKEY_INFO: &[u8] = b"distribuk:v1:otp-hmac-key";
+
 /// Master key material holding all post-quantum & hybrid cryptographic identities for a Distribuk node.
 ///
 /// Sensitive secret fields are zeroized automatically when dropped (`ZeroizeOnDrop`).
@@ -40,6 +47,7 @@ pub struct MasterKeyMaterial {
     pub(crate) ml_dsa_pk: ml_dsa_65::PublicKey,
     pub(crate) ml_dsa_sk: ml_dsa_65::PrivateKey,
     pub(crate) ip_hash_salt: Zeroizing<[u8; IP_HASH_SALT_LEN]>,
+    pub(crate) otp_hmac_key: Zeroizing<[u8; OTP_HMAC_KEY_LEN]>,
 
     #[zeroize(skip)]
     pub(crate) ml_dsa_pk_bytes: Vec<u8>,
@@ -170,6 +178,11 @@ impl MasterKeyMaterial {
         &self.ip_hash_salt
     }
 
+    /// Returns the 32-byte HKDF-derived Email OTP HMAC subkey.
+    pub(crate) fn otp_hmac_key(&self) -> &[u8; OTP_HMAC_KEY_LEN] {
+        &self.otp_hmac_key
+    }
+
     fn assemble(
         ml_kem_ek: ml_kem_1024::EncapsKey,
         ml_kem_dk: ml_kem_1024::DecapsKey,
@@ -188,6 +201,17 @@ impl MasterKeyMaterial {
         let ml_dsa_pk_b64 = BASE64.encode(&ml_dsa_pk_bytes);
         let signing_key_id = compute_signing_key_id(&ml_dsa_pk_bytes);
 
+        // Deterministically derive a domain-separated 256-bit OTP HMAC subkey from master secret entropy
+        // without changing the on-disk `master.key.json` v1 schema.
+        let mut ikm = Zeroizing::new([0u8; 64]);
+        let x25519_secret_bytes = Zeroizing::new(x25519_sk.to_bytes());
+        ikm[..32].copy_from_slice(&*x25519_secret_bytes);
+        ikm[32..].copy_from_slice(&*ip_hash_salt);
+        let hk = Hkdf::<Sha256>::new(Some(MASTER_SUBKEY_HKDF_SALT), &*ikm);
+        let mut otp_hmac_key = Zeroizing::new([0u8; OTP_HMAC_KEY_LEN]);
+        hk.expand(OTP_HMAC_SUBKEY_INFO, &mut *otp_hmac_key)
+            .expect("HKDF-SHA256 output length (32 bytes) is always valid");
+
         Self {
             ml_kem_ek,
             ml_kem_dk,
@@ -196,6 +220,7 @@ impl MasterKeyMaterial {
             ml_dsa_pk,
             ml_dsa_sk,
             ip_hash_salt,
+            otp_hmac_key,
             ml_dsa_pk_bytes,
             ml_dsa_pk_b64,
             key_id_bytes,

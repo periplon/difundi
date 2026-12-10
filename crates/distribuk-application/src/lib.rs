@@ -18,7 +18,8 @@ pub use ports::{
     AuditLogPort, AuditSegmentPutOptions, BlobStoragePort, BlockingExecutorPort, BlockingJob,
     ClockPort, ConditionalPutOutcome, CryptoPort, EmailCaptureReadPort, EmailPort,
     IdGeneratorPort, InlineBlockingExecutor, LockGuard, MetadataStorePort, OAuthProviderPort,
-    OAuthUserInfo, ObjectLockMode, PqSignature, ShareUpdater, run_blocking_task,
+    OAuthUserInfo, ObjectLockMode, OtpChallengeMutator, OtpChallengeWrite, PqSignature,
+    ShareUpdater, run_blocking_task,
 };
 pub use services::{
     AssetService, AuditArchivePolicy, AuditService, AuthService, AuthServiceConfig,
@@ -30,9 +31,10 @@ pub use use_cases::{
     CreateGroupCommand, CreateShareCommand, DownloadAssetCommand, DownloadGroupZipCommand,
     DownloadUseCases, DownloadedFile, ErasureReceiptView, ExecuteErasureCommand, GroupWithAssets,
     InspectShareCommand, LegalDocumentSection, LegalDocumentView, PublicShareInfo,
-    RecordConsentCommand, RectifyProfileCommand, RuntimeDisclosures, ShareUseCases,
-    SharedAssetSummary, SubmitAbuseReportCommand, UpdateGroupCommand, UploadAssetCommand,
-    UserQuotaUseCases, VerifyPassphraseCommand, WithdrawConsentView,
+    RecordConsentCommand, RectifyProfileCommand, RequestOtpCommand, RequestOtpResult,
+    RuntimeDisclosures, ShareUseCases, SharedAssetSummary, SubmitAbuseReportCommand,
+    UpdateGroupCommand, UploadAssetCommand, UserQuotaUseCases, VerifyOtpCommand, VerifyOtpResult,
+    VerifyPassphraseCommand, WithdrawConsentView,
 };
 
 #[cfg(test)]

@@ -111,12 +111,21 @@ pub enum AccessPolicy {
     SpecificEmails { emails: Vec<Email> },
     /// Only authenticated users whose email domain matches one of the listed domains (plus the share owner).
     AllowedDomains { domains: Vec<Domain> },
+    /// Recipient proves inbox ownership via a 6-digit one-time email code (no Google account required).
+    /// When both `allowed_emails` and `allowed_domains` are empty, any valid verified email is permitted;
+    /// otherwise the email must match `allowed_emails` OR its domain must match `allowed_domains`.
+    EmailOtp {
+        #[serde(default)]
+        allowed_emails: Vec<Email>,
+        #[serde(default)]
+        allowed_domains: Vec<Domain>,
+    },
 }
 
 impl AccessPolicy {
     pub fn validate(&self) -> Result<(), DomainError> {
         match self {
-            Self::PublicLink | Self::AuthenticatedAny => Ok(()),
+            Self::PublicLink | Self::AuthenticatedAny | Self::EmailOtp { .. } => Ok(()),
             Self::SpecificEmails { emails } => {
                 if emails.is_empty() {
                     return Err(DomainError::InvalidAccessPolicy(
@@ -142,11 +151,42 @@ impl AccessPolicy {
             Self::AuthenticatedAny => "authenticated_any",
             Self::SpecificEmails { .. } => "specific_emails",
             Self::AllowedDomains { .. } => "allowed_domains",
+            Self::EmailOtp { .. } => "email_otp",
         }
     }
 
+    /// Returns `true` iff the share requires a Google OAuth2 authenticated session.
+    /// `PublicLink` and `EmailOtp` do NOT require Google OAuth2 sign-in.
     pub const fn requires_authentication(&self) -> bool {
-        !matches!(self, Self::PublicLink)
+        matches!(
+            self,
+            Self::AuthenticatedAny | Self::SpecificEmails { .. } | Self::AllowedDomains { .. }
+        )
+    }
+
+    pub const fn requires_email_otp(&self) -> bool {
+        matches!(self, Self::EmailOtp { .. })
+    }
+
+    /// Checks whether `email` is permitted to request/verify an OTP under an `EmailOtp` policy.
+    /// Returns `false` for non-`EmailOtp` policies.
+    pub fn is_email_permitted_for_otp(&self, email: &Email) -> bool {
+        match self {
+            Self::EmailOtp {
+                allowed_emails,
+                allowed_domains,
+            } => {
+                if allowed_emails.is_empty() && allowed_domains.is_empty() {
+                    return true;
+                }
+                if allowed_emails.contains(email) {
+                    return true;
+                }
+                let domain = email.domain();
+                allowed_domains.iter().any(|d| d.as_str() == domain)
+            }
+            _ => false,
+        }
     }
 }
 
@@ -214,9 +254,13 @@ impl Share {
         }
     }
 
-    /// Evaluates whether `caller` satisfies the share's `AccessPolicy`.
+    /// Evaluates whether `caller` (and/or an OTP-verified email grant) satisfies the share's `AccessPolicy`.
     /// Note: Passphrase verification is evaluated separately via `requires_passphrase()`.
-    pub fn check_access(&self, caller: Option<&AuthenticatedPrincipal>) -> Result<(), DomainError> {
+    pub fn check_access(
+        &self,
+        caller: Option<&AuthenticatedPrincipal>,
+        otp_verified_email: Option<&Email>,
+    ) -> Result<(), DomainError> {
         if caller.map(|c| c.user_id) == Some(self.owner_id) {
             return Ok(());
         }
@@ -246,6 +290,14 @@ impl Share {
                     Err(DomainError::AccessDenied)
                 }
             }
+            AccessPolicy::EmailOtp { .. } => {
+                let verified = otp_verified_email.ok_or(DomainError::OtpRequired)?;
+                if self.access_policy.is_email_permitted_for_otp(verified) {
+                    Ok(())
+                } else {
+                    Err(DomainError::AccessDenied)
+                }
+            }
         }
     }
 
@@ -270,11 +322,12 @@ impl Share {
         &self,
         now: DateTime<Utc>,
         caller: Option<&AuthenticatedPrincipal>,
+        otp_verified_email: Option<&Email>,
         recipient_key: Option<&str>,
         passphrase_verified: bool,
     ) -> Result<(), DomainError> {
         self.check_lifecycle_active(now)?;
-        self.check_access(caller)?;
+        self.check_access(caller, otp_verified_email)?;
         if self.requires_passphrase() && !passphrase_verified {
             return Err(DomainError::PassphraseRequired);
         }

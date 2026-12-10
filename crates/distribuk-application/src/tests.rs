@@ -237,6 +237,23 @@ impl CryptoPort for FakeCrypto {
     fn generate_random_bytes(&self, len: usize) -> AppResult<Vec<u8>> {
         Ok((0..len).map(|i| (i % 256) as u8).collect())
     }
+
+    fn generate_otp_code(&self) -> AppResult<String> {
+        Ok("482917".into())
+    }
+
+    fn hash_otp(&self, challenge_id: distribuk_domain::OtpChallengeId, code: &str) -> Sha256Hex {
+        self.sha256_hex(format!("fake-otp:{challenge_id}:{code}").as_bytes())
+    }
+
+    fn verify_otp(
+        &self,
+        challenge_id: distribuk_domain::OtpChallengeId,
+        code: &str,
+        expected_hmac: &Sha256Hex,
+    ) -> bool {
+        self.hash_otp(challenge_id, code) == *expected_hmac
+    }
 }
 
 struct NoopLockGuard;
@@ -291,6 +308,8 @@ struct InMemoryMetadataStore {
     quotas: Mutex<BTreeMap<Email, u64>>,
     consents: Mutex<HashMap<ConsentId, ConsentRecord>>,
     abuse_reports: Mutex<HashMap<AbuseReportId, AbuseReport>>,
+    otp_challenges: Mutex<HashMap<(ShareId, Email), distribuk_domain::OtpChallenge>>,
+    otp_grants: Mutex<HashMap<distribuk_domain::OtpGrantToken, distribuk_domain::OtpShareGrant>>,
 }
 
 #[async_trait]
@@ -564,6 +583,72 @@ impl MetadataStorePort for InMemoryMetadataStore {
 
     async fn list_abuse_reports(&self) -> AppResult<Vec<AbuseReport>> {
         Ok(self.abuse_reports.lock().unwrap().values().cloned().collect())
+    }
+
+    async fn mutate_otp_challenge(
+        &self,
+        share_id: ShareId,
+        email: &Email,
+        mutator: crate::OtpChallengeMutator,
+    ) -> AppResult<()> {
+        let mut guard = self.otp_challenges.lock().unwrap();
+        let key = (share_id, email.clone());
+        let existing = guard.get(&key).cloned();
+        match mutator(existing)? {
+            crate::OtpChallengeWrite::KeepUnchanged => Ok(()),
+            crate::OtpChallengeWrite::Write(updated) => {
+                guard.insert(key, updated);
+                Ok(())
+            }
+            crate::OtpChallengeWrite::Delete => {
+                guard.remove(&key);
+                Ok(())
+            }
+        }
+    }
+
+    async fn put_otp_grant(&self, grant: &distribuk_domain::OtpShareGrant) -> AppResult<()> {
+        self.otp_grants
+            .lock()
+            .unwrap()
+            .insert(grant.token.clone(), grant.clone());
+        Ok(())
+    }
+
+    async fn get_otp_grant(
+        &self,
+        token: &distribuk_domain::OtpGrantToken,
+    ) -> AppResult<Option<distribuk_domain::OtpShareGrant>> {
+        Ok(self.otp_grants.lock().unwrap().get(token).cloned())
+    }
+
+    async fn delete_otp_grant(&self, token: &distribuk_domain::OtpGrantToken) -> AppResult<()> {
+        self.otp_grants.lock().unwrap().remove(token);
+        Ok(())
+    }
+
+    async fn delete_otp_artifacts_for_share(&self, share_id: ShareId) -> AppResult<(u64, u64)> {
+        let mut cg = self.otp_challenges.lock().unwrap();
+        let cb = cg.len();
+        cg.retain(|(sid, _), _| *sid != share_id);
+        let mut gg = self.otp_grants.lock().unwrap();
+        let gb = gg.len();
+        gg.retain(|_, g| g.share_id != share_id);
+        Ok(((cb - cg.len()) as u64, (gb - gg.len()) as u64))
+    }
+
+    async fn purge_expired_otp_challenges(&self, now: DateTime<Utc>) -> AppResult<u64> {
+        let mut cg = self.otp_challenges.lock().unwrap();
+        let before = cg.len();
+        cg.retain(|_, c| !c.can_be_purged(now));
+        Ok((before - cg.len()) as u64)
+    }
+
+    async fn purge_expired_otp_grants(&self, now: DateTime<Utc>) -> AppResult<u64> {
+        let mut gg = self.otp_grants.lock().unwrap();
+        let before = gg.len();
+        gg.retain(|_, g| !g.is_expired(now));
+        Ok((before - gg.len()) as u64)
     }
 }
 
@@ -877,6 +962,7 @@ impl TestHarness {
             audit_log.clone(),
             email.clone(),
             clock.clone(),
+            ids.clone(),
         );
         let audit_service = AuditService::new(audit_log.clone(), metadata.clone(), crypto.clone());
         let quota_service = UserQuotaService::new(
@@ -1194,6 +1280,7 @@ async fn share_passphrase_burn_after_read_invites_and_alerts() {
         .inspect_share(InspectShareCommand {
             token: share.token.clone(),
             caller: Some(recipient.clone()),
+            otp_grant_token: None,
             passphrase: None,
             client_ip: Some("203.0.113.5".into()),
         })
@@ -1211,6 +1298,7 @@ async fn share_passphrase_burn_after_read_invites_and_alerts() {
             token: share.token.clone(),
             passphrase: "wrong-password".into(),
             caller: Some(recipient.clone()),
+            otp_grant_token: None,
             client_ip: Some("203.0.113.5".into()),
         })
         .await;
@@ -1225,6 +1313,7 @@ async fn share_passphrase_burn_after_read_invites_and_alerts() {
             token: share.token.clone(),
             asset_id: asset.id,
             caller: Some(intruder.clone()),
+            otp_grant_token: None,
             passphrase: Some(secret_passphrase.into()),
             client_ip: Some("198.51.100.9".into()),
         })
@@ -1248,6 +1337,7 @@ async fn share_passphrase_burn_after_read_invites_and_alerts() {
             token: share.token.clone(),
             passphrase: secret_passphrase.into(),
             caller: Some(recipient.clone()),
+            otp_grant_token: None,
             client_ip: None,
         })
         .await
@@ -1263,6 +1353,7 @@ async fn share_passphrase_burn_after_read_invites_and_alerts() {
             token: share.token.clone(),
             asset_id: asset.id,
             caller: Some(recipient.clone()),
+            otp_grant_token: None,
             passphrase: Some(secret_passphrase.into()),
             client_ip: Some("203.0.113.5".into()),
         })
@@ -1282,6 +1373,7 @@ async fn share_passphrase_burn_after_read_invites_and_alerts() {
             token: share.token.clone(),
             asset_id: asset.id,
             caller: Some(recipient.clone()),
+            otp_grant_token: None,
             passphrase: Some(secret_passphrase.into()),
             client_ip: None,
         })
@@ -1378,6 +1470,7 @@ async fn group_zip_download_deduplicates_filenames_and_counts_as_one_download() 
         .download_group_zip(DownloadGroupZipCommand {
             token: share.token.clone(),
             caller: Some(alice.clone()),
+            otp_grant_token: None,
             passphrase: None,
             client_ip: None,
         })
@@ -1408,6 +1501,7 @@ async fn group_zip_download_deduplicates_filenames_and_counts_as_one_download() 
         .download_group_zip(DownloadGroupZipCommand {
             token: share.token.clone(),
             caller: Some(alice.clone()),
+            otp_grant_token: None,
             passphrase: None,
             client_ip: None,
         })
@@ -1424,6 +1518,7 @@ async fn group_zip_download_deduplicates_filenames_and_counts_as_one_download() 
         .download_group_zip(DownloadGroupZipCommand {
             token: share.token.clone(),
             caller: Some(bob.clone()),
+            otp_grant_token: None,
             passphrase: None,
             client_ip: None,
         })
@@ -1667,13 +1762,31 @@ async fn security_regressions_csv_injection_group_reassignment_and_proof_bundle_
         .inspect_share(InspectShareCommand {
             token: share.token.clone(),
             caller: Some(intruder.clone()),
-            passphrase: Some("wrong-pw".into()),
+            otp_grant_token: None,
+            passphrase: Some("secret-1".into()),
             client_ip: Some("198.51.100.1".into()),
         })
         .await
         .unwrap();
     assert!(!denied_inspect.access_granted);
+    // Security: unauthorized callers must never be able to verify or probe the passphrase.
     assert!(!denied_inspect.passphrase_verified);
+
+    // Authorized caller supplying a wrong passphrase records PassphraseFailed.
+    let allowed_wrong_pw = h
+        .download_service
+        .inspect_share(InspectShareCommand {
+            token: share.token.clone(),
+            caller: Some(owner.clone()),
+            otp_grant_token: None,
+            passphrase: Some("wrong-pw".into()),
+            client_ip: Some("198.51.100.2".into()),
+        })
+        .await
+        .unwrap();
+    assert!(allowed_wrong_pw.access_granted);
+    assert!(!allowed_wrong_pw.passphrase_verified);
+
     let audit_page = h
         .audit_service
         .list_audit_entries(&owner, AuditQueryFilter::default())
@@ -2274,4 +2387,530 @@ async fn all_six_legal_documents_localized_across_all_six_locales_and_cookie_cat
         .await
         .unwrap();
     assert_eq!(en_privacy.title, "Privacy Policy");
+}
+
+#[tokio::test]
+async fn email_otp_share_full_security_invariants_and_2fa_orthogonality() {
+    use crate::email_templates::build_share_otp_email;
+    use crate::{RequestOtpCommand, VerifyOtpCommand};
+    use distribuk_domain::{OTP_RESEND_COOLDOWN_SECS, OTP_TTL_SECS};
+
+    let h = TestHarness::new(QuotaConfig::default());
+    let owner = user_principal(10, "owner@acme.test", false);
+    let asset = h
+        .asset_service
+        .upload_asset(UploadAssetCommand {
+            caller: owner.clone(),
+            raw_filename: "otp-secret.txt".into(),
+            content_type: Some("text/plain".into()),
+            group_id: None,
+            bytes: b"TOP-SECRET-OTP-PAYLOAD".to_vec(),
+            client_ip: None,
+        })
+        .await
+        .unwrap();
+
+    // 1. Restricted EmailOtp (allowed_emails + allowed_domains) + invite dispatch
+    let partner = Email::parse("partner@external.org").unwrap();
+    let domain_peer = Email::parse("colleague@trusted.org").unwrap();
+    let outsider = Email::parse("eve@outsider.org").unwrap();
+
+    let share_a = h
+        .share_service
+        .create_share(CreateShareCommand {
+            caller: owner.clone(),
+            target: ShareTarget::SingleAsset { asset_id: asset.id },
+            title: Some("Partner OTP Pack".into()),
+            access_policy: AccessPolicy::EmailOtp {
+                allowed_emails: vec![partner.clone()],
+                allowed_domains: vec![Domain::parse("trusted.org").unwrap()],
+            },
+            passphrase: None,
+            expiration_policy: ExpirationPolicy {
+                max_downloads: Some(5),
+                max_downloads_per_recipient: Some(1),
+                ..Default::default()
+            },
+            notify_owner_on_download: true,
+            send_invite_emails: true,
+            client_ip: None,
+        })
+        .await
+        .unwrap();
+
+    // Invite email sent to allowed_emails (without any OTP code)
+    assert!(
+        h.email
+            .messages()
+            .iter()
+            .any(|m| m.category == EmailCategory::ShareInvite && m.to == partner)
+    );
+
+    // Anti-enumeration: outsider gets IDENTICAL Ok response, ZERO OTP email sent, UnauthorizedAccessAttempt audited
+    let outsider_res = h
+        .download_service
+        .request_share_otp(RequestOtpCommand {
+            token: share_a.token.clone(),
+            email: outsider.clone(),
+            locale: Locale::En,
+            client_ip: Some("198.51.100.2".into()),
+        })
+        .await
+        .unwrap();
+    assert!(outsider_res.sent);
+    assert_eq!(outsider_res.cooldown_secs, OTP_RESEND_COOLDOWN_SECS as u64);
+    assert_eq!(outsider_res.expires_in_secs, OTP_TTL_SECS as u64);
+    assert!(
+        !h.email
+            .messages()
+            .iter()
+            .any(|m| m.category == EmailCategory::ShareOtpCode && m.to == outsider)
+    );
+    // Synthetic cooldown also blocks rapid repeat by outsider (uniform anti-enumeration!)
+    let outsider_repeat = h
+        .download_service
+        .request_share_otp(RequestOtpCommand {
+            token: share_a.token.clone(),
+            email: outsider.clone(),
+            locale: Locale::En,
+            client_ip: Some("198.51.100.2".into()),
+        })
+        .await;
+    assert!(matches!(
+        outsider_repeat,
+        Err(ApplicationError::Domain(DomainError::OtpCooldownActive { .. }))
+    ));
+
+    // Permitted partner receives identical Ok response AND real OTP email
+    let partner_res = h
+        .download_service
+        .request_share_otp(RequestOtpCommand {
+            token: share_a.token.clone(),
+            email: partner.clone(),
+            locale: Locale::En,
+            client_ip: Some("203.0.113.10".into()),
+        })
+        .await
+        .unwrap();
+    assert_eq!(partner_res, outsider_res);
+    let otp_msg = h
+        .email
+        .messages()
+        .into_iter()
+        .find(|m| m.category == EmailCategory::ShareOtpCode && m.to == partner)
+        .expect("OTP email dispatched to permitted partner");
+    assert!(otp_msg.text_body.contains("482917"));
+
+    // Cooldown enforced on immediate resend for partner
+    let resend_early = h
+        .download_service
+        .request_share_otp(RequestOtpCommand {
+            token: share_a.token.clone(),
+            email: partner.clone(),
+            locale: Locale::En,
+            client_ip: Some("203.0.113.10".into()),
+        })
+        .await;
+    assert!(matches!(
+        resend_early,
+        Err(ApplicationError::Domain(DomainError::OtpCooldownActive { .. }))
+    ));
+
+    // Wrong code fails with InvalidOtp; correct code succeeds and mints share-scoped grant
+    let bad_otp = h
+        .download_service
+        .verify_share_otp(VerifyOtpCommand {
+            token: share_a.token.clone(),
+            email: partner.clone(),
+            code: "000000".into(),
+            caller: None,
+            client_ip: Some("203.0.113.10".into()),
+        })
+        .await;
+    assert!(matches!(
+        bad_otp,
+        Err(ApplicationError::Domain(DomainError::InvalidOtp))
+    ));
+
+    let verified = h
+        .download_service
+        .verify_share_otp(VerifyOtpCommand {
+            token: share_a.token.clone(),
+            email: partner.clone(),
+            code: "482917".into(),
+            caller: None,
+            client_ip: Some("203.0.113.10".into()),
+        })
+        .await
+        .unwrap();
+    assert!(verified.share_info.otp_verified);
+    assert!(verified.share_info.access_granted);
+    assert_eq!(verified.share_info.assets.len(), 1);
+
+    // Single-use replay of the same code is rejected
+    let replay = h
+        .download_service
+        .verify_share_otp(VerifyOtpCommand {
+            token: share_a.token.clone(),
+            email: partner.clone(),
+            code: "482917".into(),
+            caller: None,
+            client_ip: Some("203.0.113.10".into()),
+        })
+        .await;
+    assert!(matches!(
+        replay,
+        Err(ApplicationError::Domain(DomainError::InvalidOtp))
+    ));
+
+    // Download succeeds once (attributed to partner@external.org), 2nd hits per-recipient limit 1
+    let dl = h
+        .download_service
+        .download_asset(DownloadAssetCommand {
+            token: share_a.token.clone(),
+            asset_id: asset.id,
+            caller: None,
+            otp_grant_token: Some(verified.grant.token.clone()),
+            passphrase: None,
+            client_ip: Some("203.0.113.10".into()),
+        })
+        .await
+        .unwrap();
+    assert_eq!(dl.bytes, b"TOP-SECRET-OTP-PAYLOAD");
+    let dl_second = h
+        .download_service
+        .download_asset(DownloadAssetCommand {
+            token: share_a.token.clone(),
+            asset_id: asset.id,
+            caller: None,
+            otp_grant_token: Some(verified.grant.token.clone()),
+            passphrase: None,
+            client_ip: Some("203.0.113.10".into()),
+        })
+        .await;
+    assert!(matches!(
+        dl_second,
+        Err(ApplicationError::Domain(
+            DomainError::RecipientDownloadLimitReached
+        ))
+    ));
+
+    // 2. Open EmailOtp + Orthogonal Passphrase + 5-attempt lockout + cross-share grant isolation
+    let share_b = h
+        .share_service
+        .create_share(CreateShareCommand {
+            caller: owner.clone(),
+            target: ShareTarget::SingleAsset { asset_id: asset.id },
+            title: Some("Open 2FA Share".into()),
+            access_policy: AccessPolicy::EmailOtp {
+                allowed_emails: vec![],
+                allowed_domains: vec![],
+            },
+            passphrase: Some("2FA-Secret!".into()),
+            expiration_policy: ExpirationPolicy::default(),
+            notify_owner_on_download: false,
+            send_invite_emails: false,
+            client_ip: None,
+        })
+        .await
+        .unwrap();
+
+    // Grant from share_a CANNOT unlock share_b
+    let cross_share = h
+        .download_service
+        .download_asset(DownloadAssetCommand {
+            token: share_b.token.clone(),
+            asset_id: asset.id,
+            caller: None,
+            otp_grant_token: Some(verified.grant.token.clone()),
+            passphrase: Some("2FA-Secret!".into()),
+            client_ip: None,
+        })
+        .await;
+    assert!(matches!(
+        cross_share,
+        Err(ApplicationError::Domain(DomainError::OtpRequired))
+    ));
+
+    // Any email works on Open EmailOtp; 5 failed attempts permanently lock out even the real code
+    h.download_service
+        .request_share_otp(RequestOtpCommand {
+            token: share_b.token.clone(),
+            email: domain_peer.clone(),
+            locale: Locale::Ar,
+            client_ip: None,
+        })
+        .await
+        .unwrap();
+    for attempt in 1..=5 {
+        let res = h
+            .download_service
+            .verify_share_otp(VerifyOtpCommand {
+                token: share_b.token.clone(),
+                email: domain_peer.clone(),
+                code: "999999".into(),
+                caller: None,
+                client_ip: None,
+            })
+            .await;
+        if attempt < 5 {
+            assert!(matches!(
+                res,
+                Err(ApplicationError::Domain(DomainError::InvalidOtp))
+            ));
+        } else {
+            assert!(matches!(
+                res,
+                Err(ApplicationError::Domain(DomainError::OtpLockedOut))
+            ));
+        }
+    }
+    // Even the real code is rejected after lockout
+    let after_lock = h
+        .download_service
+        .verify_share_otp(VerifyOtpCommand {
+            token: share_b.token.clone(),
+            email: domain_peer.clone(),
+            code: "482917".into(),
+            caller: None,
+            client_ip: None,
+        })
+        .await;
+    assert!(matches!(
+        after_lock,
+        Err(ApplicationError::Domain(DomainError::OtpLockedOut))
+    ));
+
+    // 3. Localized ShareOtpCode email renders cleanly across all 6 locales with BiDi isolation
+    for locale in Locale::ALL {
+        let msg = build_share_otp_email(locale, partner.clone(), "Board <Deck>", "123456", 10);
+        assert_eq!(msg.category, EmailCategory::ShareOtpCode);
+        assert!(msg.text_body.contains("123456"));
+        assert!(msg.html_body.contains("123456"));
+        assert!(msg.html_body.contains("Board &lt;Deck&gt;"));
+        assert!(msg.html_body.contains("dir=\"ltr\""));
+    }
+
+    // 4. noop email provider rejects creating EmailOtp shares
+    struct FakeNoopEmail;
+    #[async_trait]
+    impl EmailPort for FakeNoopEmail {
+        async fn send(&self, _msg: EmailMessage) -> AppResult<()> {
+            Ok(())
+        }
+        fn provider_name(&self) -> &'static str {
+            "noop"
+        }
+    }
+    let noop_shares = ShareService::new(
+        h.metadata.clone(),
+        h.crypto.clone(),
+        h.audit_log.clone(),
+        Arc::new(FakeNoopEmail),
+        h.clock.clone(),
+        h.audit_log.ids.clone(),
+        "https://distribuk.example.com".into(),
+    );
+    let noop_err = noop_shares
+        .create_share(CreateShareCommand {
+            caller: owner,
+            target: ShareTarget::SingleAsset { asset_id: asset.id },
+            title: None,
+            access_policy: AccessPolicy::EmailOtp {
+                allowed_emails: vec![],
+                allowed_domains: vec![],
+            },
+            passphrase: None,
+            expiration_policy: ExpirationPolicy::default(),
+            notify_owner_on_download: false,
+            send_invite_emails: false,
+            client_ip: None,
+        })
+        .await;
+    assert!(matches!(
+        noop_err,
+        Err(ApplicationError::Domain(
+            DomainError::EmailProviderRequiredForOtp
+        ))
+    ));
+}
+
+#[tokio::test]
+async fn email_otp_anti_enumeration_oracle_quota_rollback_and_pre_otp_passphrase_guard() {
+    use crate::{RequestOtpCommand, VerifyOtpCommand};
+
+    let h = TestHarness::new(QuotaConfig::default());
+    let owner = user_principal(11, "owner@acme.com", false);
+    let asset = h
+        .asset_service
+        .upload_asset(UploadAssetCommand {
+            caller: owner.clone(),
+            raw_filename: "secret.txt".into(),
+            content_type: Some("text/plain".into()),
+            bytes: b"classified-2fa-payload".to_vec(),
+            group_id: None,
+            client_ip: Some("10.0.0.1".into()),
+        })
+        .await
+        .unwrap();
+
+    // Restricted EmailOtp + Passphrase 2FA share with tight hourly quota = 2
+    let downloads = DownloadService::new(
+        h.metadata.clone(),
+        h.blobs.clone(),
+        h.crypto.clone(),
+        h.audit_log.clone(),
+        h.email.clone(),
+        h.clock.clone(),
+        h.audit_log.ids.clone(),
+    )
+    .with_otp_share_hourly_limit(2);
+
+    let share = h
+        .share_service
+        .create_share(CreateShareCommand {
+            caller: owner.clone(),
+            target: ShareTarget::SingleAsset { asset_id: asset.id },
+            title: Some("Oracle & Quota Guard Share".into()),
+            access_policy: AccessPolicy::EmailOtp {
+                allowed_emails: vec![Email::parse("allowed@partner.com").unwrap()],
+                allowed_domains: vec![],
+            },
+            passphrase: Some("CorrectSecondFactor99!".into()),
+            expiration_policy: ExpirationPolicy::default(),
+            notify_owner_on_download: false,
+            send_invite_emails: false,
+            client_ip: Some("10.0.0.1".into()),
+        })
+        .await
+        .unwrap();
+
+    // 1. Pre-OTP inspect_share MUST NOT verify/leak passphrase_verified before OTP passes!
+    let pre_otp_info = downloads
+        .inspect_share(InspectShareCommand {
+            token: share.token.clone(),
+            caller: None,
+            otp_grant_token: None,
+            passphrase: Some("CorrectSecondFactor99!".into()),
+            client_ip: Some("10.0.0.2".into()),
+        })
+        .await
+        .unwrap();
+    assert!(!pre_otp_info.access_granted);
+    assert!(!pre_otp_info.passphrase_verified);
+    assert!(pre_otp_info.assets.is_empty());
+
+    // 2. Cooldown-rejected retries MUST NOT burn the share's hourly quota (limit = 2).
+    let unpermitted = Email::parse("outsider@evil.com").unwrap();
+    downloads
+        .request_share_otp(RequestOtpCommand {
+            token: share.token.clone(),
+            email: unpermitted.clone(),
+            locale: Locale::En,
+            client_ip: Some("10.0.0.3".into()),
+        })
+        .await
+        .unwrap();
+    // Hammer 5 rapid retries inside cooldown -> all return OtpCooldownActive and release slot!
+    for _ in 0..5 {
+        let err = downloads
+            .request_share_otp(RequestOtpCommand {
+                token: share.token.clone(),
+                email: unpermitted.clone(),
+                locale: Locale::En,
+                client_ip: Some("10.0.0.3".into()),
+            })
+            .await
+            .unwrap_err();
+        assert!(matches!(
+            err,
+            ApplicationError::Domain(DomainError::OtpCooldownActive { .. })
+        ));
+    }
+    // Legitimate recipient STILL succeeds because slot #2 was not burned by cooldown retries!
+    let allowed = Email::parse("allowed@partner.com").unwrap();
+    downloads
+        .request_share_otp(RequestOtpCommand {
+            token: share.token.clone(),
+            email: allowed.clone(),
+            locale: Locale::En,
+            client_ip: Some("10.0.0.4".into()),
+        })
+        .await
+        .unwrap();
+
+    // 3. Anti-enumeration parity on verify_share_otp: BOTH allowed and unpermitted emails
+    //    must return InvalidOtp on attempts 1..4 and OtpLockedOut on attempt 5!
+    for attempt in 1..=5 {
+        let err_allowed = downloads
+            .verify_share_otp(VerifyOtpCommand {
+                token: share.token.clone(),
+                email: allowed.clone(),
+                code: "000000".into(),
+                caller: None,
+                client_ip: Some("10.0.0.4".into()),
+            })
+            .await
+            .unwrap_err();
+        let err_unpermitted = downloads
+            .verify_share_otp(VerifyOtpCommand {
+                token: share.token.clone(),
+                email: unpermitted.clone(),
+                code: "000000".into(),
+                caller: None,
+                client_ip: Some("10.0.0.3".into()),
+            })
+            .await
+            .unwrap_err();
+        if attempt < 5 {
+            assert!(matches!(
+                err_allowed,
+                ApplicationError::Domain(DomainError::InvalidOtp)
+            ));
+            assert!(matches!(
+                err_unpermitted,
+                ApplicationError::Domain(DomainError::InvalidOtp)
+            ));
+        } else {
+            assert!(matches!(
+                err_allowed,
+                ApplicationError::Domain(DomainError::OtpLockedOut)
+            ));
+            assert!(matches!(
+                err_unpermitted,
+                ApplicationError::Domain(DomainError::OtpLockedOut)
+            ));
+        }
+    }
+
+    // 4. Post-TTL expiry parity: after 10 minutes, BOTH permitted and unpermitted return OtpExpired!
+    h.clock.advance(Duration::seconds(601));
+    let exp_allowed = downloads
+        .verify_share_otp(VerifyOtpCommand {
+            token: share.token.clone(),
+            email: allowed.clone(),
+            code: "123456".into(),
+            caller: None,
+            client_ip: Some("10.0.0.4".into()),
+        })
+        .await
+        .unwrap_err();
+    let exp_unpermitted = downloads
+        .verify_share_otp(VerifyOtpCommand {
+            token: share.token.clone(),
+            email: unpermitted.clone(),
+            code: "123456".into(),
+            caller: None,
+            client_ip: Some("10.0.0.3".into()),
+        })
+        .await
+        .unwrap_err();
+    assert!(matches!(
+        exp_allowed,
+        ApplicationError::Domain(DomainError::OtpExpired)
+    ));
+    assert!(matches!(
+        exp_unpermitted,
+        ApplicationError::Domain(DomainError::OtpExpired)
+    ));
 }

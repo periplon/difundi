@@ -51,6 +51,7 @@ const LEGAL_DOC_SLUGS = [
 
 const FALLBACK_COOKIE_CATALOG = [
   { name: 'distribuk_session', category: 'necessary', storage: 'cookie', max_age_secs: 86400, http_only: true, same_site: 'Lax', purpose_key: 'consent.purpose.session' },
+  { name: 'distribuk_otp_grant', category: 'necessary', storage: 'cookie', max_age_secs: 1800, http_only: true, same_site: 'Lax', purpose_key: 'consent.purpose.otp_grant' },
   { name: 'distribuk_consent_id', category: 'necessary', storage: 'cookie', max_age_secs: 31536000, http_only: true, same_site: 'Lax', purpose_key: 'consent.purpose.consent_id' },
   { name: 'distribuk_locale', category: 'necessary', storage: 'cookie', max_age_secs: 31536000, http_only: false, same_site: 'Lax', purpose_key: 'consent.purpose.locale' },
   { name: 'distribuk_jurisdiction', category: 'necessary', storage: 'cookie', max_age_secs: 31536000, http_only: false, same_site: 'Lax', purpose_key: 'consent.purpose.jurisdiction' },
@@ -61,6 +62,7 @@ const FALLBACK_COOKIE_CATALOG = [
 
 const PURPOSE_KEY_MAP = {
   'cookie.purpose.session': 'consent.purpose.session',
+  'cookie.purpose.otp_grant': 'consent.purpose.otp_grant',
   'cookie.purpose.consent_id': 'consent.purpose.consent_id',
   'cookie.purpose.locale': 'consent.purpose.locale',
   'cookie.purpose.jurisdiction': 'consent.purpose.jurisdiction',
@@ -68,6 +70,7 @@ const PURPOSE_KEY_MAP = {
   'cookie.purpose.ui_prefs': 'consent.purpose.ui_prefs',
   'cookie.purpose.diagnostics': 'consent.purpose.diagnostics',
   'consent.purpose.session': 'consent.purpose.session',
+  'consent.purpose.otp_grant': 'consent.purpose.otp_grant',
   'consent.purpose.consent_id': 'consent.purpose.consent_id',
   'consent.purpose.locale': 'consent.purpose.locale',
   'consent.purpose.jurisdiction': 'consent.purpose.jurisdiction',
@@ -416,6 +419,7 @@ function resolveCookiePurpose(entry) {
   if (mapped) return t(mapped);
   const byName = {
     distribuk_session: 'consent.purpose.session',
+    distribuk_otp_grant: 'consent.purpose.otp_grant',
     distribuk_consent_id: 'consent.purpose.consent_id',
     distribuk_locale: 'consent.purpose.locale',
     distribuk_jurisdiction: 'consent.purpose.jurisdiction',

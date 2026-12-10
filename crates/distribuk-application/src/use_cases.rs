@@ -5,10 +5,10 @@ use distribuk_domain::{
     AssetId, AuditArchivalSummary, AuditPage, AuditQueryFilter, AuditVerificationDepth,
     AuditVerificationReport, AuthenticatedPrincipal, ComplianceJurisdiction, ConsentId,
     ConsentPreferences, CookieCatalogEntry, DataControllerInfo, Email, ExpirationPolicy, GroupId,
-    JurisdictionRules, LegalDocumentKind, Locale, LocaleMetadata, PersonalDataExportArchive,
-    QuotaOverride, SafeFilename, Session, SessionId, Sha256Hex, Share, ShareId,
-    ShareLifecycleState, ShareTarget, ShareToken, SignedAuditProofBundle, TextDirection, User,
-    UserId, UserQuotaStatus,
+    JurisdictionRules, LegalDocumentKind, Locale, LocaleMetadata, OtpGrantToken, OtpShareGrant,
+    PersonalDataExportArchive, QuotaOverride, SafeFilename, Session, SessionId, Sha256Hex, Share,
+    ShareId, ShareLifecycleState, ShareTarget, ShareToken, SignedAuditProofBundle, TextDirection,
+    User, UserId, UserQuotaStatus,
 };
 use serde::{Deserialize, Serialize};
 
@@ -62,7 +62,7 @@ pub struct GroupWithAssets {
 }
 
 /// Command to create a new share link.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct CreateShareCommand {
     pub caller: AuthenticatedPrincipal,
     pub target: ShareTarget,
@@ -75,22 +75,110 @@ pub struct CreateShareCommand {
     pub client_ip: Option<String>,
 }
 
+impl std::fmt::Debug for CreateShareCommand {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CreateShareCommand")
+            .field("caller", &self.caller)
+            .field("target", &self.target)
+            .field("title", &self.title)
+            .field("access_policy", &self.access_policy)
+            .field("passphrase", &self.passphrase.as_ref().map(|_| "[REDACTED]"))
+            .field("expiration_policy", &self.expiration_policy)
+            .field("notify_owner_on_download", &self.notify_owner_on_download)
+            .field("send_invite_emails", &self.send_invite_emails)
+            .field("client_ip", &self.client_ip)
+            .finish()
+    }
+}
+
 /// Command to inspect a share from the public/recipient share portal.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct InspectShareCommand {
     pub token: ShareToken,
     pub caller: Option<AuthenticatedPrincipal>,
+    pub otp_grant_token: Option<OtpGrantToken>,
     pub passphrase: Option<String>,
     pub client_ip: Option<String>,
 }
 
-/// Command to explicitly verify a share passphrase.
+impl std::fmt::Debug for InspectShareCommand {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("InspectShareCommand")
+            .field("token", &self.token)
+            .field("caller", &self.caller)
+            .field("otp_grant_token", &self.otp_grant_token)
+            .field("passphrase", &self.passphrase.as_ref().map(|_| "[REDACTED]"))
+            .field("client_ip", &self.client_ip)
+            .finish()
+    }
+}
+
+/// Command to request a one-time 6-digit Email OTP verification code for an `EmailOtp` share.
 #[derive(Debug, Clone)]
+pub struct RequestOtpCommand {
+    pub token: ShareToken,
+    pub email: Email,
+    pub locale: Locale,
+    pub client_ip: Option<String>,
+}
+
+/// Uniform anti-enumeration response returned by `request_share_otp`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RequestOtpResult {
+    pub sent: bool,
+    pub cooldown_secs: u64,
+    pub expires_in_secs: u64,
+}
+
+/// Command to verify a 6-digit Email OTP code and mint a share-scoped `OtpShareGrant`.
+#[derive(Clone)]
+pub struct VerifyOtpCommand {
+    pub token: ShareToken,
+    pub email: Email,
+    pub code: String,
+    pub caller: Option<AuthenticatedPrincipal>,
+    pub client_ip: Option<String>,
+}
+
+impl std::fmt::Debug for VerifyOtpCommand {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("VerifyOtpCommand")
+            .field("token", &self.token)
+            .field("email", &self.email)
+            .field("code", &"[REDACTED]")
+            .field("caller", &self.caller)
+            .field("client_ip", &self.client_ip)
+            .finish()
+    }
+}
+
+/// Result of verifying an Email OTP code: newly minted share-scoped grant + updated share info.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VerifyOtpResult {
+    pub grant: OtpShareGrant,
+    pub share_info: PublicShareInfo,
+}
+
+/// Command to explicitly verify a share passphrase.
+#[derive(Clone)]
 pub struct VerifyPassphraseCommand {
     pub token: ShareToken,
     pub passphrase: String,
     pub caller: Option<AuthenticatedPrincipal>,
+    pub otp_grant_token: Option<OtpGrantToken>,
     pub client_ip: Option<String>,
+}
+
+impl std::fmt::Debug for VerifyPassphraseCommand {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("VerifyPassphraseCommand")
+            .field("token", &self.token)
+            .field("passphrase", &"[REDACTED]")
+            .field("caller", &self.caller)
+            .field("otp_grant_token", &self.otp_grant_token)
+            .field("client_ip", &self.client_ip)
+            .finish()
+    }
 }
 
 /// Command to download a single asset from a share.
@@ -99,6 +187,7 @@ pub struct DownloadAssetCommand {
     pub token: ShareToken,
     pub asset_id: AssetId,
     pub caller: Option<AuthenticatedPrincipal>,
+    pub otp_grant_token: Option<OtpGrantToken>,
     pub passphrase: Option<String>,
     pub client_ip: Option<String>,
 }
@@ -108,6 +197,7 @@ pub struct DownloadAssetCommand {
 pub struct DownloadGroupZipCommand {
     pub token: ShareToken,
     pub caller: Option<AuthenticatedPrincipal>,
+    pub otp_grant_token: Option<OtpGrantToken>,
     pub passphrase: Option<String>,
     pub client_ip: Option<String>,
 }
@@ -130,6 +220,9 @@ pub struct PublicShareInfo {
     pub lifecycle_state: ShareLifecycleState,
     pub access_policy_type: String,
     pub requires_authentication: bool,
+    pub requires_email_otp: bool,
+    pub otp_verified: bool,
+    pub otp_verified_email: Option<Email>,
     pub requires_passphrase: bool,
     pub passphrase_verified: bool,
     pub access_granted: bool,
@@ -241,12 +334,18 @@ pub trait ShareUseCases: Send + Sync + 'static {
     ) -> AppResult<Share>;
 
     async fn reap_expired_shares(&self) -> AppResult<u64>;
+
+    async fn purge_expired_otp_artifacts(&self) -> AppResult<(u64, u64)>;
 }
 
 /// 4. Inbound recipient share portal & download use cases.
 #[async_trait]
 pub trait DownloadUseCases: Send + Sync + 'static {
     async fn inspect_share(&self, cmd: InspectShareCommand) -> AppResult<PublicShareInfo>;
+
+    async fn request_share_otp(&self, cmd: RequestOtpCommand) -> AppResult<RequestOtpResult>;
+
+    async fn verify_share_otp(&self, cmd: VerifyOtpCommand) -> AppResult<VerifyOtpResult>;
 
     async fn verify_share_passphrase(
         &self,

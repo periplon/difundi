@@ -58,6 +58,7 @@ define_uuid_id!(AssetId, "Strongly typed asset identifier.");
 define_uuid_id!(GroupId, "Strongly typed asset group identifier.");
 define_uuid_id!(ShareId, "Strongly typed share identifier.");
 define_uuid_id!(AuditEntryId, "Strongly typed audit entry identifier.");
+define_uuid_id!(OtpChallengeId, "Strongly typed Email OTP challenge identifier.");
 
 fn validate_secret_token(raw: &str, kind: &str) -> Result<String, DomainError> {
     if raw.len() < 32 || raw.len() > 128 {
@@ -99,6 +100,38 @@ impl fmt::Debug for SessionId {
 }
 
 impl<'de> Deserialize<'de> for SessionId {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        let raw = String::deserialize(deserializer)?;
+        Self::parse(raw).map_err(serde::de::Error::custom)
+    }
+}
+
+/// High-entropy 256-bit CSPRNG share-scoped OTP access grant token (43-char base64url).
+/// Never printed in plaintext by `Debug`.
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
+#[serde(transparent)]
+pub struct OtpGrantToken(String);
+
+impl OtpGrantToken {
+    pub fn parse(raw: impl AsRef<str>) -> Result<Self, DomainError> {
+        validate_secret_token(raw.as_ref(), "otp grant token").map(Self)
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Debug for OtpGrantToken {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("OtpGrantToken([REDACTED])")
+    }
+}
+
+impl<'de> Deserialize<'de> for OtpGrantToken {
     fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
     where
         D: Deserializer<'de>,

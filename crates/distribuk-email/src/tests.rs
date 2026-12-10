@@ -124,6 +124,15 @@ impl CryptoPort for MockCrypto {
     fn generate_random_bytes(&self, len: usize) -> AppResult<Vec<u8>> {
         Ok(vec![0; len])
     }
+    fn generate_otp_code(&self) -> AppResult<String> {
+        Ok("123456".into())
+    }
+    fn hash_otp(&self, id: distribuk_domain::OtpChallengeId, code: &str) -> Sha256Hex {
+        self.sha256_hex(format!("otp:{id}:{code}").as_bytes())
+    }
+    fn verify_otp(&self, id: distribuk_domain::OtpChallengeId, code: &str, expected: &Sha256Hex) -> bool {
+        self.hash_otp(id, code) == *expected
+    }
 }
 
 fn sample_message() -> EmailMessage {

@@ -5,17 +5,25 @@ use axum::http::HeaderMap;
 use axum::http::request::Parts;
 use axum_extra::extract::CookieJar;
 use distribuk_domain::{
-    AuthenticatedPrincipal, ComplianceJurisdiction, ConsentId, DomainError, Locale, Session,
-    SessionId, User,
+    AuthenticatedPrincipal, ComplianceJurisdiction, ConsentId, DomainError, Locale, OtpGrantToken,
+    Session, SessionId, User,
 };
 
 use crate::error::ApiError;
 use crate::state::AppState;
 
 pub const SESSION_COOKIE_NAME: &str = "distribuk_session";
+pub const OTP_GRANT_COOKIE_NAME: &str = "distribuk_otp_grant";
 pub const CONSENT_COOKIE_NAME: &str = "distribuk_consent_id";
 pub const LOCALE_COOKIE_NAME: &str = "distribuk_locale";
 pub const JURISDICTION_COOKIE_NAME: &str = "distribuk_jurisdiction";
+
+/// Extracts an optional share-scoped `OtpGrantToken` from the `distribuk_otp_grant` cookie.
+pub fn extract_otp_grant_token(headers: &HeaderMap) -> Option<OtpGrantToken> {
+    let jar = CookieJar::from_headers(headers);
+    let raw = jar.get(OTP_GRANT_COOKIE_NAME)?.value();
+    OtpGrantToken::parse(raw).ok()
+}
 
 /// Returns `true` iff the HTTP request asserts Global Privacy Control (`Sec-GPC: 1`).
 pub fn detect_gpc(headers: &HeaderMap) -> bool {

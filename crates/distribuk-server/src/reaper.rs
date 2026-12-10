@@ -72,6 +72,20 @@ async fn run_reaper_cycle(
         }
     }
 
+    match shares.purge_expired_otp_artifacts().await {
+        Ok((challenges, grants)) if challenges > 0 || grants > 0 => {
+            tracing::info!(
+                purged_otp_challenges = challenges,
+                purged_otp_grants = grants,
+                "reaper purged expired Email OTP artifacts"
+            );
+        }
+        Ok(_) => {}
+        Err(err) => {
+            tracing::warn!(error = %err, "reaper failed to purge expired Email OTP artifacts");
+        }
+    }
+
     match audit.archive_expired_local_entries().await {
         Ok(summary) if summary.segments_sealed > 0 || summary.entries_pruned_locally > 0 => {
             tracing::info!(

@@ -49,6 +49,16 @@
   --danger-bg: #FEF2F2;
   --danger-border: #FECACA;
 
+  /* Email OTP Verification Semantic Accent (7.1:1 on --otp-bg) */
+  --otp-ink: #0F5E6B;
+  --otp-bg: #ECFEFF;
+  --otp-border: #A5F3FC;
+
+  /* Informational Banner Semantic Accent (7.8:1 on --info-bg) */
+  --info-ink: #1E40AF;
+  --info-bg: #EFF6FF;
+  --info-border: #BFDBFE;
+
   /* Typography */
   --font-sans: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
@@ -813,6 +823,12 @@ button {
   border-color: var(--border-subtle);
 }
 
+.badge-otp {
+  background: var(--otp-bg);
+  color: var(--otp-ink);
+  border-color: var(--otp-border);
+}
+
 .badge-row {
   display: flex;
   flex-wrap: wrap;
@@ -990,6 +1006,11 @@ button {
   font-weight: 500;
 }
 
+.inline-alert > svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
 .inline-alert-danger {
   background: var(--danger-bg);
   border-color: var(--danger-border);
@@ -1000,6 +1021,13 @@ button {
   background: var(--success-bg);
   border-color: var(--success-border);
   color: var(--success-ink);
+}
+
+.inline-alert-info {
+  background: var(--info-bg);
+  border-color: var(--info-border);
+  color: var(--info-ink);
+  text-align: start;
 }
 
 /* ==========================================================================
@@ -1728,6 +1756,13 @@ html[data-contrast="high"] .paste-textarea[aria-invalid="true"] {
   font-weight: 600;
 }
 
+.meta-pill-otp {
+  background: var(--otp-bg);
+  border-color: var(--otp-border);
+  color: var(--otp-ink);
+  font-weight: 600;
+}
+
 .share-item-actions {
   display: flex;
   flex-wrap: wrap;
@@ -1810,9 +1845,41 @@ html[data-contrast="high"] .paste-textarea[aria-invalid="true"] {
   border-color: var(--accent-primary);
 }
 
+.policy-card:has(input:focus-visible) {
+  outline: 2.5px solid var(--border-focus);
+  outline-offset: 2px;
+}
+
 .policy-card.selected {
   border-color: var(--accent-primary);
   background: var(--accent-primary-bg);
+}
+
+.policy-card:nth-child(5):last-child {
+  grid-column: 1 / -1;
+}
+
+.policy-card.is-disabled {
+  background: var(--bg-subtle);
+  border-style: dashed;
+  border-color: var(--border-strong);
+  color: var(--ink-muted);
+  cursor: not-allowed;
+}
+
+.policy-card.is-disabled:hover {
+  border-color: var(--border-strong);
+}
+
+.policy-card.is-disabled .policy-card-icon {
+  color: var(--ink-muted);
+}
+
+.policy-card-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
 }
 
 .policy-card-icon {
@@ -1826,6 +1893,15 @@ html[data-contrast="high"] .paste-textarea[aria-invalid="true"] {
   flex-direction: column;
   gap: 2px;
   font-size: var(--text-caption);
+  min-width: 0;
+}
+
+.otp-restriction-panel {
+  gap: var(--space-3);
+}
+
+.otp-panel-hint {
+  margin: 0;
 }
 
 .subpanel {
@@ -2454,6 +2530,7 @@ html[data-contrast="high"] .paste-textarea[aria-invalid="true"] {
 .tone-warning { background: var(--warning-bg); color: var(--warning-ink); }
 .tone-danger { background: var(--danger-bg); color: var(--danger-ink); }
 .tone-neutral { background: var(--bg-subtle); color: var(--ink-secondary); }
+.tone-otp { background: var(--otp-bg); color: var(--otp-ink); }
 
 .portal-heading {
   font-size: var(--text-h1);
@@ -2524,6 +2601,75 @@ html[data-contrast="high"] .paste-textarea[aria-invalid="true"] {
   display: flex;
   flex-direction: column;
   gap: var(--space-4);
+}
+
+/* Email OTP Verification Portal */
+.portal-otp-form {
+  width: 100%;
+  max-width: 440px;
+  text-align: start;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.otp-code-input {
+  text-align: center;
+  font-size: 1.75rem;
+  font-weight: 700;
+  letter-spacing: 0.42em;
+  padding-inline-start: calc(14px + 0.42em);
+  min-height: 56px;
+}
+
+.portal-otp-secondary-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2) var(--space-3);
+  width: 100%;
+  max-width: 440px;
+}
+
+.portal-otp-secondary-actions .btn {
+  min-height: var(--tap-min);
+}
+
+.portal-2fa-steps {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+
+.portal-2fa-step {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 12px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-subtle);
+  color: var(--ink-muted);
+  font-size: var(--text-micro);
+  font-weight: 600;
+}
+
+.portal-2fa-step.is-current {
+  background: var(--otp-bg);
+  border-color: var(--otp-border);
+  color: var(--otp-ink);
+}
+
+.portal-2fa-step.is-done {
+  background: var(--success-bg);
+  border-color: var(--success-border);
+  color: var(--success-ink);
 }
 
 .portal-unlocked-card {
@@ -3247,12 +3393,24 @@ html[data-contrast="high"] .paste-textarea[aria-invalid="true"] {
   .portal-primary-cta .btn,
   .portal-file-actions .btn,
   .portal-status-actions .btn,
+  .portal-otp-secondary-actions .btn,
   .sign-in-card .btn {
     width: 100%;
     white-space: normal;
     text-align: center;
     padding-top: 10px;
     padding-bottom: 10px;
+  }
+
+  .portal-otp-secondary-actions {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .otp-code-input {
+    font-size: 1.4rem;
+    letter-spacing: 0.28em;
+    padding-inline-start: calc(12px + 0.28em);
   }
 
   .footer-item {
@@ -3854,11 +4012,23 @@ html[data-font-scale="112"] { font-size: 18px; }
 html[data-font-scale="125"] { font-size: 20px; }
 html[data-font-scale="150"] { font-size: 24px; }
 
+html[data-font-scale="125"] .otp-code-input,
+html[data-font-scale="150"] .otp-code-input {
+  font-size: 1.35rem;
+  letter-spacing: 0.24em;
+  padding-inline-start: calc(12px + 0.24em);
+}
+
 /* Dyslexia-Friendly Reading Mode (WCAG 1.4.12 Text Spacing) */
 html[data-dyslexia="true"] body {
   letter-spacing: 0.06em;
   word-spacing: 0.16em;
   line-height: 1.8;
+}
+
+html[data-dyslexia="true"] .otp-code-input {
+  letter-spacing: 0.28em;
+  padding-inline-start: calc(12px + 0.28em);
 }
 
 html[data-dyslexia="true"] p,
@@ -3879,7 +4049,8 @@ html[data-motion="reduced"] *::after {
 }
 
 /* Enhanced Focus Indicators (WCAG 2.4.11 & 2.4.13 Focus Appearance AAA) */
-html[data-focus-ring="enhanced"] :focus-visible {
+html[data-focus-ring="enhanced"] :focus-visible,
+html[data-focus-ring="enhanced"] .policy-card:has(input:focus-visible) {
   outline: 3px solid var(--border-focus) !important;
   outline-offset: 2px !important;
   box-shadow: 0 0 0 6px #FFFFFF, 0 0 0 9px var(--border-focus) !important;
@@ -3921,6 +4092,52 @@ html[data-contrast="high"] {
   --danger-hover: #600000;
   --danger-bg: #FFFFFF;
   --danger-border: #8B0000;
+
+  --otp-ink: #004752;
+  --otp-bg: #FFFFFF;
+  --otp-border: #004752;
+
+  --info-ink: #000080;
+  --info-bg: #FFFFFF;
+  --info-border: #000080;
+}
+
+html[data-contrast="high"] .policy-card,
+html[data-contrast="high"] .portal-2fa-step,
+html[data-contrast="high"] .inline-alert,
+html[data-contrast="high"] .meta-pill,
+html[data-contrast="high"] .subpanel {
+  border-width: 2px;
+  border-color: #000000;
+}
+
+html[data-contrast="high"] .policy-card.selected {
+  background: #EEF2FF;
+  border-color: #000080;
+}
+
+html[data-contrast="high"] .portal-2fa-step.is-current {
+  background: #FFFFFF;
+  border-color: #004752;
+  color: #004752;
+}
+
+html[data-contrast="high"] .portal-2fa-step.is-done {
+  background: #FFFFFF;
+  border-color: #004D25;
+  color: #004D25;
+}
+
+html[data-contrast="high"] .status-hero-icon {
+  border: 2px solid currentColor;
+}
+
+html[data-contrast="high"] .btn:disabled {
+  opacity: 1;
+  background: #F3F4F6;
+  color: #1F2937;
+  border-color: #000000;
+  border-style: dashed;
 }
 
 html[data-contrast="high"] .card,

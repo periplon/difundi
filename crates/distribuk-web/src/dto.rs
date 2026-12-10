@@ -14,6 +14,7 @@ pub struct PublicConfigResponse {
     pub max_group_bytes: u64,
     pub default_user_quota_bytes: u64,
     pub email_capture_enabled: bool,
+    pub otp_shares_enabled: bool,
 }
 
 #[derive(Serialize)]
@@ -246,6 +247,24 @@ pub struct VerifyPassphraseRequest {
     pub passphrase: String,
 }
 
+#[derive(Deserialize)]
+pub struct RequestOtpRequest {
+    pub email: String,
+}
+
+#[derive(Serialize)]
+pub struct RequestOtpResponse {
+    pub sent: bool,
+    pub cooldown_secs: u64,
+    pub expires_in_secs: u64,
+}
+
+#[derive(Deserialize)]
+pub struct VerifyOtpRequest {
+    pub email: String,
+    pub code: String,
+}
+
 #[derive(Serialize)]
 pub struct PublicShareInfoDto {
     pub title: Option<String>,
@@ -253,6 +272,10 @@ pub struct PublicShareInfoDto {
     pub lifecycle_state: &'static str,
     pub access_policy_type: String,
     pub requires_authentication: bool,
+    pub requires_email_otp: bool,
+    pub otp_verified: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub otp_verified_email: Option<Email>,
     pub requires_passphrase: bool,
     pub passphrase_verified: bool,
     pub access_granted: bool,
@@ -270,6 +293,9 @@ impl From<PublicShareInfo> for PublicShareInfoDto {
             lifecycle_state: info.lifecycle_state.as_str(),
             access_policy_type: info.access_policy_type,
             requires_authentication: info.requires_authentication,
+            requires_email_otp: info.requires_email_otp,
+            otp_verified: info.otp_verified,
+            otp_verified_email: info.otp_verified_email,
             requires_passphrase: info.requires_passphrase,
             passphrase_verified: info.passphrase_verified,
             access_granted: info.access_granted,

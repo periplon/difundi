@@ -145,6 +145,9 @@ impl CryptoPort for DummyCrypto {
     fn generate_random_bytes(&self, len: usize) -> AppResult<Vec<u8>> {
         Ok((0..len).map(|i| (i as u8).wrapping_mul(17).wrapping_add(3)).collect())
     }
+    fn generate_otp_code(&self) -> AppResult<String> { Ok("123456".into()) }
+    fn hash_otp(&self, _id: distribuk_domain::OtpChallengeId, _code: &str) -> Sha256Hex { Sha256Hex::zero() }
+    fn verify_otp(&self, _id: distribuk_domain::OtpChallengeId, _code: &str, _expected: &Sha256Hex) -> bool { true }
 }
 
 #[test]

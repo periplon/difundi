@@ -6,15 +6,17 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use distribuk_application::{
-    AppResult, ApplicationError, CryptoPort, LockGuard, MetadataStorePort, ShareUpdater,
+    AppResult, ApplicationError, CryptoPort, LockGuard, MetadataStorePort, OtpChallengeMutator,
+    OtpChallengeWrite, ShareUpdater,
 };
 use distribuk_domain::{
     AbuseReport, AbuseReportId, Asset, AssetGroup, AssetId, ConsentId, ConsentRecord, Email,
-    GroupId, OAuthPendingState, QuotaOverride, Session, SessionId, Share, ShareId, ShareToken,
-    User, UserId,
+    GroupId, OAuthPendingState, OtpChallenge, OtpGrantToken, OtpShareGrant, QuotaOverride, Session,
+    SessionId, Share, ShareId, ShareToken, User, UserId,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
+use subtle::ConstantTimeEq;
 
 use crate::atomic_io::{
     atomic_write_file, ensure_dir, lock_exclusive, lock_shared, read_file_optional,
@@ -26,7 +28,7 @@ use crate::atomic_io::{
 /// Every entity is persisted as an independent `PqEnvelopeV1`-encrypted file with
 /// entity-bound AAD (`distribuk:v1:{entity}:{id}`), atomic write-fsync-rename, and
 /// `fs2` advisory file locks respecting the deadlock-free lock hierarchy:
-/// `user_quota_{uid}.lock` -> `share_{sid}.lock` -> `quotas.lock` -> `audit.lock`.
+/// `user_quota_{uid}.lock` -> `share_{sid}.lock` -> `otp_{sid}.lock` -> `quotas.lock` -> `compliance.lock` -> `audit.lock`.
 pub struct EncryptedFileMetadataStore {
     data_dir: PathBuf,
     crypto: Arc<dyn CryptoPort>,
@@ -44,6 +46,8 @@ impl EncryptedFileMetadataStore {
             "shares",
             "sessions",
             "oauth_states",
+            "otp_challenges",
+            "otp_grants",
             "quotas",
             "consents",
             "abuse_reports",
@@ -101,6 +105,32 @@ impl EncryptedFileMetadataStore {
         self.data_dir
             .join("abuse_reports")
             .join(format!("{id}.report.enc"))
+    }
+
+    fn otp_challenge_key(&self, share_id: ShareId, email: &Email) -> String {
+        self.crypto
+            .sha256_hex(format!("{share_id}|{}", email.as_str()).as_bytes())
+            .as_str()
+            .to_owned()
+    }
+
+    fn otp_challenge_path(&self, challenge_key: &str) -> PathBuf {
+        self.data_dir
+            .join("otp_challenges")
+            .join(format!("{challenge_key}.otp.enc"))
+    }
+
+    fn otp_grant_key(&self, token: &OtpGrantToken) -> String {
+        self.crypto
+            .sha256_hex(token.as_str().as_bytes())
+            .as_str()
+            .to_owned()
+    }
+
+    fn otp_grant_path(&self, grant_key: &str) -> PathBuf {
+        self.data_dir
+            .join("otp_grants")
+            .join(format!("{grant_key}.grant.enc"))
     }
 
     fn aad(entity: &str, id: &str) -> Vec<u8> {
@@ -735,6 +765,216 @@ impl MetadataStorePort for EncryptedFileMetadataStore {
                 ".report.enc",
                 "abuse_report",
             )
+        })
+        .await
+    }
+
+    async fn mutate_otp_challenge(
+        &self,
+        share_id: ShareId,
+        email: &Email,
+        mutator: OtpChallengeMutator,
+    ) -> AppResult<()> {
+        let key = self.otp_challenge_key(share_id, email);
+        let path = self.otp_challenge_path(&key);
+        let lock = self.lock_path(&format!("otp_{share_id}.lock"));
+        let aad = Self::aad("otp_challenge", &key);
+        let crypto = Arc::clone(&self.crypto);
+        Self::run_blocking(move || {
+            let _guard = lock_exclusive(&lock)?;
+            let current: Option<OtpChallenge> =
+                Self::read_encrypted(crypto.as_ref(), &path, &aad)?;
+            match mutator(current)? {
+                OtpChallengeWrite::KeepUnchanged => Ok(()),
+                OtpChallengeWrite::Write(updated) => {
+                    Self::write_encrypted(crypto.as_ref(), &path, &updated, &aad)
+                }
+                OtpChallengeWrite::Delete => remove_file_if_exists(&path),
+            }
+        })
+        .await
+    }
+
+    async fn put_otp_grant(&self, grant: &OtpShareGrant) -> AppResult<()> {
+        let key = self.otp_grant_key(&grant.token);
+        let path = self.otp_grant_path(&key);
+        let aad = Self::aad("otp_grant", &key);
+        let lock = self.lock_path(&format!("otp_{}.lock", grant.share_id));
+        let crypto = Arc::clone(&self.crypto);
+        let grant = grant.clone();
+        Self::run_blocking(move || {
+            let _guard = lock_exclusive(&lock)?;
+            Self::write_encrypted(crypto.as_ref(), &path, &grant, &aad)
+        })
+        .await
+    }
+
+    async fn get_otp_grant(&self, token: &OtpGrantToken) -> AppResult<Option<OtpShareGrant>> {
+        let key = self.otp_grant_key(token);
+        let path = self.otp_grant_path(&key);
+        let aad = Self::aad("otp_grant", &key);
+        let crypto = Arc::clone(&self.crypto);
+        let expected = token.as_str().to_owned();
+        Self::run_blocking(move || {
+            let grant: Option<OtpShareGrant> =
+                Self::read_encrypted(crypto.as_ref(), &path, &aad)?;
+            Ok(grant.filter(|g| {
+                bool::from(g.token.as_str().as_bytes().ct_eq(expected.as_bytes()))
+            }))
+        })
+        .await
+    }
+
+    async fn delete_otp_grant(&self, token: &OtpGrantToken) -> AppResult<()> {
+        let key = self.otp_grant_key(token);
+        let path = self.otp_grant_path(&key);
+        Self::run_blocking(move || remove_file_if_exists(&path)).await
+    }
+
+    async fn delete_otp_artifacts_for_share(&self, share_id: ShareId) -> AppResult<(u64, u64)> {
+        let challenges_dir = self.data_dir.join("otp_challenges");
+        let grants_dir = self.data_dir.join("otp_grants");
+        let lock = self.lock_path(&format!("otp_{share_id}.lock"));
+        let crypto = Arc::clone(&self.crypto);
+        Self::run_blocking(move || {
+            let _guard = lock_exclusive(&lock)?;
+            let mut removed_challenges = 0u64;
+            if let Ok(entries) = fs::read_dir(&challenges_dir) {
+                for entry in entries.flatten() {
+                    let path = entry.path();
+                    let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+                        continue;
+                    };
+                    if name.starts_with('.') {
+                        continue;
+                    }
+                    let Some(stem) = name.strip_suffix(".otp.enc") else {
+                        continue;
+                    };
+                    let aad = Self::aad("otp_challenge", stem);
+                    if let Ok(Some(ch)) =
+                        Self::read_encrypted::<OtpChallenge>(crypto.as_ref(), &path, &aad)
+                        && ch.share_id == share_id
+                    {
+                        let _ = remove_file_if_exists(&path);
+                        removed_challenges += 1;
+                    }
+                }
+            }
+
+            let mut removed_grants = 0u64;
+            if let Ok(entries) = fs::read_dir(&grants_dir) {
+                for entry in entries.flatten() {
+                    let path = entry.path();
+                    let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+                        continue;
+                    };
+                    if name.starts_with('.') {
+                        continue;
+                    }
+                    let Some(stem) = name.strip_suffix(".grant.enc") else {
+                        continue;
+                    };
+                    let aad = Self::aad("otp_grant", stem);
+                    if let Ok(Some(grant)) =
+                        Self::read_encrypted::<OtpShareGrant>(crypto.as_ref(), &path, &aad)
+                        && grant.share_id == share_id
+                    {
+                        let _ = remove_file_if_exists(&path);
+                        removed_grants += 1;
+                    }
+                }
+            }
+            Ok((removed_challenges, removed_grants))
+        })
+        .await
+    }
+
+    async fn purge_expired_otp_challenges(&self, now: DateTime<Utc>) -> AppResult<u64> {
+        let dir = self.data_dir.join("otp_challenges");
+        let locks_dir = self.data_dir.join("locks");
+        let crypto = Arc::clone(&self.crypto);
+        Self::run_blocking(move || {
+            let mut purged = 0u64;
+            let entries = match fs::read_dir(&dir) {
+                Ok(rd) => rd,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(0),
+                Err(e) => {
+                    return Err(ApplicationError::Storage(format!(
+                        "read_dir {}: {e}",
+                        dir.display()
+                    )));
+                }
+            };
+            for entry in entries.flatten() {
+                let path = entry.path();
+                let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+                    continue;
+                };
+                if name.starts_with('.') {
+                    continue;
+                }
+                let Some(stem) = name.strip_suffix(".otp.enc") else {
+                    continue;
+                };
+                let aad = Self::aad("otp_challenge", stem);
+                if let Ok(Some(candidate)) =
+                    Self::read_encrypted::<OtpChallenge>(crypto.as_ref(), &path, &aad)
+                    && candidate.can_be_purged(now)
+                {
+                    // Re-read under exclusive per-share lock to avoid racing a concurrent resend.
+                    let lock_path = locks_dir.join(format!("otp_{}.lock", candidate.share_id));
+                    let _guard = lock_exclusive(&lock_path)?;
+                    if let Ok(Some(fresh)) =
+                        Self::read_encrypted::<OtpChallenge>(crypto.as_ref(), &path, &aad)
+                        && fresh.can_be_purged(now)
+                    {
+                        let _ = remove_file_if_exists(&path);
+                        purged += 1;
+                    }
+                }
+            }
+            Ok(purged)
+        })
+        .await
+    }
+
+    async fn purge_expired_otp_grants(&self, now: DateTime<Utc>) -> AppResult<u64> {
+        let dir = self.data_dir.join("otp_grants");
+        let crypto = Arc::clone(&self.crypto);
+        Self::run_blocking(move || {
+            let mut purged = 0u64;
+            let entries = match fs::read_dir(&dir) {
+                Ok(rd) => rd,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(0),
+                Err(e) => {
+                    return Err(ApplicationError::Storage(format!(
+                        "read_dir {}: {e}",
+                        dir.display()
+                    )));
+                }
+            };
+            for entry in entries.flatten() {
+                let path = entry.path();
+                let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+                    continue;
+                };
+                if name.starts_with('.') {
+                    continue;
+                }
+                let Some(stem) = name.strip_suffix(".grant.enc") else {
+                    continue;
+                };
+                let aad = Self::aad("otp_grant", stem);
+                if let Ok(Some(grant)) =
+                    Self::read_encrypted::<OtpShareGrant>(crypto.as_ref(), &path, &aad)
+                    && grant.is_expired(now)
+                {
+                    let _ = remove_file_if_exists(&path);
+                    purged += 1;
+                }
+            }
+            Ok(purged)
         })
         .await
     }

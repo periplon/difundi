@@ -34,6 +34,19 @@ pub enum AccessPolicy {
     SpecificEmails,
     /// Only authenticated users whose email domain is in `allowed_domains` (plus share owner) may access.
     AllowedDomains,
+    /// Email OTP verification (open if both allowlists empty; otherwise restricted to
+    /// `allowed_emails` U `allowed_domains`). Always requires a valid, non-expired,
+    /// share-bound `OtpGrantContext` for non-owners.
+    EmailOtp,
+}
+
+/// Share-bound, time-limited Email OTP grant context carried by a caller.
+#[derive(PartialEq, Eq, Copy, Clone)]
+pub struct OtpGrantContext {
+    pub share_id: u64,
+    pub email_id: u64,
+    pub domain_id: u64,
+    pub expires_at: u64,
 }
 
 /// Deterministic lifecycle state of a `Share` evaluated at timestamp `now`,
@@ -50,6 +63,7 @@ pub enum ShareLifecycleState {
 
 /// Complete policy and runtime state of a Distribuk share.
 pub struct ShareState {
+    pub share_id: u64,
     pub owner_id: u64,
     pub created_at: u64,
     pub revoked: bool,
@@ -74,6 +88,7 @@ pub struct CallerContext {
     pub email_id: u64,
     pub domain_id: u64,
     pub passphrase_verified: bool,
+    pub otp_grant: Option<OtpGrantContext>,
 }
 
 /// Deterministic decision returned by the full access evaluator, matching
@@ -206,8 +221,42 @@ pub open spec fn spec_is_owner(share: &ShareState, caller: CallerContext) -> boo
     caller.is_authenticated && caller.user_id == share.owner_id
 }
 
+/// Email OTP allowlist predicate:
+/// - Both allowlists empty => open OTP (any email/domain may verify, still requires OTP grant).
+/// - Either allowlist non-empty => `email_id ∈ allowed_emails ∨ domain_id ∈ allowed_domains`.
+pub open spec fn spec_email_otp_permitted(
+    allowed_emails: Seq<u64>,
+    allowed_domains: Seq<u64>,
+    email_id: u64,
+    domain_id: u64,
+) -> bool {
+    (allowed_emails.len() == 0 && allowed_domains.len() == 0)
+        || allowed_emails.contains(email_id)
+        || allowed_domains.contains(domain_id)
+}
+
+/// Share-bound, non-expired, allowlist-compliant OTP grant predicate.
+pub open spec fn spec_otp_grant_authorizes_share(
+    share: &ShareState,
+    grant: OtpGrantContext,
+    now: u64,
+) -> bool {
+    grant.share_id == share.share_id
+        && now < grant.expires_at
+        && spec_email_otp_permitted(
+            share.allowed_emails@,
+            share.allowed_domains@,
+            grant.email_id,
+            grant.domain_id,
+        )
+}
+
 /// Recipient authorization predicate (with owner override for recipient policy).
-pub open spec fn spec_recipient_authorized(share: &ShareState, caller: CallerContext) -> bool {
+pub open spec fn spec_recipient_authorized(
+    share: &ShareState,
+    caller: CallerContext,
+    now: u64,
+) -> bool {
     spec_is_owner(share, caller) || match share.access_policy {
         AccessPolicy::PublicLink => true,
         AccessPolicy::AuthenticatedAny => caller.is_authenticated,
@@ -217,6 +266,10 @@ pub open spec fn spec_recipient_authorized(share: &ShareState, caller: CallerCon
         AccessPolicy::AllowedDomains => {
             caller.is_authenticated && share.allowed_domains@.contains(caller.domain_id)
         }
+        AccessPolicy::EmailOtp => match caller.otp_grant {
+            Some(grant) => spec_otp_grant_authorizes_share(share, grant, now),
+            None => false,
+        },
     }
 }
 
@@ -234,7 +287,7 @@ pub open spec fn spec_can_download(
     now: u64,
 ) -> bool {
     spec_lifecycle_state(share, now) == ShareLifecycleState::Active
-        && spec_recipient_authorized(share, caller)
+        && spec_recipient_authorized(share, caller, now)
         && spec_passphrase_satisfied(share, caller)
         && spec_within_recipient_limit(recipient_downloads, share.max_downloads_per_recipient)
 }
@@ -416,10 +469,33 @@ pub fn lifecycle_state(share: &ShareState, now: u64) -> (state: ShareLifecycleSt
     ShareLifecycleState::Active
 }
 
-/// Verified recipient authorization evaluator matching `Share::check_access`.
-pub fn is_recipient_authorized(share: &ShareState, caller: CallerContext) -> (authorized: bool)
+/// Verified Email OTP allowlist evaluator matching `AccessPolicy::is_email_permitted_for_otp`.
+pub fn email_otp_permitted(
+    allowed_emails: &Vec<u64>,
+    allowed_domains: &Vec<u64>,
+    email_id: u64,
+    domain_id: u64,
+) -> (permitted: bool)
     ensures
-        authorized == spec_recipient_authorized(share, caller),
+        permitted <==> spec_email_otp_permitted(allowed_emails@, allowed_domains@, email_id, domain_id),
+        (allowed_emails@.len() > 0 || allowed_domains@.len() > 0) ==> (
+            permitted <==> (allowed_emails@.contains(email_id) || allowed_domains@.contains(domain_id))
+        ),
+{
+    if allowed_emails.len() == 0 && allowed_domains.len() == 0 {
+        return true;
+    }
+    contains_id(allowed_emails, email_id) || contains_id(allowed_domains, domain_id)
+}
+
+/// Verified recipient authorization evaluator matching `Share::check_access`.
+pub fn is_recipient_authorized(
+    share: &ShareState,
+    caller: CallerContext,
+    now: u64,
+) -> (authorized: bool)
+    ensures
+        authorized == spec_recipient_authorized(share, caller, now),
 {
     if caller.is_authenticated && caller.user_id == share.owner_id {
         return true;
@@ -433,6 +509,19 @@ pub fn is_recipient_authorized(share: &ShareState, caller: CallerContext) -> (au
         AccessPolicy::AllowedDomains => {
             caller.is_authenticated && contains_id(&share.allowed_domains, caller.domain_id)
         }
+        AccessPolicy::EmailOtp => match caller.otp_grant {
+            Some(grant) => {
+                grant.share_id == share.share_id
+                    && now < grant.expires_at
+                    && email_otp_permitted(
+                        &share.allowed_emails,
+                        &share.allowed_domains,
+                        grant.email_id,
+                        grant.domain_id,
+                    )
+            }
+            None => false,
+        },
     }
 }
 
@@ -475,16 +564,16 @@ pub fn evaluate_access(
         ),
         decision == AccessDecision::DeniedUnauthorized ==> (
             spec_lifecycle_state(share, now) == ShareLifecycleState::Active
-                && !spec_recipient_authorized(share, caller)
+                && !spec_recipient_authorized(share, caller, now)
         ),
         decision == AccessDecision::DeniedPassphraseRequired ==> (
             spec_lifecycle_state(share, now) == ShareLifecycleState::Active
-                && spec_recipient_authorized(share, caller)
+                && spec_recipient_authorized(share, caller, now)
                 && !spec_passphrase_satisfied(share, caller)
         ),
         decision == AccessDecision::DeniedRecipientLimitReached ==> (
             spec_lifecycle_state(share, now) == ShareLifecycleState::Active
-                && spec_recipient_authorized(share, caller)
+                && spec_recipient_authorized(share, caller, now)
                 && spec_passphrase_satisfied(share, caller)
                 && !spec_within_recipient_limit(recipient_downloads, share.max_downloads_per_recipient)
         ),
@@ -497,7 +586,7 @@ pub fn evaluate_access(
         ShareLifecycleState::ExpiredByInactivity => return AccessDecision::DeniedExpiredByInactivity,
         ShareLifecycleState::Active => {}
     }
-    if !is_recipient_authorized(share, caller) {
+    if !is_recipient_authorized(share, caller, now) {
         return AccessDecision::DeniedUnauthorized;
     }
     if share.requires_passphrase && !caller.passphrase_verified {
@@ -529,7 +618,7 @@ pub fn can_download(
             share.inactivity_duration_secs,
             now,
         ),
-        allowed ==> spec_recipient_authorized(share, caller),
+        allowed ==> spec_recipient_authorized(share, caller, now),
         allowed ==> spec_passphrase_satisfied(share, caller),
         allowed ==> spec_within_recipient_limit(
             recipient_downloads,
@@ -608,6 +697,7 @@ pub fn record_download(
                     && final(share).expires_at == old(share).expires_at
                     && final(share).inactivity_duration_secs == old(share).inactivity_duration_secs
                     && final(share).created_at == old(share).created_at
+                    && final(share).share_id == old(share).share_id
                     && final(share).owner_id == old(share).owner_id
                     && final(share).access_policy == old(share).access_policy
                     && final(share).allowed_emails == old(share).allowed_emails
@@ -728,7 +818,7 @@ pub proof fn theorem_access_safety(
             Some(idle) => (now as int) < (spec_inactivity_anchor(share) as int) + (idle as int),
             None => true,
         },
-        spec_recipient_authorized(share, caller),
+        spec_recipient_authorized(share, caller, now),
         !share.requires_passphrase || caller.passphrase_verified,
         match share.max_downloads_per_recipient {
             Some(cap) => recipient_downloads < cap,
@@ -850,7 +940,7 @@ pub proof fn theorem_owner_cannot_bypass_lifecycle_or_cap_gates(
                 share.max_downloads_per_recipient,
             ),
     ensures
-        spec_recipient_authorized(share, owner),
+        spec_recipient_authorized(share, owner, now),
         !spec_can_download(share, owner, recipient_downloads, now),
 {
 }
@@ -937,6 +1027,103 @@ pub fn verified_per_recipient_cap_transition(
     assert(share.total_downloads == 1u64);
     assert(*recipient_downloads == 1u64);
     evaluate_access(share, caller, *recipient_downloads, t1)
+}
+
+/// Passphrase & 6-Mode Expiration Orthogonality Theorem for `EmailOtp`:
+/// Even with a valid, non-expired, share-bound, allowlist-permitted OTP grant (or owner),
+/// `EmailOtp` remains strictly AND-composed with `requires_passphrase` and ALL 6 expiration
+/// modes (Revoked, Scheduled, ExpiredByTime, Exhausted/Burn-After-Read, ExpiredByInactivity,
+/// and per-recipient cap `max_downloads_per_recipient`).
+pub proof fn theorem_email_otp_passphrase_and_expiration_orthogonality(
+    share: &ShareState,
+    caller: CallerContext,
+    recipient_downloads: u64,
+    now: u64,
+)
+    requires
+        share.access_policy == AccessPolicy::EmailOtp,
+    ensures
+        spec_can_download(share, caller, recipient_downloads, now) ==> (
+            !share.revoked
+                && spec_is_available(share.available_from, now)
+                && spec_not_time_expired(share.expires_at, now)
+                && spec_within_download_limit(share.total_downloads, share.max_downloads)
+                && !spec_is_idle_expired(
+                    spec_inactivity_anchor(share),
+                    share.inactivity_duration_secs,
+                    now,
+                )
+                && spec_within_recipient_limit(
+                    recipient_downloads,
+                    share.max_downloads_per_recipient,
+                )
+                && (!share.requires_passphrase || caller.passphrase_verified)
+                && (spec_is_owner(share, caller) || match caller.otp_grant {
+                    Some(g) => spec_otp_grant_authorizes_share(share, g, now),
+                    None => false,
+                })
+        ),
+        (spec_recipient_authorized(share, caller, now) && (
+            share.revoked
+                || !spec_is_available(share.available_from, now)
+                || !spec_not_time_expired(share.expires_at, now)
+                || !spec_within_download_limit(share.total_downloads, share.max_downloads)
+                || spec_is_idle_expired(
+                    spec_inactivity_anchor(share),
+                    share.inactivity_duration_secs,
+                    now,
+                )
+                || !spec_within_recipient_limit(
+                    recipient_downloads,
+                    share.max_downloads_per_recipient,
+                )
+                || (share.requires_passphrase && !caller.passphrase_verified)
+        )) ==> !spec_can_download(share, caller, recipient_downloads, now),
+{
+}
+
+/// Verified end-to-end executable scenario: Open `EmailOtp` + `requires_passphrase` + Burn-After-Read.
+pub fn verified_email_otp_orthogonality_flow(
+    share: &mut ShareState,
+    anon_caller: CallerContext,
+    otp_no_pass: CallerContext,
+    otp_with_pass: CallerContext,
+    recipient_downloads: &mut u64,
+    now: u64,
+) -> (decisions: (AccessDecision, AccessDecision, AccessDecision))
+    requires
+        spec_share_wf(old(share)),
+        spec_recipient_wf(old(share), *old(recipient_downloads)),
+        old(share).access_policy == AccessPolicy::EmailOtp,
+        old(share).allowed_emails@.len() == 0 && old(share).allowed_domains@.len() == 0,
+        old(share).requires_passphrase == true,
+        old(share).max_downloads == Some(1u64),
+        old(share).total_downloads == 0u64,
+        spec_lifecycle_state(old(share), now) == ShareLifecycleState::Active,
+        !spec_is_owner(old(share), anon_caller) && anon_caller.otp_grant.is_none() && anon_caller.passphrase_verified,
+        !spec_is_owner(old(share), otp_no_pass) && !otp_no_pass.passphrase_verified,
+        match otp_no_pass.otp_grant {
+            Some(g) => g.share_id == old(share).share_id && now < g.expires_at,
+            None => false,
+        },
+        !spec_is_owner(old(share), otp_with_pass) && otp_with_pass.passphrase_verified,
+        match otp_with_pass.otp_grant {
+            Some(g) => g.share_id == old(share).share_id && now < g.expires_at,
+            None => false,
+        },
+        spec_within_recipient_limit(*old(recipient_downloads), old(share).max_downloads_per_recipient),
+    ensures
+        decisions.0 == AccessDecision::DeniedUnauthorized,
+        decisions.1 == AccessDecision::DeniedPassphraseRequired,
+        final(share).total_downloads == 1u64,
+        decisions.2 == AccessDecision::DeniedExhausted,
+{
+    let d0 = evaluate_access(share, anon_caller, *recipient_downloads, now);
+    let d1 = evaluate_access(share, otp_no_pass, *recipient_downloads, now);
+    let dl = record_download(share, otp_with_pass, recipient_downloads, now);
+    assert(dl.is_ok());
+    let d2 = evaluate_access(share, otp_with_pass, *recipient_downloads, now);
+    (d0, d1, d2)
 }
 
 } // verus!

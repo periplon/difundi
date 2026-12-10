@@ -101,6 +101,15 @@ impl ComplianceService {
                 purpose_key: "cookie.purpose.session".into(),
             },
             CookieCatalogEntry {
+                name: "distribuk_otp_grant".into(),
+                category: "necessary".into(),
+                storage: "cookie".into(),
+                max_age_secs: Some(distribuk_domain::OTP_GRANT_TTL_SECS as u64),
+                http_only: true,
+                same_site: "Lax".into(),
+                purpose_key: "cookie.purpose.otp_grant".into(),
+            },
+            CookieCatalogEntry {
                 name: "distribuk_consent_id".into(),
                 category: "necessary".into(),
                 storage: "cookie".into(),
@@ -704,11 +713,13 @@ impl ComplianceUseCases for ComplianceService {
         let (erased_assets, erased_groups, erased_shares, erased_sessions) = {
             let _quota_lock = self.metadata.acquire_user_quota_lock(user.id).await?;
 
-            // 1. Delete all owned shares (immediately invalidates all share links)
+            // 1. Delete all owned shares first (immediately invalidates all share links so no
+            //    concurrent OTP challenge/grant can be minted), then shred all OTP artifacts.
             let shares = self.metadata.list_shares_by_owner(user.id).await?;
             let erased_shares = shares.len() as u64;
             for share in shares {
                 self.metadata.delete_share(share.id).await?;
+                self.metadata.delete_otp_artifacts_for_share(share.id).await?;
             }
 
             // 2. Delete all owned asset groups

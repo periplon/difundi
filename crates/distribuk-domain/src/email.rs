@@ -9,6 +9,7 @@ use crate::value_objects::Email;
 #[serde(rename_all = "snake_case")]
 pub enum EmailCategory {
     ShareInvite,
+    ShareOtpCode,
     DownloadReceipt,
     ShareExpiredAlert,
     UnauthorizedAccessAlert,

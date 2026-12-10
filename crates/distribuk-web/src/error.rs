@@ -100,6 +100,44 @@ impl From<DomainError> for ApiError {
                 "INVALID_PASSPHRASE",
                 "Incorrect passphrase.",
             ),
+            DomainError::OtpRequired => Self::new(
+                StatusCode::UNAUTHORIZED,
+                "OTP_REQUIRED",
+                "Email verification code is required to access this share.",
+            ),
+            DomainError::InvalidOtp => Self::new(
+                StatusCode::FORBIDDEN,
+                "INVALID_OTP",
+                "Invalid or expired verification code.",
+            ),
+            DomainError::OtpExpired => Self::new(
+                StatusCode::UNAUTHORIZED,
+                "OTP_EXPIRED",
+                "This verification code has expired. Request a new code to continue.",
+            ),
+            DomainError::OtpLockedOut => Self::new(
+                StatusCode::TOO_MANY_REQUESTS,
+                "OTP_LOCKED_OUT",
+                "Too many incorrect verification code attempts. Request a new code after the cooldown.",
+            )
+            .with_details(json!({ "max_attempts": distribuk_domain::OTP_MAX_ATTEMPTS })),
+            DomainError::OtpCooldownActive { retry_after_secs } => {
+                let retry = retry_after_secs.max(1);
+                Self {
+                    status: StatusCode::TOO_MANY_REQUESTS,
+                    code: "OTP_COOLDOWN_ACTIVE",
+                    message: format!(
+                        "Please wait {retry} seconds before requesting another verification code."
+                    ),
+                    details: Some(json!({ "retry_after_secs": retry })),
+                    retry_after_secs: Some(retry),
+                }
+            }
+            DomainError::EmailProviderRequiredForOtp => Self::new(
+                StatusCode::BAD_REQUEST,
+                "EMAIL_PROVIDER_REQUIRED_FOR_OTP",
+                "Email OTP shares require a configured email delivery provider.",
+            ),
             DomainError::ShareRevoked => Self::new(
                 StatusCode::GONE,
                 "SHARE_REVOKED",

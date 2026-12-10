@@ -766,6 +766,9 @@ pub struct RateLimitsConfig {
     pub download_per_minute: u32,
     pub passphrase_failures_per_15m: u32,
     pub abuse_reports_per_15m: u32,
+    pub otp_requests_per_ip_10m: u32,
+    pub otp_verify_per_ip_10m: u32,
+    pub otp_requests_per_share_hour: u32,
 }
 
 impl Default for RateLimitsConfig {
@@ -777,6 +780,9 @@ impl Default for RateLimitsConfig {
             download_per_minute: d.download_per_minute,
             passphrase_failures_per_15m: d.passphrase_failures_per_15m,
             abuse_reports_per_15m: d.abuse_reports_per_15m,
+            otp_requests_per_ip_10m: d.otp_requests_per_ip_10m,
+            otp_verify_per_ip_10m: d.otp_verify_per_ip_10m,
+            otp_requests_per_share_hour: d.otp_requests_per_share_hour,
         }
     }
 }
@@ -789,6 +795,9 @@ impl RateLimitsConfig {
             download_per_minute: self.download_per_minute,
             passphrase_failures_per_15m: self.passphrase_failures_per_15m,
             abuse_reports_per_15m: self.abuse_reports_per_15m,
+            otp_requests_per_ip_10m: self.otp_requests_per_ip_10m,
+            otp_verify_per_ip_10m: self.otp_verify_per_ip_10m,
+            otp_requests_per_share_hour: self.otp_requests_per_share_hour,
         }
     }
 }
@@ -1230,6 +1239,21 @@ impl DistribukConfig {
             &lookup,
             "DISTRIBUK_RATE_LIMIT_ABUSE_PER_15M",
             &mut self.rate_limits.abuse_reports_per_15m,
+        )?;
+        lookup_u32(
+            &lookup,
+            "DISTRIBUK_RATE_LIMIT_OTP_REQ_IP_10M",
+            &mut self.rate_limits.otp_requests_per_ip_10m,
+        )?;
+        lookup_u32(
+            &lookup,
+            "DISTRIBUK_RATE_LIMIT_OTP_VERIFY_IP_10M",
+            &mut self.rate_limits.otp_verify_per_ip_10m,
+        )?;
+        lookup_u32(
+            &lookup,
+            "DISTRIBUK_RATE_LIMIT_OTP_SHARE_HOUR",
+            &mut self.rate_limits.otp_requests_per_share_hour,
         )?;
 
         // [compliance]

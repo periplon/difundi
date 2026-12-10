@@ -102,6 +102,18 @@ pub async fn rate_limit(
             cfg.abuse_reports_per_15m,
             15 * 60,
         )
+    } else if path.starts_with("/api/shares/") && path.ends_with("/otp/request") {
+        state.rate_limiter.check_and_record(
+            &format!("otp_req_ip:{ip}"),
+            cfg.otp_requests_per_ip_10m,
+            10 * 60,
+        )
+    } else if path.starts_with("/api/shares/") && path.ends_with("/otp/verify") {
+        state.rate_limiter.check_and_record(
+            &format!("otp_ver_ip:{ip}"),
+            cfg.otp_verify_per_ip_10m,
+            10 * 60,
+        )
     } else if is_share_portal_api_path(path) {
         state
             .rate_limiter
@@ -179,6 +191,8 @@ fn is_share_portal_api_path(path: &str) -> bool {
     path.starts_with("/api/shares/")
         && (path.ends_with("/info")
             || path.ends_with("/verify-passphrase")
+            || path.ends_with("/otp/request")
+            || path.ends_with("/otp/verify")
             || path.ends_with("/download-zip")
             || path.contains("/download/"))
 }
@@ -191,6 +205,7 @@ fn redact_secret_path(path: &str) -> String {
     if let Some(rest) = path.strip_prefix("/api/shares/")
         && (rest.contains("/info")
             || rest.contains("/verify-passphrase")
+            || rest.contains("/otp/")
             || rest.contains("/download"))
     {
         let mut parts = rest.splitn(2, '/');

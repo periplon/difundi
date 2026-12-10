@@ -522,4 +522,52 @@ mod tests {
 
         let _ = fs::remove_dir_all(&dir);
     }
+
+    #[test]
+    fn otp_code_generation_hmac_binding_and_key_reload_determinism() {
+        let dir = unique_temp_dir("otp-hmac");
+        let key_path = dir.join("keys").join("master.key.json");
+
+        let adapter1 = PqCryptoAdapter::load_or_generate(&key_path).expect("generate master key");
+        // Verify master.key.json stays v1 backward-compatible (no new persisted otp key field).
+        let raw_json = fs::read_to_string(&key_path).expect("read master.key.json");
+        assert!(raw_json.contains("\"version\": 1"));
+        assert!(!raw_json.contains("otp_hmac_key"));
+
+        // Generate 256 codes and confirm 6 ASCII digits + diversity.
+        let mut unique_codes = std::collections::HashSet::new();
+        for _ in 0..256 {
+            let code = adapter1.generate_otp_code().expect("generate_otp_code");
+            assert_eq!(code.len(), 6);
+            assert!(code.bytes().all(|b| b.is_ascii_digit()));
+            unique_codes.insert(code);
+        }
+        assert!(unique_codes.len() > 240, "CSPRNG OTP codes must be well-distributed");
+
+        // Constant-time HMAC binding to challenge_id + deterministic reload across restarts.
+        let cid1 = distribuk_domain::OtpChallengeId::from_uuid(uuid::Uuid::new_v4());
+        let cid2 = distribuk_domain::OtpChallengeId::from_uuid(uuid::Uuid::new_v4());
+        let code = "004291";
+        let digest = adapter1.hash_otp(cid1, code);
+        assert!(adapter1.verify_otp(cid1, code, &digest));
+        assert!(!adapter1.verify_otp(cid1, "004292", &digest));
+        assert!(
+            !adapter1.verify_otp(cid2, code, &digest),
+            "HMAC must be cryptographically bound to challenge_id"
+        );
+
+        let adapter2 = PqCryptoAdapter::load_or_generate(&key_path).expect("reload master key");
+        assert_eq!(
+            adapter2.hash_otp(cid1, code),
+            digest,
+            "HKDF-derived otp_hmac_key must be deterministic across reloads"
+        );
+        assert!(adapter2.verify_otp(cid1, code, &digest));
+
+        // Different master key must NOT verify the digest.
+        let other = PqCryptoAdapter::generate_ephemeral().expect("ephemeral");
+        assert!(!other.verify_otp(cid1, code, &digest));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

@@ -6,8 +6,9 @@ use distribuk_domain::{
     AbuseReport, AbuseReportId, Asset, AssetGroup, AssetId, AuditArchiveResult, AuditEntry,
     AuditEntryDraft, AuditPage, AuditQueryFilter, AuditSegmentCheckpoint, AuditVerificationDepth,
     AuditVerificationReport, CapturedEmailRecord, ConsentId, ConsentRecord, Email, EmailMessage,
-    GroupId, OAuthPendingState, QuotaOverride, Session, SessionId, Sha256Hex, Share, ShareId,
-    ShareToken, SignedAuditProofBundle, User, UserId,
+    GroupId, OAuthPendingState, OtpChallenge, OtpChallengeId, OtpGrantToken, OtpShareGrant,
+    QuotaOverride, Session, SessionId, Sha256Hex, Share, ShareId, ShareToken,
+    SignedAuditProofBundle, User, UserId,
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -88,6 +89,16 @@ pub trait CryptoPort: Send + Sync + 'static {
 
     /// Generates `len` cryptographically secure random bytes.
     fn generate_random_bytes(&self, len: usize) -> AppResult<Vec<u8>>;
+
+    /// Generates a cryptographically uniform 6-digit numeric OTP (`"000000"..="999999"`)
+    /// via CSPRNG rejection sampling (zero modulo bias).
+    fn generate_otp_code(&self) -> AppResult<String>;
+
+    /// Keyed HMAC-SHA256 digest binding `challenge_id` and `code` under the server's 256-bit OTP subkey.
+    fn hash_otp(&self, challenge_id: OtpChallengeId, code: &str) -> Sha256Hex;
+
+    /// Constant-time verification of `code` against `expected_hmac`.
+    fn verify_otp(&self, challenge_id: OtpChallengeId, code: &str, expected_hmac: &Sha256Hex) -> bool;
 }
 
 /// 2. Configurable encrypted blob storage outbound port (LocalFS or S3-compatible).
@@ -102,6 +113,17 @@ pub trait BlobStoragePort: Send + Sync + 'static {
 
 /// Atomic mutation callback executed while holding an exclusive per-share lock.
 pub type ShareUpdater = Box<dyn FnOnce(&mut Share) -> AppResult<()> + Send>;
+
+/// Explicit disk persistence action returned by an atomic `OtpChallenge` mutation closure.
+pub enum OtpChallengeWrite {
+    KeepUnchanged,
+    Write(OtpChallenge),
+    Delete,
+}
+
+/// Atomic mutation callback executed while holding an exclusive per-share OTP lock (`locks/otp_{share_id}.lock`).
+pub type OtpChallengeMutator =
+    Box<dyn FnOnce(Option<OtpChallenge>) -> AppResult<OtpChallengeWrite> + Send>;
 
 /// 3. Encrypted plain-file metadata persistence outbound port (ZERO database).
 #[async_trait]
@@ -166,6 +188,20 @@ pub trait MetadataStorePort: Send + Sync + 'static {
     async fn save_abuse_report(&self, report: &AbuseReport) -> AppResult<()>;
     async fn get_abuse_report(&self, id: AbuseReportId) -> AppResult<Option<AbuseReport>>;
     async fn list_abuse_reports(&self) -> AppResult<Vec<AbuseReport>>;
+
+    // Email OTP Challenges & Share-Scoped Grants
+    async fn mutate_otp_challenge(
+        &self,
+        share_id: ShareId,
+        email: &Email,
+        mutator: OtpChallengeMutator,
+    ) -> AppResult<()>;
+    async fn put_otp_grant(&self, grant: &OtpShareGrant) -> AppResult<()>;
+    async fn get_otp_grant(&self, token: &OtpGrantToken) -> AppResult<Option<OtpShareGrant>>;
+    async fn delete_otp_grant(&self, token: &OtpGrantToken) -> AppResult<()>;
+    async fn delete_otp_artifacts_for_share(&self, share_id: ShareId) -> AppResult<(u64, u64)>;
+    async fn purge_expired_otp_challenges(&self, now: DateTime<Utc>) -> AppResult<u64>;
+    async fn purge_expired_otp_grants(&self, now: DateTime<Utc>) -> AppResult<u64>;
 }
 
 /// 4. Tamper-evident hash-chained & ML-DSA-65-signed audit log outbound port.

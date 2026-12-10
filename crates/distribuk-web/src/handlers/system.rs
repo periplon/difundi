@@ -40,6 +40,7 @@ pub async fn public_config(State(state): State<AppState>) -> Json<PublicConfigRe
         max_group_bytes: state.config.quota_config.max_group_bytes,
         default_user_quota_bytes: state.config.quota_config.default_user_quota_bytes,
         email_capture_enabled: state.is_dev_email_api_enabled(),
+        otp_shares_enabled: state.config.email_provider_name != "noop",
     })
 }
 
