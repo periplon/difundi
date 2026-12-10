@@ -520,3 +520,214 @@ fn quota_invariants_and_overflow_safety() {
     assert_eq!(status.remaining_bytes, 380);
     assert!(status.is_custom_override);
 }
+
+#[test]
+fn locale_parsing_accept_language_rtl_and_negotiation() {
+    use crate::{Locale, TextDirection};
+
+    assert_eq!(Locale::ALL.len(), 6);
+    for locale in Locale::ALL {
+        assert_eq!(Locale::from_code(locale.code()), Some(locale));
+        assert_eq!(locale.is_rtl(), locale == Locale::Ar);
+        assert_eq!(
+            locale.direction(),
+            if locale == Locale::Ar {
+                TextDirection::Rtl
+            } else {
+                TextDirection::Ltr
+            }
+        );
+    }
+
+    assert_eq!(Locale::from_code("es-MX"), Some(Locale::Es));
+    assert_eq!(Locale::from_code("ar_SA"), Some(Locale::Ar));
+    assert_eq!(Locale::from_code("DE-ch"), Some(Locale::De));
+    assert_eq!(Locale::from_code("zh-CN"), None);
+
+    // RFC 9110 weighted Accept-Language parsing
+    assert_eq!(
+        Locale::parse_accept_language("pt-BR;q=0.9, ja-JP;q=0.7, en-US;q=0.8"),
+        Some(Locale::En)
+    );
+    assert_eq!(
+        Locale::parse_accept_language("fr-CA;q=0, de-DE;q=0.5, es;q=0.9"),
+        Some(Locale::Es)
+    );
+    assert_eq!(
+        Locale::parse_accept_language("ar;q=1.0, en;q=0.9"),
+        Some(Locale::Ar)
+    );
+    assert_eq!(Locale::parse_accept_language("en;q=invalid"), None);
+
+    // 5-level priority order
+    assert_eq!(
+        Locale::negotiate(Some("ja"), Some(Locale::Fr), Some("de"), Some("es"), Locale::En),
+        Locale::Ja
+    );
+    assert_eq!(
+        Locale::negotiate(Some("zz"), Some(Locale::Fr), Some("de"), Some("es"), Locale::En),
+        Locale::Fr
+    );
+    assert_eq!(
+        Locale::negotiate(None, None, Some("de"), Some("es"), Locale::En),
+        Locale::De
+    );
+    assert_eq!(
+        Locale::negotiate(None, None, None, Some("ar-EG,en;q=0.5"), Locale::En),
+        Locale::Ar
+    );
+    assert_eq!(
+        Locale::negotiate(None, None, None, None, Locale::Es),
+        Locale::Es
+    );
+}
+
+#[test]
+fn compliance_jurisdiction_gpc_dominance_withdrawal_and_policy_invalidation() {
+    use crate::{
+        ComplianceJurisdiction, ConsentId, ConsentPreferences, ConsentRecord, effective_processing,
+    };
+
+    assert_eq!(
+        ComplianceJurisdiction::from_country_code("de"),
+        Some(ComplianceJurisdiction::EuEea)
+    );
+    assert_eq!(
+        ComplianceJurisdiction::from_country_code("NO"),
+        Some(ComplianceJurisdiction::EuEea)
+    );
+    assert_eq!(
+        ComplianceJurisdiction::from_country_code("GB"),
+        Some(ComplianceJurisdiction::Uk)
+    );
+    assert_eq!(
+        ComplianceJurisdiction::from_country_code("US"),
+        Some(ComplianceJurisdiction::UsCa)
+    );
+    assert_eq!(
+        ComplianceJurisdiction::from_country_code("BR"),
+        Some(ComplianceJurisdiction::Br)
+    );
+    assert_eq!(
+        ComplianceJurisdiction::from_country_code("JP"),
+        Some(ComplianceJurisdiction::Jp)
+    );
+    assert_eq!(
+        ComplianceJurisdiction::from_country_code("CH"),
+        Some(ComplianceJurisdiction::Ch)
+    );
+    assert_eq!(
+        ComplianceJurisdiction::from_country_code("CA"),
+        Some(ComplianceJurisdiction::Ca)
+    );
+    assert_eq!(ComplianceJurisdiction::from_country_code("XX"), None);
+
+    // Opt-in jurisdictions deny non-essential with no record
+    let eu_none = effective_processing(ComplianceJurisdiction::EuEea, 1, false, None);
+    assert!(eu_none.necessary && !eu_none.preferences && !eu_none.diagnostics && eu_none.requires_consent_prompt);
+
+    // UsCa without GPC permits preferences (opt-out) but denies diagnostics/sharing
+    let us_none = effective_processing(ComplianceJurisdiction::UsCa, 1, false, None);
+    assert!(us_none.necessary && us_none.preferences && !us_none.diagnostics && !us_none.allow_data_sharing);
+
+    // GPC overrides UsCa AND opted-in EU record unconditionally!
+    let now = ts(2026, 12, 10, 12, 0, 0);
+    let mut rec = ConsentRecord {
+        id: ConsentId::from_uuid(Uuid::from_u128(1)),
+        subject_user_id: None,
+        subject_token_hash: Sha256Hex::zero(),
+        jurisdiction: ComplianceJurisdiction::EuEea,
+        policy_version: 1,
+        necessary: true,
+        preferences: true,
+        diagnostics: true,
+        gpc_signal: false,
+        withdrawn: false,
+        recorded_at: now,
+        withdrawn_at: None,
+    };
+
+    let eu_opted_in = effective_processing(ComplianceJurisdiction::EuEea, 1, false, Some(&rec));
+    assert!(eu_opted_in.preferences && eu_opted_in.diagnostics && !eu_opted_in.requires_consent_prompt);
+
+    let gpc_override = effective_processing(ComplianceJurisdiction::EuEea, 1, true, Some(&rec));
+    assert!(!gpc_override.preferences && !gpc_override.diagnostics && !gpc_override.allow_data_sharing && gpc_override.gpc_honored);
+
+    let us_gpc = effective_processing(ComplianceJurisdiction::UsCa, 1, true, None);
+    assert!(!us_gpc.preferences && !us_gpc.diagnostics && us_gpc.gpc_honored);
+
+    // Policy version bump invalidates stale consent
+    let stale = effective_processing(ComplianceJurisdiction::EuEea, 2, false, Some(&rec));
+    assert!(!stale.preferences && !stale.diagnostics && stale.requires_consent_prompt);
+
+    // Withdrawal disables all non-essential categories
+    rec.withdraw(now);
+    let withdrawn = effective_processing(ComplianceJurisdiction::EuEea, 1, false, Some(&rec));
+    assert!(!withdrawn.preferences && !withdrawn.diagnostics && !withdrawn.allow_data_sharing);
+
+    // Evaluated helper enforces GPC & necessary=true
+    let eval_gpc = ConsentPreferences::evaluated(true, true, true);
+    assert!(eval_gpc.necessary && !eval_gpc.preferences && !eval_gpc.diagnostics);
+}
+
+#[test]
+fn retention_policy_caps_rejects_and_prevents_overflow() {
+    use crate::RetentionPolicy;
+
+    let now = 1_700_000_000u64;
+    let limit = 30 * 86_400u64;
+
+    // None caps to now + limit
+    assert_eq!(
+        RetentionPolicy::validate_retention(now, None, Some(limit)),
+        Ok(Some(now + limit))
+    );
+    // Within ceiling accepted
+    assert_eq!(
+        RetentionPolicy::validate_retention(now, Some(now + 100), Some(limit)),
+        Ok(Some(now + 100))
+    );
+    // Exceeding ceiling rejected
+    assert_eq!(
+        RetentionPolicy::validate_retention(now, Some(now + limit + 1), Some(limit)),
+        Err(DomainError::RetentionLimitExceeded {
+            max_retention_days: 30
+        })
+    );
+    // Overflow safely rejected
+    assert_eq!(
+        RetentionPolicy::validate_retention(u64::MAX - 10, None, Some(20)),
+        Err(DomainError::ArithmeticOverflow)
+    );
+    // ExpirationPolicy helper caps None and rejects > ceiling when auto_clamp == false
+    let now_dt = ts(2026, 12, 10, 12, 0, 0);
+    let mut pol = ExpirationPolicy::default();
+    RetentionPolicy::enforce_on_expiration_policy(&mut pol, now_dt, 30, false).unwrap();
+    assert_eq!(pol.expires_at, Some(now_dt + Duration::days(30)));
+
+    let mut over = ExpirationPolicy {
+        expires_at: Some(now_dt + Duration::days(31)),
+        ..Default::default()
+    };
+    assert_eq!(
+        RetentionPolicy::enforce_on_expiration_policy(&mut over, now_dt, 30, false),
+        Err(DomainError::RetentionLimitExceeded {
+            max_retention_days: 30
+        })
+    );
+    // With auto_clamp == true, clamps to ceiling cleanly
+    RetentionPolicy::enforce_on_expiration_policy(&mut over, now_dt, 30, true).unwrap();
+    assert_eq!(over.expires_at, Some(now_dt + Duration::days(30)));
+
+    // Sub-second nanosecond excess above ceiling is strictly rejected!
+    let mut subsec_over = ExpirationPolicy {
+        expires_at: Some(now_dt + Duration::days(30) + Duration::nanoseconds(1)),
+        ..Default::default()
+    };
+    assert_eq!(
+        RetentionPolicy::enforce_on_expiration_policy(&mut subsec_over, now_dt, 30, false),
+        Err(DomainError::RetentionLimitExceeded {
+            max_retention_days: 30
+        })
+    );
+}

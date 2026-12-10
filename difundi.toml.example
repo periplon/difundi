@@ -73,3 +73,21 @@ api_per_minute = 120                        # DIFUNDI_RATE_LIMIT_API_PER_MIN
 auth_per_minute = 30                        # DIFUNDI_RATE_LIMIT_AUTH_PER_MIN
 download_per_minute = 30                    # DIFUNDI_RATE_LIMIT_DOWNLOAD_PER_MIN
 passphrase_failures_per_15m = 10            # DIFUNDI_RATE_LIMIT_PASSPHRASE_FAIL_15M
+abuse_reports_per_15m = 10                  # DIFUNDI_RATE_LIMIT_ABUSE_PER_15M
+
+[compliance]
+default_jurisdiction = "global_strict"      # DIFUNDI_COMPLIANCE_DEFAULT_JURISDICTION ("eu_eea"|"uk"|"us_ca"|"br"|"jp"|"ch"|"ca"|"global_strict")
+default_locale = "en"                       # DIFUNDI_COMPLIANCE_DEFAULT_LOCALE ("en"|"es"|"fr"|"de"|"ja"|"ar")
+policy_version = 1                          # DIFUNDI_COMPLIANCE_POLICY_VERSION
+terms_version = 1                           # DIFUNDI_COMPLIANCE_TERMS_VERSION
+cookie_policy_version = 1                   # DIFUNDI_COMPLIANCE_COOKIE_POLICY_VERSION
+effective_date = "2026-12-10"               # DIFUNDI_COMPLIANCE_EFFECTIVE_DATE
+max_retention_days = 365                    # DIFUNDI_COMPLIANCE_MAX_RETENTION_DAYS (0 = unlimited)
+auto_clamp_retention = false                # DIFUNDI_COMPLIANCE_AUTO_CLAMP_RETENTION
+controller_name = "Difundi Self-Hosted Operator" # DIFUNDI_COMPLIANCE_CONTROLLER_NAME
+controller_address = "Configure in difundi.toml" # DIFUNDI_COMPLIANCE_CONTROLLER_ADDRESS
+imprint_registration_id = ""                # DIFUNDI_COMPLIANCE_IMPRINT_REGISTRATION_ID
+dpo_name = "Data Protection Officer"        # DIFUNDI_COMPLIANCE_DPO_NAME
+dpo_email = "privacy@difundi.local"         # DIFUNDI_COMPLIANCE_DPO_EMAIL
+supervisory_authority = "Local Data Protection Authority" # DIFUNDI_COMPLIANCE_SUPERVISORY_AUTHORITY
+data_residency_region = "local"             # DIFUNDI_COMPLIANCE_DATA_RESIDENCY_REGION

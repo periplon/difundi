@@ -145,6 +145,11 @@ impl AuthUseCases for AuthService {
                 is_admin,
                 created_at: now,
                 last_login_at: now,
+                preferred_locale: None,
+                marketing_opt_in: false,
+                terms_accepted_version: None,
+                terms_accepted_at: None,
+                privacy_accepted_version: None,
             },
         };
         self.metadata.upsert_user(&user).await?;

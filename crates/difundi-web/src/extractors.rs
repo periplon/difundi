@@ -4,12 +4,110 @@ use axum::extract::{ConnectInfo, FromRequestParts};
 use axum::http::HeaderMap;
 use axum::http::request::Parts;
 use axum_extra::extract::CookieJar;
-use difundi_domain::{AuthenticatedPrincipal, DomainError, Session, SessionId, User};
+use difundi_domain::{
+    AuthenticatedPrincipal, ComplianceJurisdiction, ConsentId, DomainError, Locale, Session,
+    SessionId, User,
+};
 
 use crate::error::ApiError;
 use crate::state::AppState;
 
 pub const SESSION_COOKIE_NAME: &str = "difundi_session";
+pub const CONSENT_COOKIE_NAME: &str = "difundi_consent_id";
+pub const LOCALE_COOKIE_NAME: &str = "difundi_locale";
+pub const JURISDICTION_COOKIE_NAME: &str = "difundi_jurisdiction";
+
+/// Returns `true` iff the HTTP request asserts Global Privacy Control (`Sec-GPC: 1`).
+pub fn detect_gpc(headers: &HeaderMap) -> bool {
+    headers
+        .get("sec-gpc")
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        == Some("1")
+}
+
+/// Extracts an optional `ConsentId` UUID from the `difundi_consent_id` cookie.
+pub fn extract_consent_id(headers: &HeaderMap) -> Option<ConsentId> {
+    let jar = CookieJar::from_headers(headers);
+    let raw = jar.get(CONSENT_COOKIE_NAME)?.value();
+    raw.parse().ok()
+}
+
+/// Resolves the request's regulatory jurisdiction safely:
+/// 1. ONLY if `peer_ip` matches `trusted_proxies`, inspects `CF-IPCountry` then `X-Country-Code`.
+/// 2. Optional `?jurisdiction=` query param or `difundi_jurisdiction` cookie.
+/// 3. Configured default (`GlobalStrict`).
+pub fn resolve_jurisdiction(
+    headers: &HeaderMap,
+    connect_info: Option<SocketAddr>,
+    query_override: Option<&str>,
+    trusted_proxies: &[TrustedProxyCidr],
+    default_jurisdiction: ComplianceJurisdiction,
+) -> ComplianceJurisdiction {
+    let peer_ip = connect_info
+        .map(|addr| addr.ip())
+        .unwrap_or(IpAddr::V4(Ipv4Addr::LOCALHOST));
+
+    if is_trusted_proxy(peer_ip, trusted_proxies) {
+        for hdr in ["cf-ipcountry", "x-country-code"] {
+            if let Some(code) = headers.get(hdr).and_then(|v| v.to_str().ok())
+                && let Some(j) = ComplianceJurisdiction::from_country_code(code)
+            {
+                return j;
+            }
+        }
+    }
+
+    if let Some(j) = query_override.and_then(ComplianceJurisdiction::parse) {
+        return j;
+    }
+
+    let jar = CookieJar::from_headers(headers);
+    if let Some(cookie_val) = jar.get(JURISDICTION_COOKIE_NAME).map(|c| c.value())
+        && let Some(j) = ComplianceJurisdiction::parse(cookie_val)
+    {
+        return j;
+    }
+
+    default_jurisdiction
+}
+
+/// Resolves the request's effective UI/legal/email `Locale` following the 5-level priority order.
+pub fn resolve_locale(
+    headers: &HeaderMap,
+    query_lang: Option<&str>,
+    user_preferred: Option<Locale>,
+    default_locale: Locale,
+) -> Locale {
+    let jar = CookieJar::from_headers(headers);
+    let cookie_lang = jar.get(LOCALE_COOKIE_NAME).map(|c| c.value().to_owned());
+    let accept_lang = headers
+        .get(axum::http::header::ACCEPT_LANGUAGE)
+        .and_then(|v| v.to_str().ok());
+    Locale::negotiate(
+        query_lang,
+        user_preferred,
+        cookie_lang.as_deref(),
+        accept_lang,
+        default_locale,
+    )
+}
+
+/// Optional peer `SocketAddr` extractor (returns `None` in direct `oneshot` tests).
+#[derive(Debug, Clone, Copy)]
+pub struct PeerAddr(pub Option<SocketAddr>);
+
+impl<S: Send + Sync> FromRequestParts<S> for PeerAddr {
+    type Rejection = std::convert::Infallible;
+
+    async fn from_request_parts(parts: &mut Parts, _state: &S) -> Result<Self, Self::Rejection> {
+        let addr = parts
+            .extensions
+            .get::<ConnectInfo<SocketAddr>>()
+            .map(|ci| ci.0);
+        Ok(Self(addr))
+    }
+}
 
 /// Parsed IP or CIDR range representing a trusted reverse proxy.
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -9,8 +9,9 @@ use difundi_application::{
     AppResult, ApplicationError, CryptoPort, LockGuard, MetadataStorePort, ShareUpdater,
 };
 use difundi_domain::{
-    Asset, AssetGroup, AssetId, Email, GroupId, OAuthPendingState, QuotaOverride, Session,
-    SessionId, Share, ShareId, ShareToken, User, UserId,
+    AbuseReport, AbuseReportId, Asset, AssetGroup, AssetId, ConsentId, ConsentRecord, Email,
+    GroupId, OAuthPendingState, QuotaOverride, Session, SessionId, Share, ShareId, ShareToken,
+    User, UserId,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -44,6 +45,8 @@ impl EncryptedFileMetadataStore {
             "sessions",
             "oauth_states",
             "quotas",
+            "consents",
+            "abuse_reports",
         ] {
             ensure_dir(&data_dir.join(sub), true)?;
         }
@@ -86,6 +89,18 @@ impl EncryptedFileMetadataStore {
 
     fn quotas_path(&self) -> PathBuf {
         self.data_dir.join("quotas").join("overrides.quotas.enc")
+    }
+
+    fn consent_path(&self, id: ConsentId) -> PathBuf {
+        self.data_dir
+            .join("consents")
+            .join(format!("{id}.consent.enc"))
+    }
+
+    fn abuse_report_path(&self, id: AbuseReportId) -> PathBuf {
+        self.data_dir
+            .join("abuse_reports")
+            .join(format!("{id}.report.enc"))
     }
 
     fn aad(entity: &str, id: &str) -> Vec<u8> {
@@ -209,6 +224,11 @@ impl MetadataStorePort for EncryptedFileMetadataStore {
             Ok(users.into_iter().find(|u| u.email == email))
         })
         .await
+    }
+
+    async fn delete_user(&self, id: UserId) -> AppResult<()> {
+        let path = self.user_path(id);
+        Self::run_blocking(move || remove_file_if_exists(&path)).await
     }
 
     async fn put_asset(&self, asset: &Asset) -> AppResult<()> {
@@ -394,6 +414,46 @@ impl MetadataStorePort for EncryptedFileMetadataStore {
         Self::run_blocking(move || remove_file_if_exists(&path)).await
     }
 
+    async fn delete_sessions_for_user(&self, user_id: UserId) -> AppResult<u64> {
+        let dir = self.data_dir.join("sessions");
+        let crypto = Arc::clone(&self.crypto);
+        Self::run_blocking(move || {
+            let mut deleted = 0u64;
+            let entries = match fs::read_dir(&dir) {
+                Ok(rd) => rd,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(0),
+                Err(e) => {
+                    return Err(ApplicationError::Storage(format!(
+                        "read_dir {}: {e}",
+                        dir.display()
+                    )));
+                }
+            };
+            for entry in entries.flatten() {
+                let path = entry.path();
+                let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+                    continue;
+                };
+                if name.starts_with('.') {
+                    continue;
+                }
+                let Some(stem) = name.strip_suffix(".session.enc") else {
+                    continue;
+                };
+                let aad = Self::aad("session", stem);
+                if let Ok(Some(session)) =
+                    Self::read_encrypted::<Session>(crypto.as_ref(), &path, &aad)
+                    && session.user_id == user_id
+                {
+                    let _ = remove_file_if_exists(&path);
+                    deleted += 1;
+                }
+            }
+            Ok(deleted)
+        })
+        .await
+    }
+
     async fn purge_expired_sessions(&self, now: DateTime<Utc>) -> AppResult<u64> {
         let dir = self.data_dir.join("sessions");
         let crypto = Arc::clone(&self.crypto);
@@ -572,5 +632,110 @@ impl MetadataStorePort for EncryptedFileMetadataStore {
         let lock = self.lock_path(&format!("user_quota_{user_id}.lock"));
         let guard = Self::run_blocking(move || lock_exclusive(&lock)).await?;
         Ok(Box::new(guard))
+    }
+
+    async fn save_consent(&self, record: &ConsentRecord) -> AppResult<()> {
+        let path = self.consent_path(record.id);
+        let lock = self.lock_path("compliance.lock");
+        let aad = Self::aad("consent", &record.id.to_string());
+        let crypto = Arc::clone(&self.crypto);
+        let record = record.clone();
+        Self::run_blocking(move || {
+            let _guard = lock_exclusive(&lock)?;
+            Self::write_encrypted(crypto.as_ref(), &path, &record, &aad)
+        })
+        .await
+    }
+
+    async fn get_consent(&self, id: ConsentId) -> AppResult<Option<ConsentRecord>> {
+        let path = self.consent_path(id);
+        let lock = self.lock_path("compliance.lock");
+        let aad = Self::aad("consent", &id.to_string());
+        let crypto = Arc::clone(&self.crypto);
+        Self::run_blocking(move || {
+            let _guard = lock_shared(&lock)?;
+            Self::read_encrypted(crypto.as_ref(), &path, &aad)
+        })
+        .await
+    }
+
+    async fn list_consents_by_user(&self, user_id: UserId) -> AppResult<Vec<ConsentRecord>> {
+        let dir = self.data_dir.join("consents");
+        let lock = self.lock_path("compliance.lock");
+        let crypto = Arc::clone(&self.crypto);
+        Self::run_blocking(move || {
+            let _guard = lock_shared(&lock)?;
+            let records: Vec<ConsentRecord> =
+                Self::list_encrypted_entities(crypto.as_ref(), &dir, ".consent.enc", "consent")?;
+            Ok(records
+                .into_iter()
+                .filter(|r| r.subject_user_id == Some(user_id))
+                .collect())
+        })
+        .await
+    }
+
+    async fn anonymize_consents_for_user(&self, user_id: UserId) -> AppResult<u64> {
+        let dir = self.data_dir.join("consents");
+        let lock = self.lock_path("compliance.lock");
+        let crypto = Arc::clone(&self.crypto);
+        Self::run_blocking(move || {
+            let _guard = lock_exclusive(&lock)?;
+            let records: Vec<ConsentRecord> =
+                Self::list_encrypted_entities(crypto.as_ref(), &dir, ".consent.enc", "consent")?;
+            let mut count = 0u64;
+            for mut rec in records {
+                if rec.subject_user_id == Some(user_id) {
+                    rec.subject_user_id = None;
+                    let path = dir.join(format!("{}.consent.enc", rec.id));
+                    let aad = Self::aad("consent", &rec.id.to_string());
+                    Self::write_encrypted(crypto.as_ref(), &path, &rec, &aad)?;
+                    count += 1;
+                }
+            }
+            Ok(count)
+        })
+        .await
+    }
+
+    async fn save_abuse_report(&self, report: &AbuseReport) -> AppResult<()> {
+        let path = self.abuse_report_path(report.id);
+        let lock = self.lock_path("compliance.lock");
+        let aad = Self::aad("abuse_report", &report.id.to_string());
+        let crypto = Arc::clone(&self.crypto);
+        let report = report.clone();
+        Self::run_blocking(move || {
+            let _guard = lock_exclusive(&lock)?;
+            Self::write_encrypted(crypto.as_ref(), &path, &report, &aad)
+        })
+        .await
+    }
+
+    async fn get_abuse_report(&self, id: AbuseReportId) -> AppResult<Option<AbuseReport>> {
+        let path = self.abuse_report_path(id);
+        let lock = self.lock_path("compliance.lock");
+        let aad = Self::aad("abuse_report", &id.to_string());
+        let crypto = Arc::clone(&self.crypto);
+        Self::run_blocking(move || {
+            let _guard = lock_shared(&lock)?;
+            Self::read_encrypted(crypto.as_ref(), &path, &aad)
+        })
+        .await
+    }
+
+    async fn list_abuse_reports(&self) -> AppResult<Vec<AbuseReport>> {
+        let dir = self.data_dir.join("abuse_reports");
+        let lock = self.lock_path("compliance.lock");
+        let crypto = Arc::clone(&self.crypto);
+        Self::run_blocking(move || {
+            let _guard = lock_shared(&lock)?;
+            Self::list_encrypted_entities(
+                crypto.as_ref(),
+                &dir,
+                ".report.enc",
+                "abuse_report",
+            )
+        })
+        .await
     }
 }

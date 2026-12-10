@@ -10,6 +10,7 @@ import {
   startDifundiInstance,
   signInWithGoogle,
   pace,
+  dismissConsentBannerIfVisible,
   attachErrorMonitors,
   inspectDiskEncryption,
 } from '../helpers/harness.mjs';
@@ -103,6 +104,7 @@ test.describe('01 · Difundi Full End-to-End Walkthrough & Video Proof', () => {
 
     // 1. Landing page & OAuth2 PKCE Sign-In
     await alicePage.goto(instance.baseUrl, { waitUntil: 'networkidle' });
+    await dismissConsentBannerIfVisible(alicePage);
     await expect(alicePage.locator('#landing-h1')).toContainText('Share sensitive assets');
     await expect(alicePage.locator('body')).toContainText('ML-KEM-1024');
     await expect(alicePage.locator('a[href^="/auth/google"]')).toContainText('Continue with Google');
@@ -392,6 +394,7 @@ test.describe('01 · Difundi Full End-to-End Walkthrough & Video Proof', () => {
 
     // A. Unauthorized User Blocked (eve@outsider.test)
     await recipientPage.goto(share1Url, { waitUntil: 'networkidle' });
+    await dismissConsentBannerIfVisible(recipientPage);
     await expect(recipientPage.locator('#portal-state-title')).toContainText('Q4 Launch Pack — Bob Review');
     await expect(recipientPage.locator('a[href^="/auth/google"]')).toContainText('Sign in with Google to verify access');
     await pace(recipientPage, 500);

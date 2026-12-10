@@ -75,6 +75,9 @@ pub enum DomainError {
         limit_bytes: u64,
     },
 
+    #[error("share expiration exceeds maximum legal retention period of {max_retention_days} days")]
+    RetentionLimitExceeded { max_retention_days: u64 },
+
     #[error("arithmetic overflow while evaluating size or counter invariant")]
     ArithmeticOverflow,
 }

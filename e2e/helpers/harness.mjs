@@ -167,6 +167,28 @@ export async function pace(page, ms = 400) {
   }
 }
 
+export async function dismissConsentBannerIfVisible(page) {
+  const rejectBtn = page.locator('#consent-reject-all-btn');
+  try {
+    await rejectBtn.waitFor({ state: 'visible', timeout: 2500 });
+    await rejectBtn.click();
+    await page.locator('#consent-banner').waitFor({ state: 'hidden', timeout: 5000 });
+  } catch {
+    // Banner not present or already dismissed
+  }
+  const closeBtns = page.locator('#toast-region .toast-close');
+  let count = await closeBtns.count();
+  while (count > 0) {
+    try {
+      await closeBtns.first().click({ timeout: 1000 });
+    } catch {
+      break;
+    }
+    await page.waitForTimeout(60);
+    count = await closeBtns.count();
+  }
+}
+
 export async function signInWithGoogle(page, email, { paceMs = 350, expectedUrlPattern = null } = {}) {
   const signInLink = page.locator('a[href^="/auth/google"]').first();
   await signInLink.waitFor({ state: 'visible', timeout: 10000 });

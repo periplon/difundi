@@ -5,9 +5,11 @@
 //! models. This crate has ZERO IO, async, HTTP, crypto-implementation, or database dependencies.
 
 pub mod audit;
+pub mod compliance;
 pub mod email;
 pub mod entities;
 pub mod error;
+pub mod i18n;
 pub mod policy;
 pub mod quota;
 pub mod value_objects;
@@ -17,11 +19,19 @@ pub use audit::{
     AuditQueryFilter, AuditVerificationError, AuditVerificationReport, CanonicalAuditPayload,
     CanonicalAuditProofBundlePayload, SignedAuditProofBundle,
 };
+pub use compliance::{
+    AbuseReport, AbuseReportCategory, AbuseReportId, AbuseReportStatus,
+    CanonicalPersonalDataExportPayload, ComplianceJurisdiction, ConsentId, ConsentPreferences,
+    ConsentRecord, CookieCatalogEntry, DataControllerInfo, EffectiveConsent, ExportedProfile,
+    ExportedQuota, ExportedShare, JurisdictionRules, LegalDocumentKind, PersonalDataExportArchive,
+    RetentionPolicy, effective_processing,
+};
 pub use email::{CapturedEmailRecord, EmailCategory, EmailMessage};
 pub use entities::{
     Asset, AssetGroup, AuthenticatedPrincipal, OAuthPendingState, Session, Share, ShareTarget, User,
 };
 pub use error::DomainError;
+pub use i18n::{Locale, LocaleMetadata, TextDirection};
 pub use policy::{AccessPolicy, ExpirationPolicy, ShareLifecycleState};
 pub use quota::{
     DEFAULT_MAX_GROUP_BYTES, DEFAULT_MAX_SINGLE_ASSET_BYTES, DEFAULT_USER_QUOTA_BYTES, QuotaConfig,

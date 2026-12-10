@@ -4,7 +4,7 @@ use chrono::{DateTime, Utc};
 use difundi_application::{GroupWithAssets, PublicShareInfo, SharedAssetSummary};
 use difundi_domain::{
     AccessPolicy, Asset, AssetGroup, AssetId, CapturedEmailRecord, Email, ExpirationPolicy,
-    GroupId, QuotaOverride, Sha256Hex, Share, ShareId, ShareTarget, User, UserId,
+    GroupId, Locale, QuotaOverride, Sha256Hex, Share, ShareId, ShareTarget, User, UserId,
 };
 use serde::{Deserialize, Serialize};
 
@@ -23,6 +23,11 @@ pub struct UserDto {
     pub display_name: String,
     pub avatar_url: Option<String>,
     pub is_admin: bool,
+    pub preferred_locale: Option<Locale>,
+    pub marketing_opt_in: bool,
+    pub terms_accepted_version: Option<u32>,
+    pub terms_accepted_at: Option<DateTime<Utc>>,
+    pub privacy_accepted_version: Option<u32>,
 }
 
 impl From<&User> for UserDto {
@@ -33,6 +38,11 @@ impl From<&User> for UserDto {
             display_name: u.display_name.clone(),
             avatar_url: u.avatar_url.clone(),
             is_admin: u.is_admin,
+            preferred_locale: u.preferred_locale,
+            marketing_opt_in: u.marketing_opt_in,
+            terms_accepted_version: u.terms_accepted_version,
+            terms_accepted_at: u.terms_accepted_at,
+            privacy_accepted_version: u.privacy_accepted_version,
         }
     }
 }

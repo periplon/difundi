@@ -1,10 +1,13 @@
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use difundi_domain::{
-    AccessPolicy, Asset, AssetGroup, AssetId, AuditPage, AuditQueryFilter,
-    AuditVerificationReport, AuthenticatedPrincipal, Email, ExpirationPolicy, GroupId,
-    QuotaOverride, SafeFilename, Session, SessionId, Sha256Hex, Share, ShareId,
-    ShareLifecycleState, ShareTarget, ShareToken, SignedAuditProofBundle, User, UserQuotaStatus,
+    AbuseReportCategory, AbuseReportId, AbuseReportStatus, AccessPolicy, Asset, AssetGroup,
+    AssetId, AuditPage, AuditQueryFilter, AuditVerificationReport, AuthenticatedPrincipal,
+    ComplianceJurisdiction, ConsentId, ConsentPreferences, CookieCatalogEntry, DataControllerInfo,
+    Email, ExpirationPolicy, GroupId, JurisdictionRules, LegalDocumentKind, Locale, LocaleMetadata,
+    PersonalDataExportArchive, QuotaOverride, SafeFilename, Session, SessionId, Sha256Hex, Share,
+    ShareId, ShareLifecycleState, ShareTarget, ShareToken, SignedAuditProofBundle, TextDirection,
+    User, UserId, UserQuotaStatus,
 };
 use serde::{Deserialize, Serialize};
 
@@ -308,4 +311,230 @@ pub trait UserQuotaUseCases: Send + Sync + 'static {
         &self,
         admin: &AuthenticatedPrincipal,
     ) -> AppResult<Vec<QuotaOverride>>;
+}
+
+// ============================================================================
+// Compliance, CMP, DSAR (Export / Rectification / Erasure) & Legal Use Cases
+// ============================================================================
+
+/// Public compliance configuration returned by `GET /api/compliance/config`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ComplianceConfigView {
+    pub jurisdiction: ComplianceJurisdiction,
+    pub resolved_locale: Locale,
+    pub resolved_dir: TextDirection,
+    pub supported_locales: Vec<LocaleMetadata>,
+    pub gpc_detected: bool,
+    pub gpc_honored: bool,
+    pub policy_version: u32,
+    pub terms_version: u32,
+    pub cookie_policy_version: u32,
+    pub controller: DataControllerInfo,
+    pub jurisdiction_rules: JurisdictionRules,
+    pub cookie_catalog: Vec<CookieCatalogEntry>,
+}
+
+/// Evaluated CMP consent state returned by `GET /api/compliance/consent`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ConsentStateView {
+    pub consent_id: Option<ConsentId>,
+    pub has_record: bool,
+    pub requires_consent_prompt: bool,
+    pub jurisdiction: ComplianceJurisdiction,
+    pub policy_version: Option<u32>,
+    pub current_policy_version: u32,
+    pub preferences: ConsentPreferences,
+    pub gpc_detected: bool,
+    pub gpc_honored: bool,
+    pub withdrawn: bool,
+    pub recorded_at: Option<DateTime<Utc>>,
+    pub withdrawn_at: Option<DateTime<Utc>>,
+}
+
+/// Command to record consent via `POST /api/compliance/consent`.
+#[derive(Debug, Clone)]
+pub struct RecordConsentCommand {
+    pub preferences: bool,
+    pub diagnostics: bool,
+    pub jurisdiction: ComplianceJurisdiction,
+    pub gpc_signal: bool,
+    pub client_ip: Option<String>,
+}
+
+/// Receipt returned after recording consent (`201 Created`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ConsentReceiptView {
+    pub consent_id: ConsentId,
+    pub jurisdiction: ComplianceJurisdiction,
+    pub policy_version: u32,
+    pub preferences: ConsentPreferences,
+    pub gpc_detected: bool,
+    pub gpc_honored: bool,
+    pub withdrawn: bool,
+    pub recorded_at: DateTime<Utc>,
+}
+
+/// Receipt returned after withdrawing consent (`200 OK`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WithdrawConsentView {
+    pub consent_id: ConsentId,
+    pub withdrawn: bool,
+    pub withdrawn_at: DateTime<Utc>,
+    pub preferences: ConsentPreferences,
+    pub gpc_honored: bool,
+}
+
+/// Command for GDPR Art. 16 profile rectification (`PATCH /api/privacy/profile`).
+#[derive(Debug, Clone, Default)]
+pub struct RectifyProfileCommand {
+    pub display_name: Option<String>,
+    pub preferred_locale: Option<Locale>,
+    pub marketing_opt_in: Option<bool>,
+    pub terms_accepted_version: Option<u32>,
+    pub jurisdiction: ComplianceJurisdiction,
+    pub client_ip: Option<String>,
+}
+
+/// Command for GDPR Art. 17 right-to-erasure (`POST /api/privacy/erasure`).
+#[derive(Debug, Clone)]
+pub struct ExecuteErasureCommand {
+    pub confirm_email: String,
+    pub reason: Option<String>,
+    pub client_ip: Option<String>,
+}
+
+/// Receipt emitted after atomic GDPR Art. 17 erasure preserving the ML-DSA-65 audit chain.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ErasureReceiptView {
+    pub erased: bool,
+    pub user_id: UserId,
+    pub erased_at: DateTime<Utc>,
+    pub erased_assets: u64,
+    pub erased_groups: u64,
+    pub erased_shares: u64,
+    pub erased_sessions: u64,
+    pub audit_sequence: u64,
+    pub confirmation_email_sent: bool,
+}
+
+/// Command to submit an EU DSA Art. 16 / DMCA abuse report.
+#[derive(Debug, Clone)]
+pub struct SubmitAbuseReportCommand {
+    pub target_url_or_token: String,
+    pub category: AbuseReportCategory,
+    pub description: String,
+    pub reporter_email: Option<String>,
+    pub client_ip: Option<String>,
+}
+
+/// Receipt emitted after persisting an encrypted abuse report (`201 Created`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AbuseReportReceiptView {
+    pub report_id: AbuseReportId,
+    pub received_at: DateTime<Utc>,
+    pub status: AbuseReportStatus,
+}
+
+/// Structured section inside a legal notice document.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LegalDocumentSection {
+    pub id: String,
+    pub heading: String,
+    pub paragraphs: Vec<String>,
+}
+
+/// Dynamic runtime infrastructure disclosures embedded into legal documents.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RuntimeDisclosures {
+    pub blob_storage_backend: String,
+    pub email_provider: String,
+    pub identity_provider: String,
+    pub encryption_at_rest: String,
+    pub audit_signatures: String,
+    pub database_engine: String,
+    pub third_party_trackers: String,
+}
+
+/// Structured legal notice returned by `GET /api/compliance/legal/{doc}`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LegalDocumentView {
+    pub doc: LegalDocumentKind,
+    pub locale: Locale,
+    pub dir: TextDirection,
+    pub version: u32,
+    pub effective_date: String,
+    pub jurisdiction: ComplianceJurisdiction,
+    pub title: String,
+    pub controller: DataControllerInfo,
+    pub runtime_disclosures: RuntimeDisclosures,
+    pub sections: Vec<LegalDocumentSection>,
+}
+
+/// 7. Inbound regulatory compliance, CMP, DSAR, and legal notice use cases.
+#[async_trait]
+pub trait ComplianceUseCases: Send + Sync + 'static {
+    async fn get_compliance_config(
+        &self,
+        jurisdiction: ComplianceJurisdiction,
+        locale: Locale,
+        gpc_detected: bool,
+    ) -> AppResult<ComplianceConfigView>;
+
+    async fn get_consent_state(
+        &self,
+        caller: Option<&AuthenticatedPrincipal>,
+        consent_id: Option<ConsentId>,
+        jurisdiction: ComplianceJurisdiction,
+        gpc_detected: bool,
+    ) -> AppResult<ConsentStateView>;
+
+    async fn record_consent(
+        &self,
+        caller: Option<&AuthenticatedPrincipal>,
+        cmd: RecordConsentCommand,
+        gpc_detected: bool,
+    ) -> AppResult<ConsentReceiptView>;
+
+    async fn withdraw_consent(
+        &self,
+        caller: Option<&AuthenticatedPrincipal>,
+        consent_id: Option<ConsentId>,
+        jurisdiction: ComplianceJurisdiction,
+        gpc_detected: bool,
+        client_ip: Option<&str>,
+    ) -> AppResult<WithdrawConsentView>;
+
+    async fn export_personal_data(
+        &self,
+        caller: &AuthenticatedPrincipal,
+        locale: Locale,
+        client_ip: Option<&str>,
+    ) -> AppResult<PersonalDataExportArchive>;
+
+    async fn rectify_profile(
+        &self,
+        caller: &AuthenticatedPrincipal,
+        cmd: RectifyProfileCommand,
+    ) -> AppResult<User>;
+
+    async fn execute_erasure(
+        &self,
+        caller: &AuthenticatedPrincipal,
+        cmd: ExecuteErasureCommand,
+        locale: Locale,
+    ) -> AppResult<ErasureReceiptView>;
+
+    async fn submit_abuse_report(
+        &self,
+        caller: Option<&AuthenticatedPrincipal>,
+        cmd: SubmitAbuseReportCommand,
+        locale: Locale,
+    ) -> AppResult<AbuseReportReceiptView>;
+
+    async fn get_legal_document(
+        &self,
+        doc: LegalDocumentKind,
+        locale: Locale,
+        jurisdiction: ComplianceJurisdiction,
+    ) -> AppResult<LegalDocumentView>;
 }

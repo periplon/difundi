@@ -12,6 +12,7 @@ import {
   startDifundiInstance,
   signInWithGoogle,
   pace,
+  dismissConsentBannerIfVisible,
   attachErrorMonitors,
 } from '../helpers/harness.mjs';
 
@@ -328,6 +329,7 @@ test.describe('03 · UX, Accessibility (WCAG 2.1 AA), Responsive & Visual Proofs
 
     // 1. Landing View
     await page.goto(instance.baseUrl, { waitUntil: 'networkidle' });
+    await dismissConsentBannerIfVisible(page);
     await expect(page.locator('#landing-h1')).toBeVisible();
     report.keyboard.landingFocus = await checkKeyboardFocusIndicator(page);
     await recordView(page, 'landing-1440', '01-landing.png');
@@ -423,6 +425,7 @@ test.describe('03 · UX, Accessibility (WCAG 2.1 AA), Responsive & Visual Proofs
     const portalPage = await portalCtx.newPage();
     const portalMon = attachErrorMonitors(portalPage);
     await portalPage.goto(publicShareUrl, { waitUntil: 'networkidle' });
+    await dismissConsentBannerIfVisible(portalPage);
     await expect(portalPage.locator('.portal-file-list')).toContainText('security-briefing.txt');
     await recordView(portalPage, 'recipient-portal-1440', '05-recipient-portal.png');
     report.errors.consoleErrors.push(...portalMon.consoleErrors);
@@ -455,6 +458,7 @@ test.describe('03 · UX, Accessibility (WCAG 2.1 AA), Responsive & Visual Proofs
 
     // Landing on mobile
     await mobilePage.goto(instance.baseUrl, { waitUntil: 'networkidle' });
+    await dismissConsentBannerIfVisible(mobilePage);
     await pace(mobilePage, 450);
     await recordView(mobilePage, 'landing-390', null);
 

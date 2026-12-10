@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" dir="ltr">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -10,7 +10,8 @@
   <link rel="stylesheet" href="/css/styles.css">
 </head>
 <body>
-  <a href="#main-content" class="skip-link">Skip to main content</a>
+  <a href="#main-content" class="skip-link" data-i18n-skip="main">Skip to main content</a>
+  <a href="#site-footer" class="skip-link skip-link-secondary" data-i18n-skip="footer">Skip to legal &amp; accessibility footer</a>
 
   <div id="app" class="app-shell">
     <main id="main-content" tabindex="-1" class="boot-shell" aria-busy="true">
@@ -21,6 +22,8 @@
     </main>
   </div>
 
+  <div id="consent-banner-root" class="consent-banner-root" hidden></div>
+  <div id="a11y-drawer-root" class="a11y-drawer-root" hidden></div>
   <div id="modal-root" class="modal-root" hidden></div>
   <div id="toast-region" class="toast-region" aria-live="polite" aria-atomic="true"></div>
   <div id="sr-announcer" class="sr-only" aria-live="polite" aria-atomic="true"></div>

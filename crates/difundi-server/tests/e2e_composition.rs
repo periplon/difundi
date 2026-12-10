@@ -354,3 +354,296 @@ async fn full_composition_root_real_pq_crypto_and_zero_plaintext_on_disk() {
 
     oauth_server.abort();
 }
+
+#[tokio::test]
+async fn compliance_dsar_erasure_pq_encrypted_files_and_valid_audit_chain() {
+    use std::sync::Arc;
+    use difundi_application::AuditLogPort;
+    use difundi_application::audit_helpers::verify_personal_data_export;
+    use difundi_auth::{RandomIdGenerator, SystemClock};
+    use difundi_crypto::PqCryptoAdapter;
+    use difundi_domain::PersonalDataExportArchive;
+    use difundi_storage::EncryptedFileAuditLog;
+
+    let oauth_app = Router::new()
+        .route(
+            "/token",
+            post(|Form(_params): Form<HashMap<String, String>>| async move {
+                (
+                    StatusCode::OK,
+                    Json(json!({ "access_token": "dsar-token" })),
+                )
+            }),
+        )
+        .route(
+            "/userinfo",
+            get(|| async {
+                Json(json!({
+                    "sub": "google-sub-dsar-1",
+                    "email": "gdpr-subject@privacy-corp.example",
+                    "email_verified": true,
+                    "name": "Privacy Subject"
+                }))
+            }),
+        );
+    let oauth_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let oauth_addr = oauth_listener.local_addr().unwrap();
+    let oauth_server = tokio::spawn(async move {
+        axum::serve(oauth_listener, oauth_app).await.unwrap();
+    });
+
+    let tmp = TempDir::new("compliance-dsar");
+    let mut cfg = DifundiConfig::default();
+    cfg.storage.data_dir = tmp.0.clone();
+    cfg.storage.blob_backend = "local_fs".into();
+    cfg.email.provider = "file_capture".into();
+    cfg.server.enable_dev_email_api = true;
+    cfg.server.frontend_dir = PathBuf::from("../../frontend");
+    cfg.auth.google.client_id = "dsar-cid".into();
+    cfg.auth.google.client_secret = "dsar-csec".into();
+    cfg.auth.google.auth_url = format!("http://{oauth_addr}/auth");
+    cfg.auth.google.token_url = format!("http://{oauth_addr}/token");
+    cfg.auth.google.userinfo_url = format!("http://{oauth_addr}/userinfo");
+
+    let composed = compose_application(cfg).await.unwrap();
+    let app = composed.router;
+
+    // 1. Login user
+    let login_resp = app
+        .clone()
+        .oneshot(Request::get("/auth/google").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    let loc = login_resp
+        .headers()
+        .get(header::LOCATION)
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .to_owned();
+    let state_param = loc.split("state=").nth(1).unwrap().split('&').next().unwrap();
+    let cb_resp = app
+        .clone()
+        .oneshot(
+            Request::get(format!("/auth/callback?code=c1&state={state_param}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let session_cookie = cb_resp
+        .headers()
+        .get(header::SET_COOKIE)
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .split(';')
+        .next()
+        .unwrap()
+        .to_owned();
+
+    let me_resp = app
+        .clone()
+        .oneshot(
+            Request::get("/api/me")
+                .header(header::COOKIE, &session_cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let csrf_token = body_json(me_resp).await["csrf_token"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    // 2. Record consent (with Sec-GPC: 1 forcing opt-out)
+    let consent_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/compliance/consent")
+                .header(header::COOKIE, &session_cookie)
+                .header("x-difundi-csrf", "1")
+                .header("x-csrf-token", &csrf_token)
+                .header("sec-gpc", "1")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(r#"{"preferences":true,"diagnostics":true}"#))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(consent_resp.status(), StatusCode::CREATED);
+    let consent_json = body_json(consent_resp).await;
+    assert_eq!(consent_json["preferences"]["preferences"], false);
+    assert_eq!(consent_json["gpc_honored"], true);
+
+    // 3. Submit EU DSA abuse report
+    let abuse_secret = "CONFIDENTIAL_ABUSE_DESCRIPTION_TOKEN_777";
+    let abuse_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/compliance/abuse-reports")
+                .header("x-difundi-csrf", "1")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({
+                        "target_url_or_token": "https://difundi.local/s/bad-link",
+                        "category": "illegal_content",
+                        "description": abuse_secret,
+                        "reporter_email": "dsa-reporter@watchdog.example"
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(abuse_resp.status(), StatusCode::CREATED);
+
+    // 4. Rectify profile to Arabic (ar)
+    let rect_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::PATCH)
+                .uri("/api/privacy/profile")
+                .header(header::COOKIE, &session_cookie)
+                .header("x-difundi-csrf", "1")
+                .header("x-csrf-token", &csrf_token)
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    r#"{"display_name":"Rectified Name","preferred_locale":"ar","terms_accepted_version":1}"#,
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(rect_resp.status(), StatusCode::OK);
+    let rect_set_cookie = rect_resp
+        .headers()
+        .get(header::SET_COOKIE)
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .to_owned();
+    assert!(rect_set_cookie.contains("difundi_locale=ar"));
+
+    // 5. Upload an asset & export ML-DSA-65 signed personal data archive
+    let boundary = "----dsar-up";
+    let mp = format!(
+        "--{boundary}\r\n\
+         Content-Disposition: form-data; name=\"file\"; filename=\"dsar-file.txt\"\r\n\
+         Content-Type: text/plain\r\n\r\n\
+         dsar-personal-bytes\r\n\
+         --{boundary}--\r\n"
+    );
+    let up = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/assets")
+                .header(header::COOKIE, &session_cookie)
+                .header("x-difundi-csrf", "1")
+                .header("x-csrf-token", &csrf_token)
+                .header(
+                    header::CONTENT_TYPE,
+                    format!("multipart/form-data; boundary={boundary}"),
+                )
+                .body(Body::from(mp))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(up.status(), StatusCode::CREATED);
+
+    let export_resp = app
+        .clone()
+        .oneshot(
+            Request::get("/api/privacy/export")
+                .header(header::COOKIE, &session_cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(export_resp.status(), StatusCode::OK);
+    assert!(export_resp.headers().contains_key("x-content-sha256"));
+    let export_bytes = axum::body::to_bytes(export_resp.into_body(), 4 * 1024 * 1024)
+        .await
+        .unwrap();
+    let archive: PersonalDataExportArchive = serde_json::from_slice(&export_bytes).unwrap();
+    assert_eq!(archive.assets.len(), 1);
+    assert_eq!(archive.consents.len(), 1);
+
+    // Verify ML-DSA-65 signature on the personal data export offline with real PqCryptoAdapter
+    let pq = Arc::new(PqCryptoAdapter::load_or_generate(&tmp.0.join("keys/master.key.json")).unwrap());
+    assert!(verify_personal_data_export(pq.as_ref(), &archive).unwrap());
+
+    // 6. Execute GDPR Art. 17 erasure
+    let erase_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/privacy/erasure")
+                .header(header::COOKIE, &session_cookie)
+                .header("x-difundi-csrf", "1")
+                .header("x-csrf-token", &csrf_token)
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    r#"{"confirm_email":"gdpr-subject@privacy-corp.example","reason":"GDPR test"}"#,
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(erase_resp.status(), StatusCode::OK);
+    let erase_cookie = erase_resp
+        .headers()
+        .get(header::SET_COOKIE)
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .to_owned();
+    assert!(erase_cookie.contains("Max-Age=0"));
+    let erase_json = body_json(erase_resp).await;
+    assert_eq!(erase_json["erased"], true);
+    assert_eq!(erase_json["erased_assets"], 1);
+    assert_eq!(erase_json["erased_sessions"], 1);
+
+    // 7. Verify consents/*.consent.enc and abuse_reports/*.report.enc are DFND PQ-encrypted with zero plaintext leaks!
+    let mut consent_files = Vec::new();
+    collect_files_recursive(&tmp.0.join("consents"), &mut consent_files);
+    assert_eq!(consent_files.len(), 1);
+    let raw_consent = fs::read(&consent_files[0]).unwrap();
+    assert!(raw_consent.starts_with(b"DFND"));
+    assert!(!String::from_utf8_lossy(&raw_consent).contains("gdpr-subject"));
+
+    let mut report_files = Vec::new();
+    collect_files_recursive(&tmp.0.join("abuse_reports"), &mut report_files);
+    assert_eq!(report_files.len(), 1);
+    let raw_report = fs::read(&report_files[0]).unwrap();
+    assert!(raw_report.starts_with(b"DFND"));
+    let report_lossy = String::from_utf8_lossy(&raw_report);
+    assert!(!report_lossy.contains(abuse_secret));
+    assert!(!report_lossy.contains("dsa-reporter@watchdog.example"));
+
+    // 8. Verify real ML-DSA-65 audit chain remains 100% VALID after erasure!
+    let audit_log = EncryptedFileAuditLog::new(
+        &tmp.0,
+        pq.clone(),
+        Arc::new(SystemClock),
+        Arc::new(RandomIdGenerator::new(pq)),
+    )
+    .unwrap();
+    let chain_report = audit_log.verify_chain().await.unwrap();
+    assert!(chain_report.valid, "audit chain errors: {:?}", chain_report.errors);
+    assert!(chain_report.entries_verified >= 6);
+
+    oauth_server.abort();
+}

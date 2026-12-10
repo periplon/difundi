@@ -1,6 +1,7 @@
 pub mod assets;
 pub mod audit;
 pub mod auth;
+pub mod compliance;
 pub mod dev;
 pub mod portal;
 pub mod quotas;

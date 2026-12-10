@@ -1,10 +1,15 @@
 /**
  * Recipient Share Portal (/s/{share_token}).
  * Handles every lifecycle, authentication, access-policy, passphrase,
- * and download state cleanly with zero inline scripts and strict CSP compliance.
+ * and download state cleanly with zero inline scripts, strict CSP compliance,
+ * full 6-locale i18n (including Arabic RTL), WCAG 2.2 AA/AAA controls,
+ * and persistent Multi-Country Legal & DSA Abuse Reporting footer.
  */
 
 import * as api from './api.js';
+import { t, onLocaleChange, renderLanguageSwitcher } from './i18n/index.js';
+import { renderA11yTrigger } from './a11y.js';
+import { onComplianceChange, renderComplianceFooter } from './compliance.js';
 import {
   el,
   clear,
@@ -14,6 +19,7 @@ import {
   formatBytes,
   formatDateTime,
   formatCountdown,
+  formatNumber,
   truncateHash,
   normalizeLifecycle,
   describeAccessPolicy,
@@ -34,6 +40,7 @@ export async function renderSharePortal(root, token) {
   let loadError = null;
   let inlineError = null;
   let downloadingId = null; // asset_id or '__zip__'
+  let loadingInitial = true;
 
   const returnToPath = window.location.pathname;
   const googleSignInHref = `/auth/google?return_to=${encodeURIComponent(returnToPath)}`;
@@ -41,6 +48,7 @@ export async function renderSharePortal(root, token) {
   async function loadAll() {
     loadError = null;
     inlineError = null;
+    loadingInitial = true;
     renderLoading();
 
     const [meRes, healthRes] = await Promise.allSettled([
@@ -54,6 +62,7 @@ export async function renderSharePortal(root, token) {
       healthData = healthRes.value;
     }
 
+    loadingInitial = false;
     await refreshShareInfo();
   }
 
@@ -69,15 +78,19 @@ export async function renderSharePortal(root, token) {
   }
 
   function renderHeader() {
-    const pqLabel = healthData?.pq_kem ? `${healthData.pq_kem} Encrypted` : 'ML-KEM-1024 + AES-256-GCM';
+    const pqLabel = healthData?.pq_kem
+      ? t('portal.pqBadge', { kem: healthData.pq_kem })
+      : t('portal.pqBadgeFallback');
 
     const rightItems = [
       el(
         'span',
-        { className: 'badge badge-pq', title: 'End-to-end post-quantum encrypted at rest' },
+        { className: 'badge badge-pq topbar-pq-pill bidi-ltr', title: t('portal.pqBadgeTitle') },
         icon('shieldCheck', { size: 14 }),
         el('span', null, pqLabel),
       ),
+      renderLanguageSwitcher({ id: 'portal-lang-select' }),
+      renderA11yTrigger({ id: 'portal-a11y-btn', compact: true }),
     ];
 
     if (meData.authenticated && meData.user) {
@@ -86,7 +99,7 @@ export async function renderSharePortal(root, token) {
           'a',
           { href: '/', className: 'btn btn-ghost btn-sm' },
           icon('folder', { size: 16 }),
-          el('span', null, 'My Vault'),
+          el('span', null, t('common.myVault')),
         ),
       );
       rightItems.push(
@@ -94,26 +107,26 @@ export async function renderSharePortal(root, token) {
           'span',
           { className: 'portal-user-pill', title: meData.user.email },
           icon('user', { size: 15 }),
-          el('span', { className: 'truncate' }, meData.user.email),
+          el('span', { className: 'truncate bidi-ltr' }, meData.user.email),
         ),
       );
     }
 
     return el(
       'header',
-      { className: 'topbar portal-topbar' },
+      { className: 'topbar portal-topbar', role: 'banner' },
       el(
         'div',
         { className: 'topbar-inner portal-topbar-inner' },
         el(
           'a',
-          { href: '/', className: 'brand-link', 'aria-label': 'Difundi Home' },
+          { href: '/', className: 'brand-link', 'aria-label': t('common.homeAria') },
           brandEmblem(28),
           el(
             'span',
             { className: 'brand-text' },
-            el('span', { className: 'brand-name' }, 'Difundi'),
-            el('span', { className: 'brand-tag' }, 'Secure Share Portal'),
+            el('span', { className: 'brand-name' }, t('common.brandName')),
+            el('span', { className: 'brand-tag' }, t('portal.brandTag')),
           ),
         ),
         el('div', { className: 'topbar-actions' }, rightItems),
@@ -122,26 +135,11 @@ export async function renderSharePortal(root, token) {
   }
 
   function renderFooter() {
-    return el(
-      'footer',
-      { className: 'portal-footer' },
-      el(
-        'div',
-        { className: 'portal-footer-inner' },
-        el(
-          'span',
-          { className: 'footer-item' },
-          icon('lock', { size: 14 }),
-          'Hybrid PQ Envelope: ML-KEM-1024 + X25519 + AES-256-GCM',
-        ),
-        el(
-          'span',
-          { className: 'footer-item' },
-          icon('shieldCheck', { size: 14 }),
-          'SHA-256 Verified · ML-DSA-65 Tamper-Evident Audit',
-        ),
-      ),
-    );
+    return renderComplianceFooter({
+      health: healthData,
+      variant: 'portal',
+      abusePrefillUrl: window.location.href,
+    });
   }
 
   function renderLoading() {
@@ -155,8 +153,8 @@ export async function renderSharePortal(root, token) {
           'section',
           { className: 'card portal-card portal-status-card' },
           el('div', { className: 'spinner', 'aria-hidden': 'true' }),
-          el('h1', { className: 'portal-heading' }, 'Verifying share link…'),
-          el('p', { className: 'text-muted' }, 'Checking access policy, expiration rules, and cryptographic integrity.'),
+          el('h1', { className: 'portal-heading' }, t('portal.verifyingTitle')),
+          el('p', { className: 'text-muted' }, t('portal.verifyingSub')),
         ),
       ),
     );
@@ -190,11 +188,11 @@ export async function renderSharePortal(root, token) {
       return renderTerminalCard({
         iconName: 'alert',
         tone: 'neutral',
-        badgeText: '404 · Not Found',
-        heading: 'Share link not found',
-        description: 'This link is invalid or the shared asset was permanently removed. Double-check the URL with the sender.',
+        badgeText: t('portal.notFoundBadge'),
+        heading: t('portal.notFoundTitle'),
+        description: t('portal.notFoundDesc'),
         actions: [
-          el('a', { href: '/', className: 'btn btn-secondary' }, 'Go to Difundi Home'),
+          el('a', { href: '/', className: 'btn btn-secondary' }, t('common.goHome')),
         ],
       });
     }
@@ -203,9 +201,9 @@ export async function renderSharePortal(root, token) {
       return renderTerminalCard({
         iconName: 'ban',
         tone: 'danger',
-        badgeText: 'Revoked',
-        heading: 'This share has been revoked',
-        description: err.message || 'The owner revoked access to this link. Downloads are permanently disabled.',
+        badgeText: t('lifecycle.revoked'),
+        heading: t('portal.revokedTitle'),
+        description: err.message || t('portal.revokedDesc'),
       });
     }
 
@@ -213,9 +211,9 @@ export async function renderSharePortal(root, token) {
       return renderTerminalCard({
         iconName: 'flame',
         tone: 'neutral',
-        badgeText: 'Download Limit Reached',
-        heading: 'This share has been exhausted',
-        description: err.message || 'The maximum number of downloads allowed for this share has been reached.',
+        badgeText: t('portal.exhaustedBadge'),
+        heading: t('portal.exhaustedTitle'),
+        description: err.message || t('portal.exhaustedDesc'),
       });
     }
 
@@ -223,9 +221,9 @@ export async function renderSharePortal(root, token) {
       return renderTerminalCard({
         iconName: 'clock',
         tone: 'danger',
-        badgeText: 'Expired',
-        heading: 'This share has expired',
-        description: err.message || 'The time or inactivity window for this share has elapsed.',
+        badgeText: t('lifecycle.expired'),
+        heading: t('portal.expiredTitle'),
+        description: err.message || t('portal.expiredDesc'),
       });
     }
 
@@ -245,15 +243,15 @@ export async function renderSharePortal(root, token) {
     return renderTerminalCard({
       iconName: 'alertTriangle',
       tone: 'danger',
-      badgeText: code || 'Unavailable',
-      heading: 'Unable to load share',
-      description: err?.message || 'An unexpected error occurred while inspecting this share.',
+      badgeText: code || t('portal.unavailableBadge'),
+      heading: t('portal.unavailableTitle'),
+      description: err?.message || t('portal.unavailableDesc'),
       actions: [
         el(
           'button',
           { type: 'button', className: 'btn btn-primary', onClick: () => refreshShareInfo() },
           icon('refresh', { size: 16 }),
-          'Try Again',
+          t('common.tryAgain'),
         ),
       ],
     });
@@ -261,14 +259,14 @@ export async function renderSharePortal(root, token) {
 
   function renderScheduledCard(info) {
     const availIso = info.available_from || info.lifecycle_state?.scheduled?.available_from || null;
-    const countdownValue = el('span', { className: 'mono tabular countdown-big' }, 'Calculating…');
+    const countdownValue = el('span', { className: 'mono tabular countdown-big bidi-ltr' }, t('portal.scheduledCalculating'));
 
     if (availIso) {
       const updateTick = (nowMs) => {
         const res = formatCountdown(availIso, nowMs);
         if (!res) return;
         if (res.expired) {
-          countdownValue.textContent = 'Available now — unlocking…';
+          countdownValue.textContent = t('portal.scheduledAvailableNow');
           refreshShareInfo();
         } else {
           countdownValue.textContent = res.text;
@@ -277,22 +275,22 @@ export async function renderSharePortal(root, token) {
       updateTick(Date.now());
       registerCountdown(updateTick);
     } else {
-      countdownValue.textContent = 'Pending scheduled start';
+      countdownValue.textContent = t('portal.scheduledPending');
     }
 
     return el(
       'section',
       { className: 'card portal-card portal-status-card', 'aria-labelledby': 'portal-state-title' },
       el('div', { className: 'status-hero-icon tone-warning' }, icon('clock', { size: 28 })),
-      el('span', { className: 'badge badge-warning' }, icon('clock', { size: 14 }), 'Scheduled Share'),
-      el('h1', { id: 'portal-state-title', className: 'portal-heading' }, info.title || 'This share is not yet available'),
-      el('p', { className: 'portal-description' }, 'The sender scheduled this share to unlock at a specific time. This page will unlock automatically once the window opens.'),
+      el('span', { className: 'badge badge-warning' }, icon('clock', { size: 14 }), t('portal.scheduledBadge')),
+      el('h1', { id: 'portal-state-title', className: 'portal-heading' }, info.title || t('portal.scheduledTitle')),
+      el('p', { className: 'portal-description' }, t('portal.scheduledDesc')),
       el(
         'div',
         { className: 'portal-countdown-panel' },
-        el('div', { className: 'portal-countdown-label' }, 'Opens in'),
+        el('div', { className: 'portal-countdown-label' }, t('portal.scheduledOpensIn')),
         countdownValue,
-        availIso ? el('div', { className: 'portal-countdown-sub mono' }, `Available from ${formatDateTime(availIso)}`) : null,
+        availIso ? el('div', { className: 'portal-countdown-sub mono' }, t('portal.scheduledAvailableFrom', { time: formatDateTime(availIso) })) : null,
       ),
       el(
         'div',
@@ -301,7 +299,7 @@ export async function renderSharePortal(root, token) {
           'button',
           { type: 'button', className: 'btn btn-secondary', onClick: () => refreshShareInfo() },
           icon('refresh', { size: 16 }),
-          'Check Now',
+          t('common.checkNow'),
         ),
       ),
     );
@@ -311,17 +309,17 @@ export async function renderSharePortal(root, token) {
     const policy = describeAccessPolicy(info.access_policy || info.access_policy_type, info.access_policy_type);
     const reasonText =
       policy.type === 'specific_emails'
-        ? 'The sender restricted this share to specific authorized email addresses. Sign in with Google so Difundi can verify your identity.'
+        ? t('portal.authReasonEmails')
         : policy.type === 'allowed_domains'
-          ? 'The sender restricted this share to approved organization email domains. Sign in with Google to verify your domain.'
-          : 'The sender requires recipients to sign in with Google before viewing or downloading this share.';
+          ? t('portal.authReasonDomains')
+          : t('portal.authReasonAny');
 
     return el(
       'section',
       { className: 'card portal-card portal-status-card', 'aria-labelledby': 'portal-state-title' },
       el('div', { className: 'status-hero-icon tone-primary' }, icon('lock', { size: 28 })),
       el('span', { className: 'badge badge-pq' }, icon(policy.icon, { size: 14 }), policy.label),
-      el('h1', { id: 'portal-state-title', className: 'portal-heading' }, info.title || 'Sign in to access this share'),
+      el('h1', { id: 'portal-state-title', className: 'portal-heading' }, info.title || t('portal.authTitle')),
       el('p', { className: 'portal-description' }, reasonText),
       el(
         'div',
@@ -330,31 +328,27 @@ export async function renderSharePortal(root, token) {
           'a',
           { href: googleSignInHref, className: 'btn btn-google btn-lg' },
           googleMarkIcon(20),
-          el('span', null, 'Sign in with Google to verify access'),
+          el('span', null, t('portal.authGoogleBtn')),
         ),
       ),
-      el(
-        'p',
-        { className: 'caption-note' },
-        'You will be returned directly to this share link after Google verifies your email.',
-      ),
+      el('p', { className: 'caption-note' }, t('portal.authReturnNote')),
     );
   }
 
   function renderAccessDeniedCard(info) {
-    const signedInEmail = meData?.user?.email || 'your current account';
+    const signedInEmail = meData?.user?.email || t('portal.deniedCurrentAccount');
     const policy = describeAccessPolicy(info.access_policy || info.access_policy_type, info.access_policy_type);
 
     return el(
       'section',
       { className: 'card portal-card portal-status-card', 'aria-labelledby': 'portal-state-title' },
       el('div', { className: 'status-hero-icon tone-danger' }, icon('shieldAlert', { size: 28 })),
-      el('span', { className: 'badge badge-danger' }, icon('ban', { size: 14 }), 'Access Restricted'),
-      el('h1', { id: 'portal-state-title', className: 'portal-heading' }, 'Your account is not authorized'),
+      el('span', { className: 'badge badge-danger' }, icon('ban', { size: 14 }), t('portal.deniedBadge')),
+      el('h1', { id: 'portal-state-title', className: 'portal-heading' }, t('portal.deniedTitle')),
       el(
         'p',
         { className: 'portal-description' },
-        `Signed in as ${signedInEmail}. This share's access policy (${policy.label}) does not grant access to this email address.`,
+        t('portal.deniedDesc', { email: signedInEmail, policy: policy.label }),
       ),
       el(
         'div',
@@ -374,9 +368,9 @@ export async function renderSharePortal(root, token) {
             },
           },
           icon('logout', { size: 16 }),
-          'Switch Google Account',
+          t('portal.switchGoogleAccount'),
         ),
-        el('a', { href: '/', className: 'btn btn-secondary' }, 'Go to My Vault'),
+        el('a', { href: '/', className: 'btn btn-secondary' }, t('common.goToMyVault')),
       ),
     );
   }
@@ -390,7 +384,7 @@ export async function renderSharePortal(root, token) {
       id: 'portal-passphrase-input',
       type: 'password',
       className: 'input mono',
-      placeholder: 'Enter share passphrase',
+      placeholder: t('portal.passphrasePlaceholder'),
       autocomplete: 'off',
       required: true,
     });
@@ -400,11 +394,11 @@ export async function renderSharePortal(root, token) {
       {
         type: 'button',
         className: 'icon-btn input-adornment-btn',
-        'aria-label': 'Show passphrase',
+        'aria-label': t('shareModal.showPassphrase'),
         onClick: () => {
           showPass = !showPass;
           passInput.type = showPass ? 'text' : 'password';
-          toggleBtn.setAttribute('aria-label', showPass ? 'Hide passphrase' : 'Show passphrase');
+          toggleBtn.setAttribute('aria-label', showPass ? t('shareModal.hidePassphrase') : t('shareModal.showPassphrase'));
           clear(toggleBtn);
           toggleBtn.appendChild(icon(showPass ? 'eyeOff' : 'eye', { size: 18 }));
         },
@@ -416,7 +410,7 @@ export async function renderSharePortal(root, token) {
       'button',
       { type: 'submit', className: 'btn btn-primary btn-lg btn-block' },
       icon('unlock', { size: 18 }),
-      el('span', null, 'Unlock Share'),
+      el('span', null, t('portal.passphraseUnlockBtn')),
     );
 
     const form = el(
@@ -428,7 +422,7 @@ export async function renderSharePortal(root, token) {
           if (submitting) return;
           const candidate = passInput.value;
           if (!candidate) {
-            errorEl.textContent = 'Please enter the share passphrase.';
+            errorEl.textContent = t('portal.passphraseEnterPrompt');
             errorEl.hidden = false;
             passInput.focus();
             return;
@@ -443,14 +437,14 @@ export async function renderSharePortal(root, token) {
             inMemoryPassphrase = candidate;
             inlineError = null;
             shareInfo = unlocked;
-            showToast('Share unlocked', 'success');
+            showToast(t('portal.passphraseUnlockedToast'), 'success');
             render();
           } catch (err) {
             submitting = false;
             submitBtn.disabled = false;
-            let msg = err.message || 'Incorrect passphrase.';
+            let msg = err.message || t('portal.passphraseIncorrect');
             if (err.code === 'RATE_LIMITED' && err.retryAfter) {
-              msg = `Too many failed passphrase attempts. Please wait ${err.retryAfter}s before trying again.`;
+              msg = t('portal.passphraseRateLimited', { seconds: err.retryAfter });
             }
             errorEl.textContent = msg;
             errorEl.hidden = false;
@@ -462,9 +456,9 @@ export async function renderSharePortal(root, token) {
       el(
         'div',
         { className: 'field' },
-        el('label', { for: 'portal-passphrase-input', className: 'field-label' }, 'Share Passphrase'),
+        el('label', { for: 'portal-passphrase-input', className: 'field-label' }, t('portal.passphraseLabel')),
         el('div', { className: 'input-group' }, passInput, toggleBtn),
-        el('p', { className: 'field-hint' }, 'Verified in constant time against Argon2id hash. Never transmitted in URLs.'),
+        el('p', { className: 'field-hint' }, t('portal.passphraseHint')),
       ),
       errorEl,
       submitBtn,
@@ -474,9 +468,9 @@ export async function renderSharePortal(root, token) {
       'section',
       { className: 'card portal-card portal-status-card', 'aria-labelledby': 'portal-state-title' },
       el('div', { className: 'status-hero-icon tone-pq' }, icon('key', { size: 28 })),
-      el('span', { className: 'badge badge-pq' }, icon('lock', { size: 14 }), 'Passphrase Protected'),
-      el('h1', { id: 'portal-state-title', className: 'portal-heading' }, info.title || 'Passphrase required'),
-      el('p', { className: 'portal-description' }, 'Enter the passphrase provided by the sender to view file details and download.'),
+      el('span', { className: 'badge badge-pq' }, icon('lock', { size: 14 }), t('qr.passphraseProtected')),
+      el('h1', { id: 'portal-state-title', className: 'portal-heading' }, info.title || t('portal.passphraseTitle')),
+      el('p', { className: 'portal-description' }, t('portal.passphraseDesc')),
       form,
     );
   }
@@ -488,12 +482,12 @@ export async function renderSharePortal(root, token) {
     const policy = describeAccessPolicy(info.access_policy || info.access_policy_type, info.access_policy_type);
 
     const metaPills = [
-      el('span', { className: 'badge badge-success' }, icon('checkCircle', { size: 14 }), 'Active'),
+      el('span', { className: 'badge badge-success' }, icon('checkCircle', { size: 14 }), t('lifecycle.active')),
       el('span', { className: 'badge badge-neutral' }, icon(policy.icon, { size: 14 }), policy.label),
     ];
 
     if (info.requires_passphrase) {
-      metaPills.push(el('span', { className: 'badge badge-pq' }, icon('unlock', { size: 14 }), 'Passphrase Verified'));
+      metaPills.push(el('span', { className: 'badge badge-pq' }, icon('unlock', { size: 14 }), t('portal.passphraseVerified')));
     }
 
     if (info.remaining_downloads !== null && info.remaining_downloads !== undefined) {
@@ -504,33 +498,33 @@ export async function renderSharePortal(root, token) {
           'span',
           { className: `badge ${isBurn ? 'badge-warning' : 'badge-neutral'} mono tabular` },
           icon(isBurn ? 'flame' : 'download', { size: 14 }),
-          isBurn ? 'Final download (Burn After Read)' : `${rem} downloads remaining`,
+          isBurn ? t('portal.finalDownload') : t('portal.downloadsRemaining', { count: formatNumber(rem) }),
         ),
       );
     }
 
-    let expiryCountdownNode = null;
     if (info.expires_at) {
       const cdSpan = el('span', { className: 'mono tabular' }, '…');
       const updateTick = (nowMs) => {
         const res = formatCountdown(info.expires_at, nowMs);
         if (!res) return;
         if (res.expired) {
-          cdSpan.textContent = 'Expired';
+          cdSpan.textContent = t('lifecycle.expired');
           refreshShareInfo();
         } else {
-          cdSpan.textContent = `Expires in ${res.text}`;
+          cdSpan.textContent = t('shares.expiresIn', { time: res.text });
         }
       };
       updateTick(Date.now());
       registerCountdown(updateTick);
-      expiryCountdownNode = el(
-        'span',
-        { className: 'badge badge-warning', title: `Expires at ${formatDateTime(info.expires_at)}` },
-        icon('clock', { size: 14 }),
-        cdSpan,
+      metaPills.push(
+        el(
+          'span',
+          { className: 'badge badge-warning', title: t('portal.expiresAtTitle', { time: formatDateTime(info.expires_at) }) },
+          icon('clock', { size: 14 }),
+          cdSpan,
+        ),
       );
-      metaPills.push(expiryCountdownNode);
     }
 
     const alertBanner = inlineError
@@ -552,9 +546,9 @@ export async function renderSharePortal(root, token) {
           passphrase: inMemoryPassphrase,
           filename: asset.filename,
         });
-        showToast(`Downloaded ${res.filename} (SHA-256 verified)`, 'success');
+        showToast(t('portal.downloadedVerifiedToast', { filename: res.filename }), 'success');
       } catch (err) {
-        inlineError = err.message || 'Download failed.';
+        inlineError = err.message || t('assets.downloadFailed');
         showToast(inlineError, 'danger');
       } finally {
         downloadingId = null;
@@ -573,9 +567,9 @@ export async function renderSharePortal(root, token) {
           passphrase: inMemoryPassphrase,
           filename: safeName,
         });
-        showToast(`Downloaded ${res.filename}`, 'success');
+        showToast(t('portal.downloadedZipToast', { filename: res.filename }), 'success');
       } catch (err) {
-        inlineError = err.message || 'ZIP download failed.';
+        inlineError = err.message || t('portal.zipDownloadFailed');
         showToast(inlineError, 'danger');
       } finally {
         downloadingId = null;
@@ -593,7 +587,13 @@ export async function renderSharePortal(root, token) {
             onClick: handleZipDownload,
           },
           icon('archive', { size: 18 }),
-          el('span', null, downloadingId === '__zip__' ? 'Decrypting & Packaging ZIP…' : `Download All as ZIP (${assets.length} files · ${formatBytes(totalSize)})`),
+          el(
+            'span',
+            null,
+            downloadingId === '__zip__'
+              ? t('portal.packagingZip')
+              : t('portal.downloadAllZip', { count: formatNumber(assets.length), size: formatBytes(totalSize) }),
+          ),
         )
       : null;
 
@@ -611,13 +611,13 @@ export async function renderSharePortal(root, token) {
           el(
             'div',
             { className: 'portal-file-info' },
-            el('div', { className: 'portal-file-name' }, asset.filename || 'Unnamed asset'),
+            el('div', { className: 'portal-file-name bidi-ltr' }, asset.filename || t('portal.unnamedAsset')),
             el(
               'div',
               { className: 'portal-file-meta' },
-              el('span', { className: 'mono tabular' }, formatBytes(asset.size_bytes)),
+              el('span', { className: 'mono tabular bidi-ltr' }, formatBytes(asset.size_bytes)),
               el('span', { className: 'meta-sep', 'aria-hidden': 'true' }, '·'),
-              el('span', { className: 'mime-tag' }, asset.content_type || 'application/octet-stream'),
+              el('span', { className: 'mime-tag bidi-ltr' }, asset.content_type || 'application/octet-stream'),
               asset.sha256
                 ? [
                     el('span', { className: 'meta-sep', 'aria-hidden': 'true' }, '·'),
@@ -625,9 +625,9 @@ export async function renderSharePortal(root, token) {
                       'button',
                       {
                         type: 'button',
-                        className: 'hash-copy-chip mono',
-                        title: `SHA-256: ${asset.sha256} (click to copy)`,
-                        onClick: () => copyToClipboard(asset.sha256, 'SHA-256 checksum copied'),
+                        className: 'hash-copy-chip mono bidi-ltr',
+                        title: t('portal.shaChipTitle', { hash: asset.sha256 }),
+                        onClick: () => copyToClipboard(asset.sha256, t('assets.shaCopied')),
                       },
                       el('span', null, `SHA-256 ${hashPrefix}`),
                       icon('copy', { size: 13 }),
@@ -649,7 +649,7 @@ export async function renderSharePortal(root, token) {
               onClick: () => handleAssetDownload(asset),
             },
             icon('download', { size: 16 }),
-            el('span', null, isBusy ? 'Decrypting…' : 'Download'),
+            el('span', null, isBusy ? t('portal.decryptingBtn') : t('portal.downloadBtn')),
           ),
         ),
       );
@@ -664,11 +664,11 @@ export async function renderSharePortal(root, token) {
         el(
           'div',
           { className: 'portal-title-block' },
-          el('div', { className: 'portal-eyebrow' }, isGroup ? 'Encrypted Asset Bundle' : 'Encrypted Asset Share'),
+          el('div', { className: 'portal-eyebrow' }, isGroup ? t('portal.eyebrowBundle') : t('portal.eyebrowAsset')),
           el(
             'h1',
             { id: 'portal-share-title', className: 'portal-heading' },
-            info.title || (assets[0]?.filename) || 'Shared Files',
+            info.title || (assets[0]?.filename) || t('portal.sharedFilesFallback'),
           ),
           el('div', { className: 'badge-row' }, metaPills),
         ),
@@ -679,23 +679,23 @@ export async function renderSharePortal(root, token) {
         'div',
         { className: 'portal-security-strip' },
         icon('shieldCheck', { size: 16 }),
-        el(
-          'span',
-          null,
-          'Files are decrypted on-demand from ML-KEM-1024 + AES-256-GCM envelopes and verified against their SHA-256 digest before streaming.',
-        ),
+        el('span', null, t('portal.securityStrip')),
       ),
       assets.length > 0
-        ? el('ul', { className: 'portal-file-list', 'aria-label': 'Shared files' }, fileRows)
+        ? el('ul', { className: 'portal-file-list', 'aria-label': t('portal.sharedFilesAria') }, fileRows)
         : el(
             'div',
             { className: 'empty-state compact' },
-            el('p', null, 'No files are currently attached to this share.'),
+            el('p', null, t('portal.noFilesAttached')),
           ),
     );
   }
 
   function render() {
+    if (loadingInitial) {
+      renderLoading();
+      return;
+    }
     clearAllCountdowns();
     clear(root);
 
@@ -708,8 +708,8 @@ export async function renderSharePortal(root, token) {
       contentNode = renderTerminalCard({
         iconName: 'alert',
         tone: 'neutral',
-        heading: 'Share unavailable',
-        description: 'Could not retrieve share details.',
+        heading: t('portal.unavailableFallbackTitle'),
+        description: t('portal.unavailableFallbackDesc'),
       });
     } else {
       const lc = normalizeLifecycle(shareInfo.lifecycle_state);
@@ -718,29 +718,29 @@ export async function renderSharePortal(root, token) {
         contentNode = renderTerminalCard({
           iconName: 'ban',
           tone: 'danger',
-          badgeText: 'Revoked',
-          heading: shareInfo.title || 'This share has been revoked',
-          description: 'The owner revoked this share link. Access has been permanently disabled.',
+          badgeText: t('lifecycle.revoked'),
+          heading: shareInfo.title || t('portal.revokedTitle'),
+          description: t('portal.revokedDesc'),
         });
       } else if (lc.key === 'exhausted') {
         contentNode = renderTerminalCard({
           iconName: 'flame',
           tone: 'neutral',
-          badgeText: 'Download Limit Reached',
-          heading: shareInfo.title || 'Download limit reached',
-          description: 'This share has reached its maximum number of permitted downloads and is no longer available.',
+          badgeText: t('portal.exhaustedBadge'),
+          heading: shareInfo.title || t('portal.exhaustedTitle'),
+          description: t('portal.exhaustedDesc'),
         });
       } else if (lc.key === 'expired_by_time' || lc.key === 'expired_by_inactivity') {
         contentNode = renderTerminalCard({
           iconName: 'clock',
           tone: 'danger',
           badgeText: lc.label,
-          heading: shareInfo.title || 'This share has expired',
+          heading: shareInfo.title || t('portal.expiredTitle'),
           description:
             lc.key === 'expired_by_inactivity'
-              ? 'This share expired due to inactivity and is no longer available.'
-              : 'The expiration time for this share has passed and it is no longer available.',
-          detailLines: shareInfo.expires_at ? [`Expired at ${formatDateTime(shareInfo.expires_at)}`] : [],
+              ? t('portal.expiredInactivityDesc')
+              : t('portal.expiredTimeDesc'),
+          detailLines: shareInfo.expires_at ? [t('portal.expiredAt', { time: formatDateTime(shareInfo.expires_at) })] : [],
         });
       } else if (lc.key === 'scheduled') {
         contentNode = renderScheduledCard(shareInfo);
@@ -762,6 +762,9 @@ export async function renderSharePortal(root, token) {
     );
     root.appendChild(renderFooter());
   }
+
+  onLocaleChange(() => render());
+  onComplianceChange(() => render());
 
   await loadAll();
 }

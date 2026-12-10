@@ -5,8 +5,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use async_trait::async_trait;
 use difundi_domain::{
     AccessPolicy, AuditActor, AuditEntryDraft, AuditEventType, AuditOutcome,
-    AuthenticatedPrincipal, DomainError, Share, ShareId, ShareLifecycleState, ShareTarget,
-    ShareToken,
+    AuthenticatedPrincipal, DomainError, Locale, RetentionPolicy, Share, ShareId,
+    ShareLifecycleState, ShareTarget, ShareToken,
 };
 
 use crate::email_templates::{build_share_expired_email, build_share_invite_email};
@@ -28,6 +28,8 @@ pub struct ShareService {
     ids: Arc<dyn IdGeneratorPort>,
     blocking: Arc<dyn BlockingExecutorPort>,
     public_base_url: String,
+    max_retention_days: u64,
+    auto_clamp_retention: bool,
 }
 
 impl ShareService {
@@ -49,12 +51,30 @@ impl ShareService {
             ids,
             blocking: Arc::new(InlineBlockingExecutor),
             public_base_url: public_base_url.trim_end_matches('/').to_owned(),
+            max_retention_days: 0,
+            auto_clamp_retention: false,
         }
     }
 
     pub fn with_blocking_executor(mut self, blocking: Arc<dyn BlockingExecutorPort>) -> Self {
         self.blocking = blocking;
         self
+    }
+
+    pub fn with_retention_policy(mut self, max_retention_days: u64, auto_clamp: bool) -> Self {
+        self.max_retention_days = max_retention_days;
+        self.auto_clamp_retention = auto_clamp;
+        self
+    }
+
+    async fn resolve_user_locale(&self, user_id: difundi_domain::UserId) -> Locale {
+        self.metadata
+            .get_user_by_id(user_id)
+            .await
+            .ok()
+            .flatten()
+            .and_then(|u| u.preferred_locale)
+            .unwrap_or(Locale::En)
     }
 
     pub fn share_url(&self, token: &ShareToken) -> String {
@@ -107,7 +127,15 @@ impl ShareService {
 #[async_trait]
 impl ShareUseCases for ShareService {
     async fn create_share(&self, cmd: CreateShareCommand) -> AppResult<Share> {
-        cmd.expiration_policy.validate()?;
+        let now = self.clock.now();
+        let mut expiration_policy = cmd.expiration_policy;
+        expiration_policy.validate()?;
+        RetentionPolicy::enforce_on_expiration_policy(
+            &mut expiration_policy,
+            now,
+            self.max_retention_days,
+            self.auto_clamp_retention,
+        )?;
         cmd.access_policy.validate()?;
         let default_title = self
             .verify_target_ownership_and_default_title(&cmd.caller, &cmd.target)
@@ -129,7 +157,6 @@ impl ShareUseCases for ShareService {
 
         let share_id = ShareId::from_uuid(self.ids.new_uuid());
         let token = ShareToken::parse(self.ids.new_secure_token())?;
-        let now = self.clock.now();
 
         let share = Share {
             id: share_id,
@@ -140,7 +167,7 @@ impl ShareUseCases for ShareService {
             title,
             access_policy: cmd.access_policy,
             passphrase_hash,
-            expiration_policy: cmd.expiration_policy,
+            expiration_policy,
             notify_owner_on_download: cmd.notify_owner_on_download,
             send_invite_emails: cmd.send_invite_emails,
             created_at: now,
@@ -190,8 +217,18 @@ impl ShareUseCases for ShareService {
         {
             let url = self.share_url(&share.token);
             let display_title = share.title.as_deref().unwrap_or(&default_title);
+            let owner_locale = self.resolve_user_locale(cmd.caller.user_id).await;
             for recipient in emails {
+                let recipient_locale = self
+                    .metadata
+                    .get_user_by_email(recipient)
+                    .await
+                    .ok()
+                    .flatten()
+                    .and_then(|u| u.preferred_locale)
+                    .unwrap_or(owner_locale);
                 let message = build_share_invite_email(
+                    recipient_locale,
                     recipient.clone(),
                     &cmd.caller.display_name,
                     &cmd.caller.email,
@@ -340,7 +377,14 @@ impl ShareUseCases for ShareService {
                 .title
                 .clone()
                 .unwrap_or_else(|| format!("Share {}", share.id));
-            let msg = build_share_expired_email(share.owner_email.clone(), &title, reason, now);
+            let owner_locale = self.resolve_user_locale(share.owner_id).await;
+            let msg = build_share_expired_email(
+                owner_locale,
+                share.owner_email.clone(),
+                &title,
+                reason,
+                now,
+            );
             let _ = self.email.send(msg).await;
             notified_count += 1;
         }

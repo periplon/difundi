@@ -3,10 +3,10 @@ use std::sync::{Arc, Mutex};
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use difundi_domain::{
-    Asset, AssetGroup, AssetId, AuditEntry, AuditEntryDraft, AuditPage, AuditQueryFilter,
-    AuditVerificationReport, CapturedEmailRecord, Email, EmailMessage, GroupId, OAuthPendingState,
-    QuotaOverride, Session, SessionId, Sha256Hex, Share, ShareId, ShareToken,
-    SignedAuditProofBundle, User, UserId,
+    AbuseReport, AbuseReportId, Asset, AssetGroup, AssetId, AuditEntry, AuditEntryDraft, AuditPage,
+    AuditQueryFilter, AuditVerificationReport, CapturedEmailRecord, ConsentId, ConsentRecord,
+    Email, EmailMessage, GroupId, OAuthPendingState, QuotaOverride, Session, SessionId, Sha256Hex,
+    Share, ShareId, ShareToken, SignedAuditProofBundle, User, UserId,
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -110,6 +110,7 @@ pub trait MetadataStorePort: Send + Sync + 'static {
     async fn get_user_by_id(&self, id: UserId) -> AppResult<Option<User>>;
     async fn get_user_by_google_sub(&self, google_sub: &str) -> AppResult<Option<User>>;
     async fn get_user_by_email(&self, email: &Email) -> AppResult<Option<User>>;
+    async fn delete_user(&self, id: UserId) -> AppResult<()>;
 
     // Assets
     async fn put_asset(&self, asset: &Asset) -> AppResult<()>;
@@ -139,6 +140,7 @@ pub trait MetadataStorePort: Send + Sync + 'static {
     async fn put_session(&self, session: &Session) -> AppResult<()>;
     async fn get_session(&self, id: &SessionId) -> AppResult<Option<Session>>;
     async fn delete_session(&self, id: &SessionId) -> AppResult<()>;
+    async fn delete_sessions_for_user(&self, user_id: UserId) -> AppResult<u64>;
     async fn purge_expired_sessions(&self, now: DateTime<Utc>) -> AppResult<u64>;
 
     // OAuth Pending States (atomic consume-once)
@@ -152,6 +154,17 @@ pub trait MetadataStorePort: Send + Sync + 'static {
     async fn remove_quota_override(&self, email: &Email) -> AppResult<()>;
     async fn list_quota_overrides(&self) -> AppResult<Vec<QuotaOverride>>;
     async fn acquire_user_quota_lock(&self, user_id: UserId) -> AppResult<Box<dyn LockGuard>>;
+
+    // Consents (CMP & GDPR Art. 7(1))
+    async fn save_consent(&self, record: &ConsentRecord) -> AppResult<()>;
+    async fn get_consent(&self, id: ConsentId) -> AppResult<Option<ConsentRecord>>;
+    async fn list_consents_by_user(&self, user_id: UserId) -> AppResult<Vec<ConsentRecord>>;
+    async fn anonymize_consents_for_user(&self, user_id: UserId) -> AppResult<u64>;
+
+    // Abuse Reports (EU DSA Art. 16)
+    async fn save_abuse_report(&self, report: &AbuseReport) -> AppResult<()>;
+    async fn get_abuse_report(&self, id: AbuseReportId) -> AppResult<Option<AbuseReport>>;
+    async fn list_abuse_reports(&self) -> AppResult<Vec<AbuseReport>>;
 }
 
 /// 4. Tamper-evident hash-chained & ML-DSA-65-signed audit log outbound port.

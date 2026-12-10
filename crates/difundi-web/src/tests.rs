@@ -14,15 +14,17 @@ use difundi_application::audit_helpers::{
 };
 use difundi_application::{
     AppResult, ApplicationError, AssetService, AuditLogPort, AuditService, AuthService,
-    AuthServiceConfig, BlobStoragePort, ClockPort, CryptoPort, DownloadService,
-    EmailCaptureReadPort, EmailPort, IdGeneratorPort, LockGuard, MetadataStorePort,
-    OAuthProviderPort, OAuthUserInfo, PqSignature, ShareService, ShareUpdater, UserQuotaService,
+    AuthServiceConfig, BlobStoragePort, ClockPort, ComplianceService, ComplianceServiceConfig,
+    CryptoPort, DownloadService, EmailCaptureReadPort, EmailPort, IdGeneratorPort, LockGuard,
+    MetadataStorePort, OAuthProviderPort, OAuthUserInfo, PqSignature, ShareService, ShareUpdater,
+    UserQuotaService,
 };
 use difundi_domain::{
-    Asset, AssetGroup, AssetId, AuditEntry, AuditEntryDraft, AuditEntryId, AuditPage,
-    AuditQueryFilter, AuditVerificationReport, CapturedEmailRecord, Email, EmailMessage, GroupId,
-    OAuthPendingState, QuotaConfig, QuotaOverride, Session, SessionId, Sha256Hex, Share, ShareId,
-    ShareToken, SignedAuditProofBundle, User, UserId,
+    AbuseReport, AbuseReportId, Asset, AssetGroup, AssetId, AuditEntry, AuditEntryDraft,
+    AuditEntryId, AuditPage, AuditQueryFilter, AuditVerificationReport, CapturedEmailRecord,
+    ComplianceJurisdiction, ConsentId, ConsentRecord, DataControllerInfo, Email, EmailMessage,
+    GroupId, Locale, OAuthPendingState, QuotaConfig, QuotaOverride, Session, SessionId, Sha256Hex,
+    Share, ShareId, ShareToken, SignedAuditProofBundle, User, UserId,
 };
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -154,6 +156,8 @@ struct MemMeta {
     sessions: Mutex<HashMap<SessionId, Session>>,
     oauth_states: Mutex<HashMap<String, OAuthPendingState>>,
     quotas: Mutex<BTreeMap<Email, u64>>,
+    consents: Mutex<HashMap<ConsentId, ConsentRecord>>,
+    abuse_reports: Mutex<HashMap<AbuseReportId, AbuseReport>>,
 }
 #[async_trait]
 impl MetadataStorePort for MemMeta {
@@ -169,6 +173,10 @@ impl MetadataStorePort for MemMeta {
     }
     async fn get_user_by_email(&self, email: &Email) -> AppResult<Option<User>> {
         Ok(self.users.lock().unwrap().values().find(|u| &u.email == email).cloned())
+    }
+    async fn delete_user(&self, id: UserId) -> AppResult<()> {
+        self.users.lock().unwrap().remove(&id);
+        Ok(())
     }
     async fn put_asset(&self, a: &Asset) -> AppResult<()> {
         self.assets.lock().unwrap().insert(a.id, a.clone());
@@ -236,6 +244,12 @@ impl MetadataStorePort for MemMeta {
         self.sessions.lock().unwrap().remove(id);
         Ok(())
     }
+    async fn delete_sessions_for_user(&self, uid: UserId) -> AppResult<u64> {
+        let mut g = self.sessions.lock().unwrap();
+        let before = g.len();
+        g.retain(|_, s| s.user_id != uid);
+        Ok((before - g.len()) as u64)
+    }
     async fn purge_expired_sessions(&self, _n: DateTime<Utc>) -> AppResult<u64> {
         Ok(0)
     }
@@ -265,6 +279,44 @@ impl MetadataStorePort for MemMeta {
     }
     async fn acquire_user_quota_lock(&self, _u: UserId) -> AppResult<Box<dyn LockGuard>> {
         Ok(Box::new(DummyLock))
+    }
+    async fn save_consent(&self, r: &ConsentRecord) -> AppResult<()> {
+        self.consents.lock().unwrap().insert(r.id, r.clone());
+        Ok(())
+    }
+    async fn get_consent(&self, id: ConsentId) -> AppResult<Option<ConsentRecord>> {
+        Ok(self.consents.lock().unwrap().get(&id).cloned())
+    }
+    async fn list_consents_by_user(&self, uid: UserId) -> AppResult<Vec<ConsentRecord>> {
+        Ok(self
+            .consents
+            .lock()
+            .unwrap()
+            .values()
+            .filter(|c| c.subject_user_id == Some(uid))
+            .cloned()
+            .collect())
+    }
+    async fn anonymize_consents_for_user(&self, uid: UserId) -> AppResult<u64> {
+        let mut g = self.consents.lock().unwrap();
+        let mut n = 0;
+        for c in g.values_mut() {
+            if c.subject_user_id == Some(uid) {
+                c.subject_user_id = None;
+                n += 1;
+            }
+        }
+        Ok(n)
+    }
+    async fn save_abuse_report(&self, r: &AbuseReport) -> AppResult<()> {
+        self.abuse_reports.lock().unwrap().insert(r.id, r.clone());
+        Ok(())
+    }
+    async fn get_abuse_report(&self, id: AbuseReportId) -> AppResult<Option<AbuseReport>> {
+        Ok(self.abuse_reports.lock().unwrap().get(&id).cloned())
+    }
+    async fn list_abuse_reports(&self) -> AppResult<Vec<AbuseReport>> {
+        Ok(self.abuse_reports.lock().unwrap().values().cloned().collect())
     }
 }
 
@@ -402,6 +454,14 @@ impl OAuthProviderPort for FakeOAuth {
 }
 
 fn build_test_app(rate_limits: RateLimitConfig, enable_email_capture: bool) -> axum::Router {
+    build_test_app_with_proxies(rate_limits, enable_email_capture, vec![])
+}
+
+fn build_test_app_with_proxies(
+    rate_limits: RateLimitConfig,
+    enable_email_capture: bool,
+    trusted_proxies: Vec<String>,
+) -> axum::Router {
     let clock: Arc<dyn ClockPort> = Arc::new(FixedClock(
         Utc.with_ymd_and_hms(2026, 12, 10, 12, 0, 0).unwrap(),
     ));
@@ -479,6 +539,37 @@ fn build_test_app(rate_limits: RateLimitConfig, enable_email_capture: bool) -> a
         Arc::clone(&crypto),
         quota_config,
     ));
+    let compliance = Arc::new(ComplianceService::new(
+        Arc::clone(&meta),
+        Arc::clone(&blobs),
+        Arc::clone(&crypto),
+        Arc::clone(&audit_log),
+        Arc::clone(&email_port),
+        Arc::clone(&clock),
+        Arc::clone(&ids),
+        ComplianceServiceConfig {
+            default_jurisdiction: ComplianceJurisdiction::GlobalStrict,
+            default_locale: Locale::En,
+            policy_version: 1,
+            terms_version: 1,
+            cookie_policy_version: 1,
+            effective_date: "2026-12-10".into(),
+            controller: DataControllerInfo {
+                name: "Difundi Web Test".into(),
+                address: "Test Addr".into(),
+                registration_id: "REG-1".into(),
+                dpo_name: "DPO".into(),
+                dpo_email: "dpo@difundi.local".into(),
+                supervisory_authority: "BfDI".into(),
+                data_residency_region: "local".into(),
+                retention_max_days: 365,
+            },
+            session_ttl_secs: 3600,
+            quota_config,
+            blob_backend_name: "local_fs".into(),
+            email_provider_name: "file_capture".into(),
+        },
+    ));
 
     let state = AppState::new(
         auth,
@@ -487,6 +578,7 @@ fn build_test_app(rate_limits: RateLimitConfig, enable_email_capture: bool) -> a
         downloads,
         audit,
         quotas,
+        compliance,
         clock,
         email_capture,
         WebConfig {
@@ -498,8 +590,10 @@ fn build_test_app(rate_limits: RateLimitConfig, enable_email_capture: bool) -> a
             email_provider_name: "file_capture".into(),
             quota_config,
             rate_limits,
-            trusted_proxies: vec![],
+            trusted_proxies,
             enable_dev_email_api: enable_email_capture,
+            default_jurisdiction: ComplianceJurisdiction::GlobalStrict,
+            default_locale: Locale::En,
         },
     );
     build_router(state)
@@ -603,6 +697,10 @@ async fn health_security_headers_csrf_and_full_http_lifecycle() {
     assert_eq!(me_resp.status(), StatusCode::OK);
     let me_json = body_json(me_resp).await;
     assert_eq!(me_json["authenticated"], true);
+    assert!(
+        me_json["user"]["preferred_locale"].is_null(),
+        "newly signed-in user without explicit profile locale must return preferred_locale: null"
+    );
     let csrf_token = me_json["csrf_token"].as_str().unwrap().to_owned();
 
     // 5. Upload an asset via multipart/form-data
@@ -846,6 +944,155 @@ fn trusted_proxy_client_ip_extraction_blocks_xff_spoofing() {
         extract_client_ip(&headers, proxy_peer, &cidrs),
         "198.51.100.99"
     );
+
+    // CF-IPCountry spoofing ignored when peer is untrusted; honored only from trusted proxy!
+    let mut country_headers = HeaderMap::new();
+    country_headers.insert("cf-ipcountry", "US".parse().unwrap());
+    assert_eq!(
+        crate::extractors::resolve_jurisdiction(
+            &country_headers,
+            direct_peer,
+            None,
+            &cidrs,
+            ComplianceJurisdiction::GlobalStrict,
+        ),
+        ComplianceJurisdiction::GlobalStrict
+    );
+    assert_eq!(
+        crate::extractors::resolve_jurisdiction(
+            &country_headers,
+            proxy_peer,
+            None,
+            &cidrs,
+            ComplianceJurisdiction::GlobalStrict,
+        ),
+        ComplianceJurisdiction::UsCa
+    );
+}
+
+#[tokio::test]
+async fn compliance_cmp_gpc_legal_abuse_and_dsar_http_endpoints() {
+    let app = build_test_app(RateLimitConfig::default(), true);
+
+    // 1. GET /api/compliance/config with Sec-GPC: 1 and Arabic ?lang=ar
+    let cfg_resp = app
+        .clone()
+        .oneshot(
+            Request::get("/api/compliance/config?lang=ar&jurisdiction=eu_eea")
+                .header("sec-gpc", "1")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(cfg_resp.status(), StatusCode::OK);
+    assert_eq!(cfg_resp.headers().get(header::CONTENT_LANGUAGE).unwrap(), "ar");
+    let cfg = body_json(cfg_resp).await;
+    assert_eq!(cfg["resolved_locale"], "ar");
+    assert_eq!(cfg["resolved_dir"], "rtl");
+    assert_eq!(cfg["jurisdiction"], "eu_eea");
+    assert_eq!(cfg["gpc_detected"], true);
+    assert_eq!(cfg["gpc_honored"], true);
+
+    // 2. POST /api/compliance/consent with Sec-GPC: 1 forces preferences/diagnostics=false
+    let consent_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/compliance/consent")
+                .header("x-difundi-csrf", "1")
+                .header("sec-gpc", "1")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(r#"{"preferences":true,"diagnostics":true}"#))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(consent_resp.status(), StatusCode::CREATED);
+    let consent_cookie = consent_resp
+        .headers()
+        .get(header::SET_COOKIE)
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .split(';')
+        .next()
+        .unwrap()
+        .to_owned();
+    let consent_json = body_json(consent_resp).await;
+    assert_eq!(consent_json["preferences"]["necessary"], true);
+    assert_eq!(consent_json["preferences"]["preferences"], false);
+    assert_eq!(consent_json["preferences"]["diagnostics"], false);
+    assert_eq!(consent_json["gpc_honored"], true);
+
+    // 3. POST /api/compliance/consent/withdraw marks withdrawn
+    let withdraw_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/compliance/consent/withdraw")
+                .header(header::COOKIE, &consent_cookie)
+                .header("x-difundi-csrf", "1")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(withdraw_resp.status(), StatusCode::OK);
+    assert_eq!(body_json(withdraw_resp).await["withdrawn"], true);
+
+    // 4. GET /api/compliance/legal/impressum?lang=de
+    let legal_resp = app
+        .clone()
+        .oneshot(
+            Request::get("/api/compliance/legal/impressum?lang=de")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(legal_resp.status(), StatusCode::OK);
+    let legal_json = body_json(legal_resp).await;
+    assert_eq!(legal_json["title"], "Impressum (DDG §5)");
+    assert!(
+        legal_json["sections"][0]["heading"]
+            .as_str()
+            .unwrap()
+            .contains("Anbieterkennzeichnung")
+    );
+
+    // Unknown legal doc -> 404
+    let missing_legal = app
+        .clone()
+        .oneshot(
+            Request::get("/api/compliance/legal/nonexistent")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(missing_legal.status(), StatusCode::NOT_FOUND);
+
+    // 5. POST /api/compliance/abuse-reports
+    let abuse_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/compliance/abuse-reports")
+                .header("x-difundi-csrf", "1")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    r#"{"target_url_or_token":"https://difundi.local/s/abc","category":"malware","description":"Suspected malicious payload shared via link.","reporter_email":"sec@example.org"}"#,
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(abuse_resp.status(), StatusCode::CREATED);
+    assert_eq!(body_json(abuse_resp).await["status"], "received");
 }
 
 #[tokio::test]
@@ -856,6 +1103,7 @@ async fn rate_limiting_enforces_429_with_retry_after() {
             auth_per_minute: 2,
             download_per_minute: 2,
             passphrase_failures_per_15m: 2,
+            abuse_reports_per_15m: 2,
         },
         false,
     );
@@ -877,4 +1125,39 @@ async fn rate_limiting_enforces_429_with_retry_after() {
     assert_eq!(limited.status(), StatusCode::TOO_MANY_REQUESTS);
     assert!(limited.headers().contains_key(header::RETRY_AFTER));
     assert_eq!(body_json(limited).await["error"]["code"], "RATE_LIMITED");
+}
+
+#[tokio::test]
+async fn trusted_proxy_jurisdiction_cannot_be_downgraded_on_consent_post() {
+    use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+    use axum::extract::ConnectInfo;
+
+    let app = build_test_app_with_proxies(
+        RateLimitConfig::default(),
+        false,
+        vec!["10.0.0.0/8".into()],
+    );
+
+    let mut req = Request::builder()
+        .method(Method::POST)
+        .uri("/api/compliance/consent")
+        .header("x-difundi-csrf", "1")
+        .header("cf-ipcountry", "DE")
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(
+            r#"{"preferences":true,"diagnostics":false,"jurisdiction":"us_ca"}"#,
+        ))
+        .unwrap();
+    req.extensions_mut().insert(ConnectInfo(SocketAddr::new(
+        IpAddr::V4(Ipv4Addr::new(10, 0, 0, 1)),
+        443,
+    )));
+
+    let resp = app.oneshot(req).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::CREATED);
+    let json = body_json(resp).await;
+    assert_eq!(
+        json["jurisdiction"], "eu_eea",
+        "trusted proxy CF-IPCountry: DE MUST take precedence over body jurisdiction downgrade to us_ca"
+    );
 }

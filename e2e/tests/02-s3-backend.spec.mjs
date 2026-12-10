@@ -8,6 +8,7 @@ import {
   ensureProofDirs,
   startDifundiInstance,
   signInWithGoogle,
+  dismissConsentBannerIfVisible,
   attachErrorMonitors,
 } from '../helpers/harness.mjs';
 
@@ -54,6 +55,7 @@ test.describe('02 · S3-Compatible Blob Storage Backend (AWS SigV4 E2E)', () => 
     const aliceMonitors = attachErrorMonitors(alicePage);
 
     await alicePage.goto(instance.baseUrl, { waitUntil: 'networkidle' });
+    await dismissConsentBannerIfVisible(alicePage);
     await expect(alicePage.locator('body')).toContainText('Backend: s3');
     await signInWithGoogle(alicePage, 'alice@acme.test', { paceMs: 150 });
 
@@ -99,6 +101,7 @@ test.describe('02 · S3-Compatible Blob Storage Backend (AWS SigV4 E2E)', () => 
     const recipMonitors = attachErrorMonitors(recipPage);
 
     await recipPage.goto(shareUrl, { waitUntil: 'networkidle' });
+    await dismissConsentBannerIfVisible(recipPage);
     await expect(recipPage.locator('.portal-file-list')).toContainText(S3_FILENAME);
 
     const [dl] = await Promise.all([

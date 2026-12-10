@@ -205,6 +205,11 @@ async fn metadata_store_roundtrip_encrypted_on_disk_and_oauth_consume_once() {
         is_admin: true,
         created_at: now,
         last_login_at: now,
+        preferred_locale: None,
+        marketing_opt_in: false,
+        terms_accepted_version: None,
+        terms_accepted_at: None,
+        privacy_accepted_version: None,
     };
     store.upsert_user(&user).await.unwrap();
 
