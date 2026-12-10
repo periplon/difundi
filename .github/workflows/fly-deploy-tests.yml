@@ -1,0 +1,64 @@
+name: Fly.io Deploy Script & Config Tests
+
+on:
+  pull_request:
+    paths:
+      - "fly.toml"
+      - "scripts/fly-deploy.sh"
+      - "scripts/test-fly-deploy.sh"
+      - "scripts/docker-entrypoint.sh"
+      - ".github/workflows/fly-deploy.yml"
+      - ".github/workflows/fly-deploy-tests.yml"
+      - "docs/DEPLOY_FLY.md"
+  push:
+    branches:
+      - main
+    paths:
+      - "fly.toml"
+      - "scripts/fly-deploy.sh"
+      - "scripts/test-fly-deploy.sh"
+      - "scripts/docker-entrypoint.sh"
+      - ".github/workflows/fly-deploy.yml"
+      - ".github/workflows/fly-deploy-tests.yml"
+      - "docs/DEPLOY_FLY.md"
+
+permissions:
+  contents: read
+
+jobs:
+  fly-deploy-tests:
+    name: Syntax, Mock-CLI Volume Safety & fly.toml Schema Checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Shell syntax checks
+        run: |
+          sh -n scripts/docker-entrypoint.sh
+          bash -n scripts/fly-deploy.sh
+          bash -n scripts/test-fly-deploy.sh
+
+      - name: Run mock-CLI Fly deploy safety suite (jq + python3 fallback)
+        run: ./scripts/test-fly-deploy.sh
+
+      - name: Setup flyctl
+        uses: superfly/flyctl-actions/setup-flyctl@bbcd1a56a152a17ba6a0f72011ea586b7364cbaa # setup-flyctl (master)
+
+      - name: Validate fly.toml and documented auto_extend_size_* snippet
+        env:
+          # `flyctl config validate --strict` runs locally with zero network calls,
+          # but flyctl still requires a non-empty token to avoid prompting in CI.
+          FLY_API_TOKEN: "dummy-local-validation"
+          CI: "true"
+        run: |
+          flyctl config validate --strict --config fly.toml < /dev/null
+          tmp_dir="$(mktemp -d)"
+          trap 'rm -rf "$tmp_dir"' EXIT
+          sed -E 's/^([[:space:]]*)#[[:space:]]*(auto_extend_size_(threshold|increment|limit)[[:space:]]*=)/\1\2/' fly.toml > "${tmp_dir}/fly.toml"
+          grep -Eq '^[[:space:]]*auto_extend_size_threshold[[:space:]]*=' "${tmp_dir}/fly.toml"
+          grep -Eq '^[[:space:]]*auto_extend_size_increment[[:space:]]*=' "${tmp_dir}/fly.toml"
+          grep -Eq '^[[:space:]]*auto_extend_size_limit[[:space:]]*=' "${tmp_dir}/fly.toml"
+          flyctl config validate --strict --config "${tmp_dir}/fly.toml" < /dev/null

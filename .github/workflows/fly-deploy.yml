@@ -9,7 +9,7 @@ on:
         type: string
         default: "distribuk"
       fly_region:
-        description: "Fly.io primary region (encrypted /data volume & Machine)"
+        description: "Fly.io primary region (must match existing /data volume region on redeploy)"
         required: true
         type: choice
         default: "ams"
@@ -29,7 +29,7 @@ on:
           - syd
           - gru
       volume_size_gb:
-        description: "Encrypted /data Fly Volume size in GB (for PQ metadata, keys, audit log & local blobs)"
+        description: "Encrypted /data Fly Volume size in GB, 1-500 (creates if missing; grows in-place on increase with zero data loss; smaller/default value safely keeps current size)"
         required: true
         type: string
         default: "1"
@@ -122,12 +122,23 @@ jobs:
       - name: Setup flyctl
         uses: superfly/flyctl-actions/setup-flyctl@bbcd1a56a152a17ba6a0f72011ea586b7364cbaa # setup-flyctl (master)
 
+      - name: Run Fly deploy script unit tests
+        run: |
+          sh -n scripts/docker-entrypoint.sh
+          bash -n scripts/fly-deploy.sh
+          bash -n scripts/test-fly-deploy.sh
+          ./scripts/test-fly-deploy.sh
+
       - name: Validate fly.toml
         env:
           FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
           INPUT_APP_NAME: ${{ inputs.fly_app_name }}
           INPUT_DRY_RUN: ${{ inputs.dry_run }}
         run: |
+          if [[ ! "$INPUT_APP_NAME" =~ ^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$ ]] || [[ "$INPUT_APP_NAME" == *"--"* ]]; then
+            echo "[ERROR] Invalid fly_app_name '${INPUT_APP_NAME}'." >&2
+            exit 1
+          fi
           if [[ -z "${FLY_API_TOKEN:-}" ]]; then
             if [[ "$INPUT_DRY_RUN" == "true" ]]; then
               echo "[WARN] FLY_API_TOKEN is not set; skipping 'flyctl config validate' during dry_run."
@@ -136,7 +147,7 @@ jobs:
             echo "[ERROR] FLY_API_TOKEN repository secret is required when dry_run is false." >&2
             exit 1
           fi
-          flyctl config validate --config fly.toml --app="$INPUT_APP_NAME"
+          flyctl config validate --strict --config fly.toml --app="$INPUT_APP_NAME"
 
       - name: Run hardened Fly.io deploy script
         env:
@@ -159,6 +170,8 @@ jobs:
           INPUT_DRY_RUN: ${{ inputs.dry_run }}
 
           # Required Distribuk OAuth2 & core secrets/config
+          # Note: Prefer GitHub Actions `vars.*` (not `secrets.*`) for non-secret
+          # URL/host/prefix config like DISTRIBUK_PUBLIC_BASE_URL.
           DISTRIBUK_GOOGLE_CLIENT_ID: ${{ secrets.DISTRIBUK_GOOGLE_CLIENT_ID }}
           DISTRIBUK_GOOGLE_CLIENT_SECRET: ${{ secrets.DISTRIBUK_GOOGLE_CLIENT_SECRET }}
           DISTRIBUK_ADMIN_EMAILS: ${{ secrets.DISTRIBUK_ADMIN_EMAILS || vars.DISTRIBUK_ADMIN_EMAILS }}
