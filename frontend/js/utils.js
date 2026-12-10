@@ -293,6 +293,11 @@ const ICON_PATHS = {
   cloud: [
     ['path', { d: 'M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z' }],
   ],
+  printer: [
+    ['polyline', { points: '6 9 6 2 18 2 18 9' }],
+    ['path', { d: 'M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2' }],
+    ['rect', { x: '6', y: '14', width: '12', height: '8' }],
+  ],
 };
 
 /**
@@ -356,40 +361,18 @@ export function googleMarkIcon(size = 20) {
 }
 
 /**
- * Distribuk brand emblem SVG (shield + vault check).
+ * Distribuk brand emblem ("Quantum Vault Seal" — matches Google OAuth2 120x120 logo).
  */
 export function brandEmblem(size = 28) {
-  const svg = document.createElementNS(SVG_NS, 'svg');
-  svg.setAttribute('viewBox', '0 0 32 32');
-  svg.setAttribute('width', String(size));
-  svg.setAttribute('height', String(size));
-  svg.setAttribute('aria-hidden', 'true');
-
-  const bg = document.createElementNS(SVG_NS, 'rect');
-  bg.setAttribute('width', '32');
-  bg.setAttribute('height', '32');
-  bg.setAttribute('rx', '8');
-  bg.setAttribute('fill', '#0F172A');
-  svg.appendChild(bg);
-
-  const shield = document.createElementNS(SVG_NS, 'path');
-  shield.setAttribute('d', 'M16 5.5L24.5 9.2V16.2C24.5 21.3 20.8 25.5 16 27.2C11.2 25.5 7.5 21.3 7.5 16.2V9.2L16 5.5Z');
-  shield.setAttribute('fill', 'none');
-  shield.setAttribute('stroke', '#60A5FA');
-  shield.setAttribute('stroke-width', '2');
-  shield.setAttribute('stroke-linejoin', 'round');
-  svg.appendChild(shield);
-
-  const check = document.createElementNS(SVG_NS, 'path');
-  check.setAttribute('d', 'M12.5 16.2L15 18.7L19.8 13.4');
-  check.setAttribute('fill', 'none');
-  check.setAttribute('stroke', '#FFFFFF');
-  check.setAttribute('stroke-width', '2.2');
-  check.setAttribute('stroke-linecap', 'round');
-  check.setAttribute('stroke-linejoin', 'round');
-  svg.appendChild(check);
-
-  return svg;
+  const img = document.createElement('img');
+  img.src = size >= 36 ? '/assets/logo.svg' : '/assets/favicon.svg';
+  img.width = size;
+  img.height = size;
+  img.alt = '';
+  img.decoding = 'async';
+  img.className = 'brand-emblem-img';
+  img.setAttribute('aria-hidden', 'true');
+  return img;
 }
 
 // =========================================================================

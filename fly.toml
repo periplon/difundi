@@ -21,6 +21,12 @@ primary_region = "ams"
   DISTRIBUK_TRUSTED_PROXIES = "172.16.0.0/12,10.0.0.0/8,fdaa::/16"
   DISTRIBUK_COMPLIANCE_DEFAULT_JURISDICTION = "global_strict"
   DISTRIBUK_COMPLIANCE_MAX_RETENTION_DAYS = "365"
+  DISTRIBUK_COMPLIANCE_CONTROLLER_NAME = "Distribuk"
+  DISTRIBUK_COMPLIANCE_CONTROLLER_ADDRESS = "European Union (Amsterdam, NL)"
+  DISTRIBUK_COMPLIANCE_DPO_NAME = "Distribuk Privacy & Data Protection Officer"
+  DISTRIBUK_COMPLIANCE_DPO_EMAIL = "info@distribuk.com"
+  DISTRIBUK_COMPLIANCE_SUPERVISORY_AUTHORITY = "Dutch Data Protection Authority (Autoriteit Persoonsgegevens)"
+  DISTRIBUK_COMPLIANCE_DATA_RESIDENCY_REGION = "EU / Amsterdam (Fly.io ams)"
 
   # ----------------------------------------------------------------------------
   # Optional S3 Blob Storage (client-side PQ-encrypted DSTB blobs)

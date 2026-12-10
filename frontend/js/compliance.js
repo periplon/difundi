@@ -775,7 +775,22 @@ export function openLegalModal(initialDoc = 'privacy', { highlightCcpa = false }
       el(
         'div',
         { className: 'legal-doc-meta-header' },
-        el('h3', { className: 'section-title' }, docData?.title || t(`legal.tab.${activeDoc}`)),
+        el(
+          'div',
+          { className: 'legal-doc-meta-header-row' },
+          el('h3', { className: 'section-title' }, docData?.title || t(`legal.tab.${activeDoc}`)),
+          activeDoc === 'privacy' || activeDoc === 'terms'
+            ? el(
+                'a',
+                {
+                  href: activeDoc === 'privacy' ? '/privacy' : '/terms',
+                  className: 'btn btn-secondary btn-sm',
+                },
+                icon('external', { size: 14 }),
+                t('legalPage.openFullPage'),
+              )
+            : null,
+        ),
         el(
           'p',
           { className: 'caption-muted' },
@@ -1151,8 +1166,8 @@ export function renderComplianceFooter({ health = null, variant = 'workspace', a
   );
 
   const linkItems = [
-    { id: 'footer-link-privacy', label: t('footer.privacy'), onClick: () => openLegalModal('privacy') },
-    { id: 'footer-link-terms', label: t('footer.terms'), onClick: () => openLegalModal('terms') },
+    { id: 'footer-link-privacy', label: t('footer.privacy'), href: '/privacy' },
+    { id: 'footer-link-terms', label: t('footer.terms'), href: '/terms' },
     { id: 'footer-link-cookie-settings', label: t('footer.cookieSettings'), onClick: () => openCookiePreferencesModal() },
     { id: 'footer-link-impressum', label: t('footer.impressum'), onClick: () => openLegalModal('impressum') },
     { id: 'footer-link-accessibility', label: t('footer.accessibility'), onClick: () => openLegalModal('accessibility') },
@@ -1196,16 +1211,27 @@ export function renderComplianceFooter({ health = null, variant = 'workspace', a
         'nav',
         { className: 'compliance-footer-links', 'aria-label': t('footer.aria') },
         linkItems.map((item) =>
-          el(
-            'button',
-            {
-              id: item.id,
-              type: 'button',
-              className: 'footer-link-btn',
-              onClick: item.onClick,
-            },
-            item.label,
-          ),
+          item.href
+            ? el(
+                'a',
+                {
+                  id: item.id,
+                  href: item.href,
+                  className: 'footer-link-btn',
+                  'aria-current': window.location?.pathname === item.href ? 'page' : null,
+                },
+                item.label,
+              )
+            : el(
+                'button',
+                {
+                  id: item.id,
+                  type: 'button',
+                  className: 'footer-link-btn',
+                  onClick: item.onClick,
+                },
+                item.label,
+              ),
         ),
       ),
     ),

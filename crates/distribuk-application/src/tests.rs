@@ -2225,6 +2225,53 @@ async fn all_six_legal_documents_localized_across_all_six_locales_and_cookie_cat
     assert_eq!(ar_privacy.title, "إشعار الخصوصية");
     assert!(ar_privacy.sections[0].heading.contains("مراقب البيانات"));
     assert!(ar_privacy.sections[0].paragraphs[0].contains("مراقب البيانات:"));
+
+    // Verify Google OAuth2 Limited Use & revocation sections exist across all 6 locales
+    for locale in Locale::ALL {
+        let priv_doc = h
+            .compliance_service
+            .get_legal_document(
+                LegalDocumentKind::Privacy,
+                locale,
+                ComplianceJurisdiction::GlobalStrict,
+            )
+            .await
+            .unwrap();
+        assert!(
+            priv_doc.sections.iter().any(|s| s.id == "google_oauth_data"),
+            "missing google_oauth_data in {locale:?}"
+        );
+        assert!(
+            priv_doc
+                .sections
+                .iter()
+                .any(|s| s.id == "google_limited_use"
+                    && s.paragraphs
+                        .iter()
+                        .any(|p| p.contains("api-services-user-data-policy"))),
+            "missing Google API Services User Data Policy link in {locale:?}"
+        );
+        assert!(
+            priv_doc
+                .sections
+                .iter()
+                .any(|s| s.id == "revocation_and_deletion"
+                    && s.paragraphs
+                        .iter()
+                        .any(|p| p.contains("myaccount.google.com/permissions"))),
+            "missing Google revocation link in {locale:?}"
+        );
+    }
+    let en_privacy = h
+        .compliance_service
+        .get_legal_document(
+            LegalDocumentKind::Privacy,
+            Locale::En,
+            ComplianceJurisdiction::GlobalStrict,
+        )
+        .await
+        .unwrap();
+    assert_eq!(en_privacy.title, "Privacy Policy");
 }
 
 #[test]

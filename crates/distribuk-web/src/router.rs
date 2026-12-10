@@ -117,8 +117,14 @@ pub fn build_router(state: AppState) -> Router {
         // Fly.io Deployment Planner & Defaults
         .route("/api/deploy/fly/defaults", get(deploy::get_fly_defaults))
         .route("/api/deploy/fly/plan", post(deploy::generate_fly_plan))
-        // Frontend index & Share Download Portal HTML
+        // Frontend index, Public Legal Pages (Google OAuth2 verification) & Share Download Portal
         .route("/", get(system::serve_index))
+        .route("/privacy", get(system::serve_privacy_page))
+        .route("/privacy/", get(system::redirect_to_privacy))
+        .route("/privacy-policy", get(system::redirect_to_privacy))
+        .route("/terms", get(system::serve_terms_page))
+        .route("/terms/", get(system::redirect_to_terms))
+        .route("/terms-of-service", get(system::redirect_to_terms))
         .route("/s/{share_token}", get(system::serve_share_portal))
         .layer(DefaultBodyLimit::max(DEFAULT_JSON_BODY_LIMIT_BYTES));
 

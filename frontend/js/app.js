@@ -58,7 +58,21 @@ function parseShareTokenFromPath(pathname) {
   }
 }
 
-function renderLanding(root, { publicConfig, health, authError = null, erasedNotice = false }) {
+const ALLOWED_AUTH_ERROR_KEYS = {
+  access_denied: 'auth.error.access_denied',
+  state_expired: 'auth.error.state_expired',
+  oauth_failed: 'auth.error.oauth_failed',
+};
+
+function resolveAuthErrorKey(rawCode) {
+  if (!rawCode) return null;
+  const code = String(rawCode).trim();
+  return Object.prototype.hasOwnProperty.call(ALLOWED_AUTH_ERROR_KEYS, code)
+    ? ALLOWED_AUTH_ERROR_KEYS[code]
+    : 'auth.error.oauth_failed';
+}
+
+function renderLanding(root, { publicConfig, health, authErrorKey = null, erasedNotice = false }) {
   clearLandingSubscriptions();
 
   const paint = () => {
@@ -149,12 +163,12 @@ function renderLanding(root, { publicConfig, health, authError = null, erasedNot
         el('div', { className: 'sign-in-emblem' }, brandEmblem(42)),
         el('h2', { id: 'signin-heading', className: 'sign-in-title' }, t('landing.signInTitle')),
         el('p', { className: 'sign-in-sub' }, t('landing.signInSub')),
-        authError
+        authErrorKey
           ? el(
               'div',
               { className: 'inline-alert inline-alert-danger', role: 'alert' },
               icon('alert', { size: 17 }),
-              el('span', null, authError),
+              el('span', null, t(authErrorKey)),
             )
           : null,
         el(
@@ -172,6 +186,15 @@ function renderLanding(root, { publicConfig, health, authError = null, erasedNot
             size: 'lg',
             fullWidth: true,
           }),
+        ),
+        el(
+          'p',
+          { className: 'sign-in-legal-note' },
+          t('landing.legalConsentPrefix'),
+          el('a', { href: '/terms', className: 'inline-legal-link' }, t('footer.terms')),
+          t('landing.legalConsentAnd'),
+          el('a', { href: '/privacy', className: 'inline-legal-link' }, t('footer.privacy')),
+          t('landing.legalConsentSuffix'),
         ),
         el(
           'ul',
@@ -253,7 +276,15 @@ async function bootstrap() {
   });
 
   const params = new URLSearchParams(window.location.search);
-  const authError = params.get('error') || params.get('auth_error') || null;
+  const rawAuthError = params.get('auth_error') || params.get('error') || null;
+  const authErrorKey = resolveAuthErrorKey(rawAuthError);
+  if (rawAuthError && window.history?.replaceState) {
+    params.delete('auth_error');
+    params.delete('error');
+    const qs = params.toString();
+    const cleanUrl = `${window.location.pathname}${qs ? `?${qs}` : ''}${window.location.hash || ''}`;
+    window.history.replaceState(null, '', cleanUrl);
+  }
 
   if (me.authenticated && me.user) {
     await renderDashboard(root, {
@@ -265,7 +296,7 @@ async function bootstrap() {
       },
     });
   } else {
-    renderLanding(root, { publicConfig, health, authError });
+    renderLanding(root, { publicConfig, health, authErrorKey });
   }
 }
 

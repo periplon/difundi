@@ -1322,3 +1322,186 @@ async fn fly_deploy_endpoints_and_health_fly_region() {
     assert_eq!(bad_resp.status(), StatusCode::BAD_REQUEST);
     assert_eq!(body_json(bad_resp).await["error"]["code"], "VALIDATION_ERROR");
 }
+
+#[tokio::test]
+async fn google_oauth_production_pages_logo_and_cancel_redirect() {
+    let app = build_test_app(RateLimitConfig::default(), false);
+
+    // 1. Raw HTML Homepage (no-JS crawler check): must expose Distribuk, /privacy, and /terms
+    let home_resp = app
+        .clone()
+        .oneshot(Request::get("/").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(home_resp.status(), StatusCode::OK);
+    assert_eq!(
+        home_resp.headers().get(header::CONTENT_TYPE).unwrap(),
+        "text/html; charset=utf-8"
+    );
+    let home_html = String::from_utf8(
+        axum::body::to_bytes(home_resp.into_body(), usize::MAX)
+            .await
+            .unwrap()
+            .to_vec(),
+    )
+    .unwrap();
+    assert!(home_html.contains("Distribuk"));
+    assert!(home_html.contains("href=\"/privacy\""));
+    assert!(home_html.contains("href=\"/terms\""));
+
+    // 2. Dedicated Public Privacy Policy (/privacy) & alias/trailing-slash 308 redirects
+    let privacy_resp = app
+        .clone()
+        .oneshot(Request::get("/privacy").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(privacy_resp.status(), StatusCode::OK);
+    assert_eq!(
+        privacy_resp.headers().get(header::CONTENT_TYPE).unwrap(),
+        "text/html; charset=utf-8"
+    );
+    assert_eq!(
+        privacy_resp.headers().get(header::X_FRAME_OPTIONS).unwrap(),
+        "DENY"
+    );
+    assert_eq!(
+        privacy_resp
+            .headers()
+            .get(header::X_CONTENT_TYPE_OPTIONS)
+            .unwrap(),
+        "nosniff"
+    );
+    assert!(
+        privacy_resp
+            .headers()
+            .get(header::CONTENT_SECURITY_POLICY)
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .contains("script-src 'self'")
+    );
+    let privacy_html = String::from_utf8(
+        axum::body::to_bytes(privacy_resp.into_body(), usize::MAX)
+            .await
+            .unwrap()
+            .to_vec(),
+    )
+    .unwrap();
+    assert!(privacy_html.contains("<h1 id=\"legal-h1\" class=\"legal-h1\">Privacy Policy</h1>"));
+    assert!(privacy_html.contains("Google API Services User Data Policy"));
+    assert!(privacy_html.contains("Limited Use"));
+    assert!(privacy_html.contains("myaccount.google.com/permissions"));
+    assert!(privacy_html.contains("openid"));
+    assert!(!privacy_html.contains(".local"));
+    assert!(!privacy_html.contains("Configure in distribuk.toml"));
+
+    for alias in ["/privacy-policy", "/privacy/"] {
+        let alias_resp = app
+            .clone()
+            .oneshot(Request::get(alias).body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(alias_resp.status(), StatusCode::PERMANENT_REDIRECT);
+        assert_eq!(alias_resp.headers().get(header::LOCATION).unwrap(), "/privacy");
+    }
+
+    // 3. Dedicated Public Terms of Service (/terms) & alias/trailing-slash 308 redirects
+    let terms_resp = app
+        .clone()
+        .oneshot(Request::get("/terms").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(terms_resp.status(), StatusCode::OK);
+    assert_eq!(
+        terms_resp.headers().get(header::CONTENT_TYPE).unwrap(),
+        "text/html; charset=utf-8"
+    );
+    let terms_html = String::from_utf8(
+        axum::body::to_bytes(terms_resp.into_body(), usize::MAX)
+            .await
+            .unwrap()
+            .to_vec(),
+    )
+    .unwrap();
+    assert!(terms_html.contains("<h1 id=\"legal-h1\" class=\"legal-h1\">Terms of Service</h1>"));
+    assert!(terms_html.contains("Acceptable Use Policy"));
+    assert!(terms_html.contains("EU DSA Art. 16"));
+    assert!(!terms_html.contains(".local"));
+
+    for alias in ["/terms-of-service", "/terms/"] {
+        let alias_resp = app
+            .clone()
+            .oneshot(Request::get(alias).body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(alias_resp.status(), StatusCode::PERMANENT_REDIRECT);
+        assert_eq!(alias_resp.headers().get(header::LOCATION).unwrap(), "/terms");
+    }
+
+    // 4. Google OAuth2 App Logo PNG: served at /assets/google-oauth-logo-120x120.png,
+    // valid PNG signature, exact 120x120 IHDR dimensions, security headers, and <= 1 MB.
+    let logo_resp = app
+        .clone()
+        .oneshot(
+            Request::get("/assets/google-oauth-logo-120x120.png")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(logo_resp.status(), StatusCode::OK);
+    assert_eq!(
+        logo_resp.headers().get(header::CONTENT_TYPE).unwrap(),
+        "image/png"
+    );
+    assert_eq!(
+        logo_resp
+            .headers()
+            .get(header::X_CONTENT_TYPE_OPTIONS)
+            .unwrap(),
+        "nosniff"
+    );
+    let logo_bytes = axum::body::to_bytes(logo_resp.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    assert!(logo_bytes.len() <= 1_000_000, "OAuth logo must be <= 1 MB");
+    assert_eq!(&logo_bytes[0..8], b"\x89PNG\r\n\x1a\n", "valid PNG signature");
+    assert_eq!(&logo_bytes[12..16], b"IHDR");
+    let width = u32::from_be_bytes(logo_bytes[16..20].try_into().unwrap());
+    let height = u32::from_be_bytes(logo_bytes[20..24].try_into().unwrap());
+    assert_eq!((width, height), (120, 120), "OAuth logo must be 120x120 px");
+
+    // 5. Google OAuth2 cancellation & hostile error inputs redirect strictly to closed-set codes
+    let cancel_resp = app
+        .clone()
+        .oneshot(
+            Request::get("/auth/callback?error=access_denied")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(cancel_resp.status(), StatusCode::SEE_OTHER);
+    assert_eq!(
+        cancel_resp.headers().get(header::LOCATION).unwrap(),
+        "/?auth_error=access_denied"
+    );
+
+    for hostile in [
+        "/auth/callback?error=access_denied%0d%0aSet-Cookie:%20pwn=1",
+        "/auth/callback?error=https://evil.example",
+        "/auth/callback?error=%3Cscript%3Ealert(1)%3C/script%3E",
+        "/auth/callback?error=",
+    ] {
+        let resp = app
+            .clone()
+            .oneshot(Request::get(hostile).body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::SEE_OTHER);
+        assert_eq!(
+            resp.headers().get(header::LOCATION).unwrap(),
+            "/?auth_error=oauth_failed"
+        );
+    }
+}

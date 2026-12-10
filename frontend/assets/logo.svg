@@ -1,0 +1,94 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="Distribuk">
+  <title>Distribuk</title>
+  <defs>
+    <!-- Obsidian vault plinth gradient -->
+    <linearGradient id="dbkBg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#16223B"/>
+      <stop offset="52%" stop-color="#0F172A"/>
+      <stop offset="100%" stop-color="#0E172B"/>
+    </linearGradient>
+
+    <!-- Restrained centered quantum halo (safe inside circular OAuth mask) -->
+    <radialGradient id="dbkHalo" cx="50%" cy="44%" r="48%">
+      <stop offset="0%" stop-color="#2563EB" stop-opacity="0.30"/>
+      <stop offset="58%" stop-color="#4338CA" stop-opacity="0.12"/>
+      <stop offset="100%" stop-color="#0F172A" stop-opacity="0"/>
+    </radialGradient>
+
+    <!-- Dual-theme luminous edge bevel -->
+    <linearGradient id="dbkRim" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#60A5FA" stop-opacity="0.48"/>
+      <stop offset="50%" stop-color="#334155" stop-opacity="0.65"/>
+      <stop offset="100%" stop-color="#818CF8" stop-opacity="0.45"/>
+    </linearGradient>
+
+    <!-- Shield perimeter: sky -> brand cobalt -> quantum indigo -->
+    <linearGradient id="dbkShieldStroke" x1="12%" y1="6%" x2="88%" y2="94%">
+      <stop offset="0%" stop-color="#93C5FD"/>
+      <stop offset="32%" stop-color="#60A5FA"/>
+      <stop offset="68%" stop-color="#2563EB"/>
+      <stop offset="100%" stop-color="#818CF8"/>
+    </linearGradient>
+
+    <!-- Shield interior dual-facets -->
+    <linearGradient id="dbkFacetL" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#1E3A8A" stop-opacity="0.62"/>
+      <stop offset="100%" stop-color="#0F172A" stop-opacity="0.88"/>
+    </linearGradient>
+    <linearGradient id="dbkFacetR" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#312E81" stop-opacity="0.58"/>
+      <stop offset="100%" stop-color="#0B1120" stop-opacity="0.94"/>
+    </linearGradient>
+
+    <!-- Quantum hexagon core -->
+    <linearGradient id="dbkHexFill" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#2563EB" stop-opacity="0.34"/>
+      <stop offset="100%" stop-color="#4338CA" stop-opacity="0.42"/>
+    </linearGradient>
+    <linearGradient id="dbkHexStroke" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#93C5FD" stop-opacity="0.65"/>
+      <stop offset="100%" stop-color="#818CF8" stop-opacity="0.50"/>
+    </linearGradient>
+
+    <!-- Crisp studio lift behind hero checkmark -->
+    <filter id="dbkCheckShadow" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="5" stdDeviation="6" flood-color="#020617" flood-opacity="0.52"/>
+    </filter>
+
+    <clipPath id="dbkShieldClip">
+      <path d="M 256 72 L 408 136 V 256 C 408 344 344 408 256 440 C 168 408 104 344 104 256 V 136 Z"/>
+    </clipPath>
+  </defs>
+
+  <!-- 1. Obsidian Vault Base -->
+  <rect x="0" y="0" width="512" height="512" rx="112" fill="url(#dbkBg)"/>
+  <rect x="0" y="0" width="512" height="512" rx="112" fill="url(#dbkHalo)"/>
+
+  <!-- 2. Dual-Theme Bevel Rim -->
+  <rect x="3" y="3" width="506" height="506" rx="109" fill="none" stroke="url(#dbkRim)" stroke-width="6"/>
+
+  <!-- 3. Dual-Faceted Shield Interior -->
+  <g clip-path="url(#dbkShieldClip)">
+    <rect x="104" y="72" width="152" height="368" fill="url(#dbkFacetL)"/>
+    <rect x="256" y="72" width="152" height="368" fill="url(#dbkFacetR)"/>
+    <line x1="256" y1="84" x2="256" y2="428" stroke="#93C5FD" stroke-opacity="0.16" stroke-width="2"/>
+    <path d="M 256 102 L 380 154 V 254 C 380 326 328 380 256 408 C 184 380 132 326 132 254 V 154 Z"
+          fill="none" stroke="#60A5FA" stroke-opacity="0.22" stroke-width="3" stroke-linejoin="round"/>
+  </g>
+
+  <!-- 4. Isometric Quantum Asset / Lattice Core -->
+  <g>
+    <path d="M 256 152 L 339 200 V 296 L 256 344 L 173 296 V 200 Z"
+          fill="url(#dbkHexFill)" stroke="url(#dbkHexStroke)" stroke-width="6" stroke-linejoin="round"/>
+    <path d="M 256 152 L 339 200 L 256 248 L 173 200 Z" fill="#93C5FD" fill-opacity="0.11"/>
+  </g>
+
+  <!-- 5. Shield Perimeter Frame -->
+  <path d="M 256 72 L 408 136 V 256 C 408 344 344 408 256 440 C 168 408 104 344 104 256 V 136 Z"
+        fill="none" stroke="url(#dbkShieldStroke)" stroke-width="22" stroke-linejoin="round"/>
+
+  <!-- 6. Hero Verified Seal Checkmark (optically centered cleanly inside hexagon core) -->
+  <path d="M 192 252 L 234 294 L 316 206"
+        fill="none" stroke="#FFFFFF" stroke-width="34" stroke-linecap="round" stroke-linejoin="round"
+        filter="url(#dbkCheckShadow)"/>
+</svg>
