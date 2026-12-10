@@ -436,13 +436,14 @@ impl Default for ComplianceConfig {
             effective_date: "2026-12-10".into(),
             max_retention_days: 365,
             auto_clamp_retention: false,
-            controller_name: "Distribuk Self-Hosted Operator".into(),
-            controller_address: "Configure in distribuk.toml".into(),
+            controller_name: "Distribuk".into(),
+            controller_address: "European Union (Amsterdam, NL)".into(),
             imprint_registration_id: String::new(),
-            dpo_name: "Data Protection Officer".into(),
-            dpo_email: "privacy@distribuk.local".into(),
-            supervisory_authority: "Local Data Protection Authority".into(),
-            data_residency_region: "local".into(),
+            dpo_name: "Distribuk Privacy & Data Protection Officer".into(),
+            dpo_email: "info@distribuk.com".into(),
+            supervisory_authority: "Dutch Data Protection Authority (Autoriteit Persoonsgegevens)"
+                .into(),
+            data_residency_region: "EU / Amsterdam (Fly.io ams)".into(),
         }
     }
 }

@@ -41,11 +41,12 @@ pub async fn google_callback(
     Query(query): Query<OAuthCallbackQuery>,
 ) -> Result<Response, ApiError> {
     if let Some(err) = query.error {
-        return Err(ApiError::new(
-            StatusCode::UNAUTHORIZED,
-            "AUTHENTICATION_REQUIRED",
-            format!("Google OAuth2 sign-in was cancelled or denied ({err})."),
-        ));
+        let code = if err.trim() == "access_denied" {
+            "access_denied"
+        } else {
+            "oauth_failed"
+        };
+        return Ok(Redirect::to(&format!("/?auth_error={code}")).into_response());
     }
 
     let code = query.code.unwrap_or_default();

@@ -149,7 +149,8 @@ export function applyDocumentLocale(code = currentLocale) {
   const meta = getLocaleMeta(code);
   document.documentElement.lang = meta.code;
   document.documentElement.dir = meta.dir;
-  document.title = t('meta.title');
+  const titleKey = document.documentElement.dataset.pageTitleKey || 'meta.title';
+  document.title = t(titleKey);
 
   const skipMain = document.querySelector('[data-i18n-skip="main"]');
   if (skipMain) skipMain.textContent = t('skip.main');
