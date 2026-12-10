@@ -3,10 +3,11 @@ use std::sync::{Arc, Mutex};
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use distribuk_domain::{
-    AbuseReport, AbuseReportId, Asset, AssetGroup, AssetId, AuditEntry, AuditEntryDraft, AuditPage,
-    AuditQueryFilter, AuditVerificationReport, CapturedEmailRecord, ConsentId, ConsentRecord,
-    Email, EmailMessage, GroupId, OAuthPendingState, QuotaOverride, Session, SessionId, Sha256Hex,
-    Share, ShareId, ShareToken, SignedAuditProofBundle, User, UserId,
+    AbuseReport, AbuseReportId, Asset, AssetGroup, AssetId, AuditArchiveResult, AuditEntry,
+    AuditEntryDraft, AuditPage, AuditQueryFilter, AuditSegmentCheckpoint, AuditVerificationDepth,
+    AuditVerificationReport, CapturedEmailRecord, ConsentId, ConsentRecord, Email, EmailMessage,
+    GroupId, OAuthPendingState, QuotaOverride, Session, SessionId, Sha256Hex, Share, ShareId,
+    ShareToken, SignedAuditProofBundle, User, UserId,
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -173,11 +174,124 @@ pub trait AuditLogPort: Send + Sync + 'static {
     async fn append(&self, draft: AuditEntryDraft) -> AppResult<AuditEntry>;
     async fn query(&self, filter: AuditQueryFilter) -> AppResult<AuditPage>;
     async fn verify_chain(&self) -> AppResult<AuditVerificationReport>;
+    /// Verifies the audit chain at the requested depth (`Fast` = checkpoints + hot entries;
+    /// `Deep` = checkpoints + all archived S3 segments + hot entries).
+    async fn verify_chain_with_depth(
+        &self,
+        _depth: AuditVerificationDepth,
+    ) -> AppResult<AuditVerificationReport> {
+        self.verify_chain().await
+    }
     async fn export_proof_bundle(
         &self,
         filter: AuditQueryFilter,
     ) -> AppResult<SignedAuditProofBundle>;
     async fn export_csv(&self, filter: AuditQueryFilter) -> AppResult<String>;
+}
+
+/// S3 Object Lock retention mode for immutable cold audit segments.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum ObjectLockMode {
+    Governance,
+    Compliance,
+}
+
+impl ObjectLockMode {
+    pub const fn as_header_value(self) -> &'static str {
+        match self {
+            Self::Governance => "GOVERNANCE",
+            Self::Compliance => "COMPLIANCE",
+        }
+    }
+
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_uppercase().as_str() {
+            "GOVERNANCE" => Some(Self::Governance),
+            "COMPLIANCE" => Some(Self::Compliance),
+            _ => None,
+        }
+    }
+}
+
+/// Per-object S3/Tigris upload options for immutable sealed audit segments.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AuditSegmentPutOptions {
+    pub object_lock_mode: Option<ObjectLockMode>,
+    pub retain_until: Option<DateTime<Utc>>,
+}
+
+/// Outcome of an atomic conditional `PUT` (`If-None-Match: *`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConditionalPutOutcome {
+    Created,
+    AlreadyExists,
+}
+
+/// Metadata returned by `HEAD` against an archived audit segment in S3/Tigris.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ArchivedSegmentHead {
+    pub exists: bool,
+    pub content_length: Option<u64>,
+    pub etag: Option<String>,
+}
+
+/// 4b. Dedicated cold object storage outbound port for immutable PQ-encrypted audit segments.
+///
+/// Separated from [`BlobStoragePort`] so user blobs remain GDPR Art. 17 deletable while
+/// audit segments can optionally target an immutable WORM/Object-Lock bucket or prefix.
+#[async_trait]
+pub trait AuditArchiveStoragePort: Send + Sync + 'static {
+    /// Atomically uploads `encrypted_bytes` with `If-None-Match: *`.
+    /// Returns [`ConditionalPutOutcome::AlreadyExists`] on HTTP 412 (or S3 409 ConditionalRequestConflict).
+    async fn put_segment_if_none_match(
+        &self,
+        key: &str,
+        encrypted_bytes: Vec<u8>,
+        options: &AuditSegmentPutOptions,
+    ) -> AppResult<ConditionalPutOutcome>;
+
+    async fn get_segment(&self, key: &str) -> AppResult<Vec<u8>>;
+
+    async fn head_segment(&self, key: &str) -> AppResult<ArchivedSegmentHead>;
+
+    /// Lists relative object keys under `prefix` (e.g., `"audit/segments/"`) via `ListObjectsV2`.
+    async fn list_segments(&self, prefix: &str) -> AppResult<Vec<String>>;
+
+    fn archive_backend_name(&self) -> &'static str;
+}
+
+/// Configuration for a single segment archival run.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AuditArchiveRunOptions {
+    pub max_entries_per_segment: usize,
+    pub min_entries_per_segment: usize,
+    pub object_lock_mode: Option<ObjectLockMode>,
+    pub object_lock_retention_days: Option<u32>,
+}
+
+impl Default for AuditArchiveRunOptions {
+    fn default() -> Self {
+        Self {
+            max_entries_per_segment: distribuk_domain::DEFAULT_MAX_AUDIT_ENTRIES_PER_SEGMENT,
+            min_entries_per_segment: 1,
+            object_lock_mode: None,
+            object_lock_retention_days: None,
+        }
+    }
+}
+
+/// 4c. Secondary outbound port for sealing expired local hot audit entries to cold S3 segments
+/// and pruning them locally once cryptographically checkpointed.
+#[async_trait]
+pub trait AuditArchivePort: Send + Sync + 'static {
+    async fn archive_older_than(
+        &self,
+        cutoff: DateTime<Utc>,
+        options: &AuditArchiveRunOptions,
+    ) -> AppResult<AuditArchiveResult>;
+
+    async fn list_checkpoints(&self) -> AppResult<Vec<AuditSegmentCheckpoint>>;
 }
 
 /// 5. Configurable outbound email delivery port.

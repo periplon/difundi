@@ -376,19 +376,25 @@ impl AuditLogPort for MemAudit {
         let matched: Vec<_> = g.iter().rev().filter(|e| filter.matches(e)).cloned().collect();
         let total = matched.len() as u64;
         let entries = matched.into_iter().skip(filter.offset).take(filter.limit).collect();
-        Ok(AuditPage { entries, total, signer_key_id: self.crypto.signing_key_id() })
+        Ok(AuditPage {
+            entries,
+            total,
+            signer_key_id: self.crypto.signing_key_id(),
+            archived_total: 0,
+            includes_archived: filter.include_archived,
+        })
     }
     async fn verify_chain(&self) -> AppResult<AuditVerificationReport> {
         let g = self.entries.lock().unwrap();
-        Ok(AuditVerificationReport {
-            valid: true,
-            entries_verified: g.len() as u64,
-            signer_key_id: self.crypto.signing_key_id(),
-            ml_dsa_65_public_key_b64: self.crypto.signing_public_key_b64(),
-            first_sequence: g.first().map(|e| e.sequence),
-            last_sequence: g.last().map(|e| e.sequence),
-            errors: vec![],
-        })
+        Ok(AuditVerificationReport::unarchived(
+            true,
+            g.len() as u64,
+            self.crypto.signing_key_id(),
+            self.crypto.signing_public_key_b64(),
+            g.first().map(|e| e.sequence),
+            g.last().map(|e| e.sequence),
+            vec![],
+        ))
     }
     async fn export_proof_bundle(&self, filter: AuditQueryFilter) -> AppResult<SignedAuditProofBundle> {
         let g = self.entries.lock().unwrap();
@@ -442,7 +448,16 @@ impl OAuthProviderPort for FakeOAuth {
     fn build_authorization_url(&self, state: &str, cc: &str, nonce: &str) -> AppResult<String> {
         Ok(format!("https://oauth.local/auth?state={state}&cc={cc}&nonce={nonce}"))
     }
-    async fn exchange_code_for_userinfo(&self, _code: &str, _v: &str) -> AppResult<OAuthUserInfo> {
+    async fn exchange_code_for_userinfo(&self, code: &str, _v: &str) -> AppResult<OAuthUserInfo> {
+        if code == "non-admin-code" {
+            return Ok(OAuthUserInfo {
+                sub: "sub-bob".into(),
+                email: Email::parse("bob@partner.test").unwrap(),
+                email_verified: true,
+                display_name: "Bob".into(),
+                avatar_url: None,
+            });
+        }
         Ok(OAuthUserInfo {
             sub: "sub-1".into(),
             email: Email::parse("owner@acme.com").unwrap(),
@@ -1472,4 +1487,115 @@ async fn google_oauth_production_pages_logo_and_cancel_redirect() {
             "/?auth_error=oauth_failed"
         );
     }
+}
+
+async fn login_with_code(app: &axum::Router, code: &str) -> String {
+    let login_resp = app
+        .clone()
+        .oneshot(Request::get("/auth/google").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    let loc = login_resp
+        .headers()
+        .get(header::LOCATION)
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .to_owned();
+    let state_param = loc.split("state=").nth(1).unwrap().split('&').next().unwrap();
+    let cb_resp = app
+        .clone()
+        .oneshot(
+            Request::get(format!("/auth/callback?code={code}&state={state_param}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(cb_resp.status(), StatusCode::SEE_OTHER);
+    cb_resp
+        .headers()
+        .get(header::SET_COOKIE)
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .split(';')
+        .next()
+        .unwrap()
+        .to_owned()
+}
+
+#[tokio::test]
+async fn audit_http_verify_deep_requires_admin_and_include_archived_query_parses() {
+    let app = build_test_app(RateLimitConfig::default(), false);
+    let admin_cookie = login_with_code(&app, "ok-code").await;
+    let user_cookie = login_with_code(&app, "non-admin-code").await;
+
+    // 1. Admin GET /api/audit/verify?deep=true -> 200 OK
+    let admin_deep = app
+        .clone()
+        .oneshot(
+            Request::get("/api/audit/verify?deep=true")
+                .header(header::COOKIE, &admin_cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(admin_deep.status(), StatusCode::OK);
+    let admin_json = body_json(admin_deep).await;
+    assert_eq!(admin_json["valid"], true);
+
+    // 2. Non-admin GET /api/audit/verify?deep=true -> 403 FORBIDDEN
+    let user_deep = app
+        .clone()
+        .oneshot(
+            Request::get("/api/audit/verify?deep=true")
+                .header(header::COOKIE, &user_cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(user_deep.status(), StatusCode::FORBIDDEN);
+
+    // 3. Non-admin fast verify (default / ?deep=false) -> 200 OK
+    let user_fast = app
+        .clone()
+        .oneshot(
+            Request::get("/api/audit/verify?deep=false")
+                .header(header::COOKIE, &user_cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(user_fast.status(), StatusCode::OK);
+
+    // 4. GET /api/audit?include_archived=true|false & GET /api/audit/export?format=json&include_archived=false
+    let list_inc = app
+        .clone()
+        .oneshot(
+            Request::get("/api/audit?include_archived=true")
+                .header(header::COOKIE, &admin_cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(list_inc.status(), StatusCode::OK);
+    let list_json = body_json(list_inc).await;
+    assert_eq!(list_json["includes_archived"], true);
+
+    let export_hot = app
+        .clone()
+        .oneshot(
+            Request::get("/api/audit/export?format=json&include_archived=false")
+                .header(header::COOKIE, &admin_cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(export_hot.status(), StatusCode::OK);
 }

@@ -180,6 +180,10 @@ pub struct AuditQueryFilter {
     /// `target_id` is in `scoped_target_ids` (used for non-admin owners).
     pub scope_user_id: Option<UserId>,
     pub scoped_target_ids: Option<Vec<String>>,
+    /// When `true`, fetches and includes archived cold segments from S3/Tigris in addition to
+    /// hot local entries. Defaults to `false` so dashboard queries remain local-only with zero S3 I/O.
+    #[serde(default)]
+    pub include_archived: bool,
 }
 
 impl Default for AuditQueryFilter {
@@ -191,6 +195,7 @@ impl Default for AuditQueryFilter {
             target_id: None,
             scope_user_id: None,
             scoped_target_ids: None,
+            include_archived: false,
         }
     }
 }
@@ -228,6 +233,150 @@ pub struct AuditPage {
     pub entries: Vec<AuditEntry>,
     pub total: u64,
     pub signer_key_id: String,
+    /// Total number of archived entries anchored in local signed checkpoints (zero S3 GETs).
+    #[serde(default)]
+    pub archived_total: u64,
+    /// Whether this query included archived cold segments from S3/Tigris.
+    #[serde(default)]
+    pub includes_archived: bool,
+}
+
+/// Depth selector for audit chain verification.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AuditVerificationDepth {
+    /// Verifies all signed checkpoints + every hot local entry (zero S3 I/O).
+    #[default]
+    Fast,
+    /// Verifies all signed checkpoints + fetches/decrypts/verifies every archived S3 segment
+    /// and every entry `1..=N` end-to-end.
+    Deep,
+}
+
+/// Format version for `SealedAuditSegment` payloads stored inside `PqEnvelopeV1` in S3.
+pub const AUDIT_SEGMENT_FORMAT_VERSION: u8 = 1;
+
+/// Format version for `AuditSegmentCheckpoint` records stored in `audit/checkpoints.audit.enc`.
+pub const AUDIT_CHECKPOINT_FORMAT_VERSION: u8 = 1;
+
+/// Hard upper bound (32 MiB) on any single PQ-encrypted cold audit segment ciphertext.
+/// Shared across upload sealing and bounded S3 GET streaming to prevent OOM DoS.
+pub const MAX_AUDIT_SEGMENT_CIPHERTEXT_BYTES: usize = 32 * 1024 * 1024;
+
+/// Default maximum entries packed into a single sealed cold audit segment (~20 MiB ciphertext).
+pub const DEFAULT_MAX_AUDIT_ENTRIES_PER_SEGMENT: usize = 4_000;
+
+/// Canonical relative S3 key for a sealed audit segment:
+/// `audit/segments/{from_sequence:012}-{to_sequence:012}.segment.enc`.
+pub fn audit_segment_key(from_sequence: u64, to_sequence: u64) -> String {
+    format!("audit/segments/{from_sequence:012}-{to_sequence:012}.segment.enc")
+}
+
+/// Deterministic payload hashed (`b"distribuk-audit-checkpoint-v1|" || json`)
+/// and ML-DSA-65 signed to produce [`AuditSegmentCheckpoint`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CanonicalAuditCheckpointPayload {
+    pub version: u8,
+    pub checkpoint_index: u64,
+    pub from_sequence: u64,
+    pub to_sequence: u64,
+    pub entry_count: u64,
+    pub first_timestamp: DateTime<Utc>,
+    pub last_timestamp: DateTime<Utc>,
+    pub prev_checkpoint_hash: Sha256Hex,
+    pub prev_entry_hash: Sha256Hex,
+    pub first_entry_hash: Sha256Hex,
+    pub last_entry_hash: Sha256Hex,
+    pub entries_digest_sha256: Sha256Hex,
+    pub segment_key: String,
+    pub segment_ciphertext_sha256: Sha256Hex,
+    pub segment_ciphertext_bytes: u64,
+    pub archived_at: DateTime<Utc>,
+    pub signer_key_id: String,
+}
+
+/// Tamper-evident, hash-chained, ML-DSA-65-signed checkpoint anchoring an immutable cold S3 segment.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AuditSegmentCheckpoint {
+    pub version: u8,
+    pub checkpoint_index: u64,
+    pub from_sequence: u64,
+    pub to_sequence: u64,
+    pub entry_count: u64,
+    pub first_timestamp: DateTime<Utc>,
+    pub last_timestamp: DateTime<Utc>,
+    pub prev_checkpoint_hash: Sha256Hex,
+    pub prev_entry_hash: Sha256Hex,
+    pub first_entry_hash: Sha256Hex,
+    pub last_entry_hash: Sha256Hex,
+    pub entries_digest_sha256: Sha256Hex,
+    pub segment_key: String,
+    pub segment_ciphertext_sha256: Sha256Hex,
+    pub segment_ciphertext_bytes: u64,
+    pub archived_at: DateTime<Utc>,
+    pub signer_key_id: String,
+    pub checkpoint_hash: Sha256Hex,
+    pub signature_alg: String,
+    pub signature_b64: String,
+}
+
+impl AuditSegmentCheckpoint {
+    pub fn to_canonical_payload(&self) -> CanonicalAuditCheckpointPayload {
+        CanonicalAuditCheckpointPayload {
+            version: self.version,
+            checkpoint_index: self.checkpoint_index,
+            from_sequence: self.from_sequence,
+            to_sequence: self.to_sequence,
+            entry_count: self.entry_count,
+            first_timestamp: self.first_timestamp,
+            last_timestamp: self.last_timestamp,
+            prev_checkpoint_hash: self.prev_checkpoint_hash.clone(),
+            prev_entry_hash: self.prev_entry_hash.clone(),
+            first_entry_hash: self.first_entry_hash.clone(),
+            last_entry_hash: self.last_entry_hash.clone(),
+            entries_digest_sha256: self.entries_digest_sha256.clone(),
+            segment_key: self.segment_key.clone(),
+            segment_ciphertext_sha256: self.segment_ciphertext_sha256.clone(),
+            segment_ciphertext_bytes: self.segment_ciphertext_bytes,
+            archived_at: self.archived_at,
+            signer_key_id: self.signer_key_id.clone(),
+        }
+    }
+}
+
+/// Plaintext JSON payload sealed inside `PqEnvelopeV1` with AAD
+/// `distribuk:v1:audit:segment:{from_sequence}-{to_sequence}`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SealedAuditSegment {
+    pub version: u8,
+    pub from_sequence: u64,
+    pub to_sequence: u64,
+    pub prev_entry_hash: Sha256Hex,
+    pub first_entry_hash: Sha256Hex,
+    pub last_entry_hash: Sha256Hex,
+    pub entries_digest_sha256: Sha256Hex,
+    pub sealed_at: DateTime<Utc>,
+    pub entries: Vec<AuditEntry>,
+}
+
+/// Outcome of a single segment archival run (`AuditArchivePort::archive_older_than`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AuditArchiveResult {
+    pub checkpoint: Option<AuditSegmentCheckpoint>,
+    pub entries_archived: u64,
+    pub local_files_pruned: u64,
+    pub bytes_uploaded: u64,
+    pub resumed_from_existing_segment: bool,
+}
+
+/// Aggregate summary returned by a multi-segment archival sweep (e.g., background reaper tick).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AuditArchivalSummary {
+    pub segments_sealed: u64,
+    pub entries_archived: u64,
+    pub entries_pruned_locally: u64,
+    pub bytes_uploaded: u64,
+    pub last_archived_sequence: Option<u64>,
 }
 
 /// Individual integrity violation reported by `AuditLogPort::verify_chain`.
@@ -247,6 +396,65 @@ pub struct AuditVerificationReport {
     pub first_sequence: Option<u64>,
     pub last_sequence: Option<u64>,
     pub errors: Vec<AuditVerificationError>,
+    /// Verification depth used (`fast` = checkpoints + hot suffix; `deep` = checkpoints + all S3 segments + hot suffix).
+    #[serde(default)]
+    pub verification_depth: AuditVerificationDepth,
+    /// Convenience boolean matching `verification_depth == AuditVerificationDepth::Deep`.
+    #[serde(default)]
+    pub deep_verified: bool,
+    /// Number of signed checkpoints verified locally.
+    #[serde(default)]
+    pub checkpoints_verified: u64,
+    /// Total archived segments anchored by local checkpoints.
+    #[serde(default)]
+    pub archived_segments_count: u64,
+    /// Number of archived S3 segments downloaded, decrypted, and verified (non-zero only in `deep` mode).
+    #[serde(default)]
+    pub archived_segments_verified: u64,
+    /// Number of hot local entries verified individually.
+    #[serde(default)]
+    pub hot_entries_verified: u64,
+    /// Number of archived entries verified individually (non-zero only in `deep` mode).
+    #[serde(default)]
+    pub archived_entries_verified: u64,
+    /// Total archived entries covered by verified signed checkpoints.
+    #[serde(default)]
+    pub archived_entries_covered: u64,
+    /// Sequence number of the last archived entry, if any segment has been sealed.
+    #[serde(default)]
+    pub last_archived_sequence: Option<u64>,
+}
+
+impl AuditVerificationReport {
+    /// Constructs a report for an unarchived local-only audit chain.
+    pub fn unarchived(
+        valid: bool,
+        entries_verified: u64,
+        signer_key_id: String,
+        ml_dsa_65_public_key_b64: String,
+        first_sequence: Option<u64>,
+        last_sequence: Option<u64>,
+        errors: Vec<AuditVerificationError>,
+    ) -> Self {
+        Self {
+            valid,
+            entries_verified,
+            signer_key_id,
+            ml_dsa_65_public_key_b64,
+            first_sequence,
+            last_sequence,
+            errors,
+            verification_depth: AuditVerificationDepth::Fast,
+            deep_verified: false,
+            checkpoints_verified: 0,
+            archived_segments_count: 0,
+            archived_segments_verified: 0,
+            hot_entries_verified: entries_verified,
+            archived_entries_verified: 0,
+            archived_entries_covered: 0,
+            last_archived_sequence: None,
+        }
+    }
 }
 
 /// Deterministic payload signed to produce `SignedAuditProofBundle::bundle_signature_b64`.

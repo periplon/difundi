@@ -58,6 +58,8 @@ export async function startDistribukInstance({
   quotas = {},
   adminEmails = ['alice@acme.test'],
   rateLimits = {},
+  reaperIntervalSecs = null,
+  extraEnv = {},
 } = {}) {
   if (!fs.existsSync(SERVER_BIN)) {
     throw new Error(`Compiled binary not found at ${SERVER_BIN}`);
@@ -105,6 +107,15 @@ export async function startDistribukInstance({
     env.DISTRIBUK_S3_FORCE_PATH_STYLE = 'true';
     env.DISTRIBUK_S3_ACCESS_KEY_ID = s3.accessKeyId;
     env.DISTRIBUK_S3_SECRET_ACCESS_KEY = s3.secretAccessKey;
+  }
+
+  if (reaperIntervalSecs !== null) {
+    env.DISTRIBUK_REAPER_INTERVAL_SECS = String(reaperIntervalSecs);
+  }
+  for (const [k, v] of Object.entries(extraEnv)) {
+    if (v !== undefined && v !== null) {
+      env[k] = String(v);
+    }
   }
 
   const logLines = [];

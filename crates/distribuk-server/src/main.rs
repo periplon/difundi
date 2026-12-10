@@ -38,6 +38,7 @@ async fn main() {
     let reaper_handle = spawn_reaper(
         composed.auth,
         composed.shares,
+        composed.audit,
         composed.config.server.reaper_interval_secs,
         shutdown_rx,
     );
@@ -47,6 +48,8 @@ async fn main() {
         public_base_url = %composed.config.server.public_base_url,
         blob_backend = %composed.blob_backend,
         email_provider = %composed.email_provider,
+        audit_archive_enabled = composed.audit_archive_enabled,
+        audit_local_retention_secs = ?composed.audit_local_retention_secs,
         signing_key_id = %composed.signing_key_id,
         "Distribuk server listening (ML-KEM-1024+X25519 at rest, ML-DSA-65 audit signatures, ZERO database)"
     );

@@ -2,12 +2,13 @@ use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use distribuk_domain::{
     AbuseReportCategory, AbuseReportId, AbuseReportStatus, AccessPolicy, Asset, AssetGroup,
-    AssetId, AuditPage, AuditQueryFilter, AuditVerificationReport, AuthenticatedPrincipal,
-    ComplianceJurisdiction, ConsentId, ConsentPreferences, CookieCatalogEntry, DataControllerInfo,
-    Email, ExpirationPolicy, GroupId, JurisdictionRules, LegalDocumentKind, Locale, LocaleMetadata,
-    PersonalDataExportArchive, QuotaOverride, SafeFilename, Session, SessionId,
-    Sha256Hex, Share, ShareId, ShareLifecycleState, ShareTarget, ShareToken,
-    SignedAuditProofBundle, TextDirection, User, UserId, UserQuotaStatus,
+    AssetId, AuditArchivalSummary, AuditPage, AuditQueryFilter, AuditVerificationDepth,
+    AuditVerificationReport, AuthenticatedPrincipal, ComplianceJurisdiction, ConsentId,
+    ConsentPreferences, CookieCatalogEntry, DataControllerInfo, Email, ExpirationPolicy, GroupId,
+    JurisdictionRules, LegalDocumentKind, Locale, LocaleMetadata, PersonalDataExportArchive,
+    QuotaOverride, SafeFilename, Session, SessionId, Sha256Hex, Share, ShareId,
+    ShareLifecycleState, ShareTarget, ShareToken, SignedAuditProofBundle, TextDirection, User,
+    UserId, UserQuotaStatus,
 };
 use serde::{Deserialize, Serialize};
 
@@ -271,6 +272,20 @@ pub trait AuditUseCases: Send + Sync + 'static {
         caller: &AuthenticatedPrincipal,
         client_ip: Option<&str>,
     ) -> AppResult<AuditVerificationReport>;
+
+    async fn verify_audit_log_with_depth(
+        &self,
+        caller: &AuthenticatedPrincipal,
+        depth: AuditVerificationDepth,
+        client_ip: Option<&str>,
+    ) -> AppResult<AuditVerificationReport> {
+        let _ = depth;
+        self.verify_audit_log(caller, client_ip).await
+    }
+
+    async fn archive_expired_local_entries(&self) -> AppResult<AuditArchivalSummary> {
+        Ok(AuditArchivalSummary::default())
+    }
 
     async fn export_audit_json(
         &self,

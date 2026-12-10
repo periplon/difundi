@@ -15,9 +15,13 @@ pub mod quota;
 pub mod value_objects;
 
 pub use audit::{
-    AuditActor, AuditEntry, AuditEntryDraft, AuditEventType, AuditOutcome, AuditPage,
-    AuditQueryFilter, AuditVerificationError, AuditVerificationReport, CanonicalAuditPayload,
-    CanonicalAuditProofBundlePayload, SignedAuditProofBundle,
+    AUDIT_CHECKPOINT_FORMAT_VERSION, AUDIT_SEGMENT_FORMAT_VERSION, AuditActor,
+    AuditArchivalSummary, AuditArchiveResult, AuditEntry, AuditEntryDraft, AuditEventType,
+    AuditOutcome, AuditPage, AuditQueryFilter, AuditSegmentCheckpoint, AuditVerificationDepth,
+    AuditVerificationError, AuditVerificationReport, CanonicalAuditCheckpointPayload,
+    CanonicalAuditPayload, CanonicalAuditProofBundlePayload, DEFAULT_MAX_AUDIT_ENTRIES_PER_SEGMENT,
+    MAX_AUDIT_SEGMENT_CIPHERTEXT_BYTES, SealedAuditSegment, SignedAuditProofBundle,
+    audit_segment_key,
 };
 pub use compliance::{
     AbuseReport, AbuseReportCategory, AbuseReportId, AbuseReportStatus,

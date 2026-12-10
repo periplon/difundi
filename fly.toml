@@ -47,7 +47,22 @@ primary_region = "ams"
   #      fly secrets set DISTRIBUK_S3_BUCKET=... DISTRIBUK_S3_ACCESS_KEY_ID=... DISTRIBUK_S3_SECRET_ACCESS_KEY=...
   #
   # Note: Even with S3 blobs, /data holds PQ-encrypted metadata, master keys,
-  # and the ML-DSA-65 signed audit log — keep `--ha=false` (1 Machine).
+  # and the hot ML-DSA-65 signed audit log — keep `--ha=false` (1 Machine).
+  #
+  # ----------------------------------------------------------------------------
+  # Optional Bounded Local Audit Log + Immutable S3/Tigris Segment Archival
+  # ----------------------------------------------------------------------------
+  # Keep only the last 7 or 30 days of audit entries on the local `/data` Fly
+  # Volume while sealing older entries into immutable PQ-encrypted S3/Tigris
+  # segments anchored by ML-DSA-65 signed local checkpoints.
+  # When a Tigris bucket is attached via `fly storage create`, simply set:
+  #   DISTRIBUK_AUDIT_LOCAL_RETENTION_DAYS = "30"   # or "7" for 1-week local disk
+  #   DISTRIBUK_AUDIT_ARCHIVE_MIN_ENTRIES = "1"
+  #   DISTRIBUK_AUDIT_S3_CONSISTENT = "true"
+  # Optional WORM Object Lock (recommended with a dedicated DISTRIBUK_AUDIT_S3_*
+  # bucket so user `blobs/` stay GDPR Art. 17 deletable):
+  #   DISTRIBUK_AUDIT_S3_OBJECT_LOCK_MODE = "GOVERNANCE" # or "COMPLIANCE"
+  #   DISTRIBUK_AUDIT_S3_OBJECT_LOCK_DAYS = "365"
 
 # Persistent encrypted Fly Volume for zero-DB PQ-encrypted files + fs2 locks.
 # IMPORTANT: Always deploy with `--ha=false` (1 Machine) to prevent split-brain.

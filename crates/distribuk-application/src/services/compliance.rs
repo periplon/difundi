@@ -445,6 +445,7 @@ impl ComplianceUseCases for ComplianceService {
                 target_id: None,
                 scope_user_id: Some(user.id),
                 scoped_target_ids: Some(scoped_target_ids),
+                include_archived: true,
             })
             .await?;
 

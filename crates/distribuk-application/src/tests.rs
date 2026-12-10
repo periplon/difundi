@@ -657,6 +657,8 @@ impl AuditLogPort for InMemoryAuditLog {
             entries: paged,
             total,
             signer_key_id: self.crypto.signing_key_id(),
+            archived_total: 0,
+            includes_archived: filter.include_archived,
         })
     }
 
@@ -704,15 +706,15 @@ impl AuditLogPort for InMemoryAuditLog {
             expected_prev = entry.entry_hash.clone();
         }
 
-        Ok(AuditVerificationReport {
-            valid: errors.is_empty(),
-            entries_verified: entries.len() as u64,
-            signer_key_id: self.crypto.signing_key_id(),
-            ml_dsa_65_public_key_b64: self.crypto.signing_public_key_b64(),
-            first_sequence: entries.first().map(|e| e.sequence),
-            last_sequence: entries.last().map(|e| e.sequence),
+        Ok(AuditVerificationReport::unarchived(
+            errors.is_empty(),
+            entries.len() as u64,
+            self.crypto.signing_key_id(),
+            self.crypto.signing_public_key_b64(),
+            entries.first().map(|e| e.sequence),
+            entries.last().map(|e| e.sequence),
             errors,
-        })
+        ))
     }
 
     async fn export_proof_bundle(

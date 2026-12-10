@@ -29,8 +29,8 @@
   - Notifications for share invites (never containing passphrases), download receipts, expiry alerts, and unauthorized access alerts.
 - **Google OAuth2 Authentication (`crates/distribuk-auth`)**
   - Authorization Code flow with PKCE (`S256`), single-use CSRF `state`, `email_verified` enforcement, and `HttpOnly` / `SameSite=Lax` (+ `Secure` on HTTPS) session cookies.
-- **Tamper-Proof Downloadable Audit Log**
-  - Sequential append-only hash-chained + ML-DSA-65 signed ledger with live cryptographic chain verification and downloadable Signed JSON Proof Bundles & CSV exports (with formula-injection neutralization).
+- **Tamper-Proof Downloadable Audit Log with Optional S3/Tigris Hot/Cold Archival**
+  - Sequential append-only hash-chained + ML-DSA-65 signed ledger with live fast (`GET /api/audit/verify`) and deep end-to-end S3 (`?deep=true`) cryptographic chain verification, optional bounded local retention (`DISTRIBUK_AUDIT_LOCAL_RETENTION_DAYS=7|30`) sealing older segments into immutable PQ-encrypted S3/Tigris objects (with `If-None-Match: *`, `X-Tigris-Consistent: true`, and optional S3 Object Lock), and downloadable Signed JSON Proof Bundles & CSV exports (with formula-injection neutralization).
 - **Hexagonal Architecture (Ports & Adapters), SOLID & Clean Architecture**
   - 8-crate Cargo workspace (`distribuk-domain`, `distribuk-application`, `distribuk-crypto`, `distribuk-storage`, `distribuk-email`, `distribuk-auth`, `distribuk-web`, `distribuk-server`) with `unsafe_code = "forbid"`.
   - See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for full architecture and API reference.
@@ -41,7 +41,7 @@
   - **WCAG 2.2 AA/AAA Accessibility Preferences Drawer** (`Alt+A`: High-Contrast AAA, 100%–150% Text Scale, Dyslexia-Friendly Reading, Reduced Motion, Enhanced Focus Rings, ARIA `tablist` keyboard nav, modal focus traps).
   - See [docs/COMPLIANCE_AND_I18N.md](docs/COMPLIANCE_AND_I18N.md) for the complete compliance specification.
 - **Formal Verification with Verus (`formal/`)**
-  - **116 verified proof obligations across 4 proof modules with 0 errors** under `verus --no-cheating` (`expiration_and_access.rs`, `quota_enforcement.rs`, `audit_chain.rs`, and `compliance_and_consent.rs`) covering expiration & access control, per-recipient caps, overflow-safe quota enforcement, 1-based tamper-proof audit chains, opt-in prior consent soundness, `Sec-GPC: 1` dominance, retention upper bounds, and DSAR erasure soundness.
+  - **151 verified proof obligations across 4 proof modules with 0 errors** under `verus --no-cheating` (`expiration_and_access.rs`, `quota_enforcement.rs`, `audit_chain.rs`, and `compliance_and_consent.rs`) covering expiration & access control, per-recipient caps, overflow-safe quota enforcement, 1-based tamper-proof audit chains, segmented hot/cold checkpointed archival & pruning soundness, opt-in prior consent soundness, `Sec-GPC: 1` dominance, retention upper bounds, and DSAR erasure soundness.
 
 ---
 

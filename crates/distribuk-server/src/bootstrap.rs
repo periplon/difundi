@@ -5,11 +5,12 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use axum::Router;
 use distribuk_application::{
-    AppResult, ApplicationError, AssetService, AuditLogPort, AuditService, AuthService,
-    AuthServiceConfig, AuthUseCases, BlobStoragePort, BlockingExecutorPort, BlockingJob,
-    ClockPort, ComplianceService, ComplianceServiceConfig, CryptoPort, DownloadService,
-    EmailCaptureReadPort, EmailPort, IdGeneratorPort, MetadataStorePort, OAuthProviderPort,
-    ShareService, ShareUseCases, UserQuotaService,
+    AppResult, ApplicationError, AssetService, AuditArchivePolicy, AuditArchivePort,
+    AuditArchiveRunOptions, AuditArchiveStoragePort, AuditLogPort, AuditService, AuditUseCases,
+    AuthService, AuthServiceConfig, AuthUseCases, BlobStoragePort, BlockingExecutorPort,
+    BlockingJob, ClockPort, ComplianceService, ComplianceServiceConfig, CryptoPort,
+    DownloadService, EmailCaptureReadPort, EmailPort, IdGeneratorPort, MetadataStorePort,
+    OAuthProviderPort, ShareService, ShareUseCases, UserQuotaService,
 };
 use distribuk_auth::{GoogleOAuth2Adapter, GoogleOAuth2Config, RandomIdGenerator, SystemClock};
 use distribuk_crypto::PqCryptoAdapter;
@@ -46,15 +47,30 @@ pub struct ComposedApp {
     pub router: Router,
     pub auth: Arc<dyn AuthUseCases>,
     pub shares: Arc<dyn ShareUseCases>,
+    pub audit: Arc<dyn AuditUseCases>,
     pub config: DistribukConfig,
     pub signing_key_id: String,
     pub blob_backend: String,
     pub email_provider: String,
+    pub audit_archive_enabled: bool,
+    pub audit_local_retention_secs: Option<u64>,
 }
 
 /// Executes the full startup & dependency-injection sequence (ARCHITECTURE.md §10.3).
 pub async fn compose_application(config: DistribukConfig) -> Result<ComposedApp, BoxError> {
     let data_dir = &config.storage.data_dir;
+
+    // 0. Fail-fast validate optional S3/Tigris segmented audit archival configuration.
+    let resolved_audit_archive = config.storage.resolve_audit_archive()?;
+    let read_only_audit_s3 = if resolved_audit_archive.is_none() {
+        config.storage.resolve_read_only_audit_archive_s3()?
+    } else {
+        None
+    };
+    let audit_archive_enabled = resolved_audit_archive.is_some();
+    let audit_local_retention_secs = resolved_audit_archive
+        .as_ref()
+        .map(|cfg| cfg.local_retention_secs);
 
     // 1. Ensure data_dir directory tree exists with strict owner-only 0700 permissions on Unix.
     ensure_dir(data_dir, true)?;
@@ -86,15 +102,65 @@ pub async fn compose_application(config: DistribukConfig) -> Result<ComposedApp,
     let clock: Arc<dyn ClockPort> = Arc::new(SystemClock);
     let ids: Arc<dyn IdGeneratorPort> = Arc::new(RandomIdGenerator::new(Arc::clone(&crypto)));
 
-    // 4. Instantiate plain-file PQ-encrypted MetadataStore & AuditLog.
+    // 4. Instantiate plain-file PQ-encrypted MetadataStore & AuditLog (with optional S3 cold archival).
     let metadata: Arc<dyn MetadataStorePort> =
         Arc::new(EncryptedFileMetadataStore::new(data_dir, Arc::clone(&crypto))?);
-    let audit_log: Arc<dyn AuditLogPort> = Arc::new(EncryptedFileAuditLog::new(
+    let mut file_audit_log = EncryptedFileAuditLog::new(
         data_dir,
         Arc::clone(&crypto),
         Arc::clone(&clock),
         Arc::clone(&ids),
-    )?);
+    )?;
+    let audit_archive_policy = if let Some(ref archive_cfg) = resolved_audit_archive {
+        let archive_s3_cfg = S3Config {
+            bucket: archive_cfg.bucket.clone(),
+            region: archive_cfg.region.clone(),
+            endpoint_url: archive_cfg.endpoint_url.clone(),
+            prefix: archive_cfg.prefix.clone(),
+            force_path_style: archive_cfg.force_path_style,
+            access_key_id: archive_cfg.access_key_id.clone(),
+            secret_access_key: archive_cfg.secret_access_key.clone(),
+            session_token: archive_cfg.session_token.clone(),
+        };
+        let archive_storage: Arc<dyn AuditArchiveStoragePort> = Arc::new(
+            S3BlobStorage::new(archive_s3_cfg, Arc::clone(&clock))?
+                .with_tigris_consistent(archive_cfg.tigris_consistent),
+        );
+        file_audit_log = file_audit_log.with_archive_storage(archive_storage);
+        Some(AuditArchivePolicy::new(
+            archive_cfg.local_retention_secs,
+            AuditArchiveRunOptions {
+                max_entries_per_segment: archive_cfg.max_entries_per_segment,
+                min_entries_per_segment: archive_cfg.min_entries,
+                object_lock_mode: archive_cfg.object_lock_mode,
+                object_lock_retention_days: archive_cfg.object_lock_days,
+            },
+        ))
+    } else if let Some(ref ro_s3) = read_only_audit_s3 {
+        // Attach read-only S3 access when pruning is paused (local_retention_days == 0) so
+        // previously archived segments remain readable for deep verify, export, and GDPR DSAR.
+        let archive_s3_cfg = S3Config {
+            bucket: ro_s3.bucket.clone(),
+            region: ro_s3.region.clone(),
+            endpoint_url: ro_s3.endpoint_url.clone(),
+            prefix: ro_s3.prefix.clone(),
+            force_path_style: ro_s3.force_path_style,
+            access_key_id: ro_s3.access_key_id.clone(),
+            secret_access_key: ro_s3.secret_access_key.clone(),
+            session_token: ro_s3.session_token.clone(),
+        };
+        let archive_storage: Arc<dyn AuditArchiveStoragePort> = Arc::new(
+            S3BlobStorage::new(archive_s3_cfg, Arc::clone(&clock))?
+                .with_tigris_consistent(ro_s3.tigris_consistent),
+        );
+        file_audit_log = file_audit_log.with_archive_storage(archive_storage);
+        None
+    } else {
+        None
+    };
+    let file_audit_log = Arc::new(file_audit_log);
+    let audit_log: Arc<dyn AuditLogPort> = file_audit_log.clone();
+    let audit_archiver: Arc<dyn AuditArchivePort> = file_audit_log;
 
     // 5. Instantiate configured BlobStoragePort (local_fs | s3).
     let blob_backend_cfg = config.storage.blob_backend.trim().to_ascii_lowercase();
@@ -273,11 +339,16 @@ pub async fn compose_application(config: DistribukConfig) -> Result<ComposedApp,
         .with_blocking_executor(Arc::clone(&blocking)),
     );
 
-    let audit_service = Arc::new(AuditService::new(
+    let mut audit_service_inner = AuditService::new(
         Arc::clone(&audit_log),
         Arc::clone(&metadata),
         Arc::clone(&crypto),
-    ));
+    );
+    if let Some(policy) = audit_archive_policy {
+        audit_service_inner =
+            audit_service_inner.with_archiver(audit_archiver, Arc::clone(&clock), policy);
+    }
+    let audit_service: Arc<dyn AuditUseCases> = Arc::new(audit_service_inner);
 
     let quota_service = Arc::new(UserQuotaService::new(
         Arc::clone(&metadata),
@@ -336,7 +407,7 @@ pub async fn compose_application(config: DistribukConfig) -> Result<ComposedApp,
         asset_service,
         Arc::clone(&share_service),
         download_service,
-        audit_service,
+        Arc::clone(&audit_service),
         quota_service,
         compliance_service,
         clock,
@@ -350,10 +421,13 @@ pub async fn compose_application(config: DistribukConfig) -> Result<ComposedApp,
         router,
         auth: auth_service,
         shares: share_service,
+        audit: audit_service,
         config,
         signing_key_id,
         blob_backend,
         email_provider,
+        audit_archive_enabled,
+        audit_local_retention_secs,
     })
 }
 

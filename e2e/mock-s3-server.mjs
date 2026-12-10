@@ -17,6 +17,37 @@ function deriveSigningKey(secretKey, dateStamp, region, service) {
   return hmacSha256(kService, 'aws4_request');
 }
 
+function encodeRfc3986(str) {
+  return encodeURIComponent(str).replace(
+    /[!'()*]/g,
+    (ch) => `%${ch.charCodeAt(0).toString(16).toUpperCase()}`
+  );
+}
+
+function buildCanonicalQueryString(searchParams) {
+  const pairs = [];
+  for (const [k, v] of searchParams.entries()) {
+    pairs.push([encodeRfc3986(k), encodeRfc3986(v)]);
+  }
+  pairs.sort((a, b) => {
+    if (a[0] < b[0]) return -1;
+    if (a[0] > b[0]) return 1;
+    if (a[1] < b[1]) return -1;
+    if (a[1] > b[1]) return 1;
+    return 0;
+  });
+  return pairs.map(([k, v]) => `${k}=${v}`).join('&');
+}
+
+function escapeXml(str) {
+  return String(str)
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&apos;');
+}
+
 function readRawBody(req) {
   return new Promise((resolve, reject) => {
     const chunks = [];
@@ -26,7 +57,7 @@ function readRawBody(req) {
   });
 }
 
-function verifyAwsSigV4(req, rawUrlPath, bodyBuf, { accessKeyId, secretAccessKey, region }) {
+function verifyAwsSigV4(req, parsedUrl, bodyBuf, { accessKeyId, secretAccessKey, region }) {
   const auth = req.headers.authorization || '';
   const match =
     /^AWS4-HMAC-SHA256\s+Credential=([^/]+)\/(\d{8})\/([^/]+)\/s3\/aws4_request,\s*SignedHeaders=([^,]+),\s*Signature=([0-9a-f]{64})$/.exec(
@@ -65,13 +96,15 @@ function verifyAwsSigV4(req, rawUrlPath, bodyBuf, { accessKeyId, secretAccessKey
     if (val === undefined) {
       return { ok: false, reason: `Signed header missing: ${h}` };
     }
-    canonicalHeaders += `${h.toLowerCase()}:${String(val).trim()}\n`;
+    const normalized = String(val).trim().replace(/[ \t]+/g, ' ');
+    canonicalHeaders += `${h.toLowerCase()}:${normalized}\n`;
   }
 
+  const canonicalQuery = buildCanonicalQueryString(parsedUrl.searchParams);
   const canonicalRequest = [
     req.method.toUpperCase(),
-    rawUrlPath,
-    '',
+    parsedUrl.pathname,
+    canonicalQuery,
     canonicalHeaders.slice(0, -1) + '\n',
     signedHeadersStr,
     contentSha256,
@@ -104,40 +137,220 @@ export async function startMockS3Server({
   region = 'us-east-1',
 } = {}) {
   const objects = new Map(); // path -> Buffer
+  const objectMeta = new Map(); // path -> metadata object
+  const requestLog = [];
   const stats = {
     puts: 0,
     gets: 0,
     heads: 0,
     deletes: 0,
+    lists: 0,
+    preconditionFailed: 0,
     sigV4Verified: 0,
     sigV4Failed: 0,
+  };
+
+  const isLocked = (rawPath, req) => {
+    const meta = objectMeta.get(rawPath);
+    if (!meta || !meta.objectLockMode || !meta.objectLockRetainUntilDate) {
+      return false;
+    }
+    const retainUntilMs = Date.parse(meta.objectLockRetainUntilDate);
+    if (Number.isNaN(retainUntilMs) || retainUntilMs <= Date.now()) {
+      return false;
+    }
+    if (
+      meta.objectLockMode === 'GOVERNANCE' &&
+      String(req.headers['x-amz-bypass-governance-retention'] || '').toLowerCase() === 'true'
+    ) {
+      return false;
+    }
+    return true;
   };
 
   const server = http.createServer(async (req, res) => {
     try {
       const parsed = new URL(req.url || '/', 'http://127.0.0.1');
       const rawPath = parsed.pathname;
-      const bodyBuf = req.method === 'PUT' || req.method === 'POST' ? await readRawBody(req) : Buffer.alloc(0);
+      const bodyBuf =
+        req.method === 'PUT' || req.method === 'POST' ? await readRawBody(req) : Buffer.alloc(0);
 
-      const sigCheck = verifyAwsSigV4(req, rawPath, bodyBuf, {
+      const logEntry = {
+        method: req.method.toUpperCase(),
+        path: rawPath,
+        query: parsed.search,
+        status: 0,
+        headers: { ...req.headers },
+      };
+
+      const finish = (status, headers = {}, body = undefined) => {
+        logEntry.status = status;
+        requestLog.push(logEntry);
+        res.writeHead(status, headers);
+        res.end(body);
+      };
+
+      const sigCheck = verifyAwsSigV4(req, parsed, bodyBuf, {
         accessKeyId,
         secretAccessKey,
         region,
       });
       if (!sigCheck.ok) {
         stats.sigV4Failed += 1;
-        res.writeHead(403, { 'Content-Type': 'application/xml' });
-        res.end(`<Error><Code>SignatureDoesNotMatch</Code><Message>${sigCheck.reason}</Message></Error>`);
+        finish(
+          403,
+          { 'Content-Type': 'application/xml' },
+          `<Error><Code>SignatureDoesNotMatch</Code><Message>${escapeXml(sigCheck.reason)}</Message></Error>`
+        );
         return;
       }
       stats.sigV4Verified += 1;
 
       if (req.method === 'PUT') {
+        if (req.headers['if-none-match'] === '*' && objects.has(rawPath)) {
+          stats.preconditionFailed += 1;
+          finish(
+            412,
+            { 'Content-Type': 'application/xml' },
+            '<Error><Code>PreconditionFailed</Code><Message>At least one of the pre-conditions you specified did not hold</Message></Error>'
+          );
+          return;
+        }
+        if (objects.has(rawPath) && isLocked(rawPath, req)) {
+          finish(
+            403,
+            { 'Content-Type': 'application/xml' },
+            '<Error><Code>AccessDenied</Code><Message>Object is locked by S3 Object Lock retention</Message></Error>'
+          );
+          return;
+        }
+
+        const lockMode = req.headers['x-amz-object-lock-mode']
+          ? String(req.headers['x-amz-object-lock-mode']).toUpperCase()
+          : null;
+        const retainUntil = req.headers['x-amz-object-lock-retain-until-date']
+          ? String(req.headers['x-amz-object-lock-retain-until-date'])
+          : null;
+        const contentMd5 = req.headers['content-md5'] ? String(req.headers['content-md5']) : null;
+
+        if (contentMd5) {
+          const actualMd5B64 = crypto.createHash('md5').update(bodyBuf).digest('base64');
+          if (contentMd5 !== actualMd5B64) {
+            finish(
+              400,
+              { 'Content-Type': 'application/xml' },
+              `<Error><Code>BadDigest</Code><Message>Content-MD5 mismatch: got ${escapeXml(contentMd5)} expected ${escapeXml(actualMd5B64)}</Message></Error>`
+            );
+            return;
+          }
+        }
+
+        if (retainUntil && !lockMode) {
+          finish(
+            400,
+            { 'Content-Type': 'application/xml' },
+            '<Error><Code>InvalidArgument</Code><Message>x-amz-object-lock-retain-until-date requires x-amz-object-lock-mode</Message></Error>'
+          );
+          return;
+        }
+
+        if (lockMode) {
+          if (lockMode !== 'GOVERNANCE' && lockMode !== 'COMPLIANCE') {
+            finish(
+              400,
+              { 'Content-Type': 'application/xml' },
+              '<Error><Code>InvalidArgument</Code><Message>Invalid x-amz-object-lock-mode</Message></Error>'
+            );
+            return;
+          }
+          const retainMs = retainUntil ? Date.parse(retainUntil) : Number.NaN;
+          if (!retainUntil || Number.isNaN(retainMs) || retainMs <= Date.now()) {
+            finish(
+              400,
+              { 'Content-Type': 'application/xml' },
+              '<Error><Code>InvalidArgument</Code><Message>x-amz-object-lock-retain-until-date must be a valid future ISO-8601 timestamp</Message></Error>'
+            );
+            return;
+          }
+          if (!contentMd5) {
+            finish(
+              400,
+              { 'Content-Type': 'application/xml' },
+              '<Error><Code>InvalidRequest</Code><Message>Content-MD5 is required for Object Lock PUT</Message></Error>'
+            );
+            return;
+          }
+        }
+
         objects.set(rawPath, bodyBuf);
         stats.puts += 1;
+        const nowDate = new Date();
         const etag = `"${crypto.createHash('md5').update(bodyBuf).digest('hex')}"`;
-        res.writeHead(200, { ETag: etag });
-        res.end();
+        objectMeta.set(rawPath, {
+          etag,
+          lastModified: nowDate.toUTCString(),
+          lastModifiedIso: nowDate.toISOString(),
+          contentType: String(req.headers['content-type'] || 'application/octet-stream'),
+          objectLockMode: lockMode,
+          objectLockRetainUntilDate: retainUntil,
+          contentMd5,
+          tigrisConsistent: req.headers['x-tigris-consistent'] === 'true',
+          ifNoneMatch: req.headers['if-none-match'] || null,
+        });
+        finish(200, { ETag: etag });
+        return;
+      }
+
+      if (req.method === 'GET' && parsed.searchParams.get('list-type') === '2') {
+        stats.lists += 1;
+        const bucket = rawPath.replace(/^\/+|\/+$/g, '');
+        const bucketPrefix = `/${bucket}/`;
+        const prefix = parsed.searchParams.get('prefix') || '';
+        const maxKeys = Math.max(
+          1,
+          Math.min(1000, Number.parseInt(parsed.searchParams.get('max-keys') || '1000', 10) || 1000)
+        );
+        const startIndex = Number.parseInt(
+          parsed.searchParams.get('continuation-token') || '0',
+          10
+        ) || 0;
+
+        const matching = [];
+        for (const [objPath, buf] of objects.entries()) {
+          if (!objPath.startsWith(bucketPrefix)) continue;
+          const relKey = objPath.slice(bucketPrefix.length);
+          if (relKey.startsWith(prefix)) {
+            matching.push({ key: relKey, size: buf.length, meta: objectMeta.get(objPath) });
+          }
+        }
+        matching.sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+
+        const page = matching.slice(startIndex, startIndex + maxKeys);
+        const isTruncated = startIndex + page.length < matching.length;
+        const nextToken = isTruncated ? String(startIndex + page.length) : null;
+
+        let xml =
+          '<?xml version="1.0" encoding="UTF-8"?>' +
+          '<ListBucketResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/">' +
+          `<Name>${escapeXml(bucket)}</Name>` +
+          `<Prefix>${escapeXml(prefix)}</Prefix>` +
+          `<KeyCount>${page.length}</KeyCount>` +
+          `<MaxKeys>${maxKeys}</MaxKeys>` +
+          `<IsTruncated>${isTruncated ? 'true' : 'false'}</IsTruncated>`;
+        for (const item of page) {
+          xml +=
+            '<Contents>' +
+            `<Key>${escapeXml(item.key)}</Key>` +
+            `<LastModified>${escapeXml(item.meta?.lastModifiedIso || new Date().toISOString())}</LastModified>` +
+            `<ETag>${escapeXml(item.meta?.etag || '""')}</ETag>` +
+            `<Size>${item.size}</Size>` +
+            '</Contents>';
+        }
+        if (nextToken) {
+          xml += `<NextContinuationToken>${escapeXml(nextToken)}</NextContinuationToken>`;
+        }
+        xml += '</ListBucketResult>';
+        finish(200, { 'Content-Type': 'application/xml' }, xml);
         return;
       }
 
@@ -145,15 +358,16 @@ export async function startMockS3Server({
         stats.gets += 1;
         const data = objects.get(rawPath);
         if (!data) {
-          res.writeHead(404, { 'Content-Type': 'application/xml' });
-          res.end('<Error><Code>NoSuchKey</Code></Error>');
+          finish(404, { 'Content-Type': 'application/xml' }, '<Error><Code>NoSuchKey</Code></Error>');
           return;
         }
-        res.writeHead(200, {
-          'Content-Type': 'application/octet-stream',
+        const meta = objectMeta.get(rawPath);
+        const respHeaders = {
+          'Content-Type': meta?.contentType || 'application/octet-stream',
           'Content-Length': String(data.length),
-        });
-        res.end(data);
+        };
+        if (meta?.etag) respHeaders.ETag = meta.etag;
+        finish(200, respHeaders, data);
         return;
       }
 
@@ -161,28 +375,41 @@ export async function startMockS3Server({
         stats.heads += 1;
         const data = objects.get(rawPath);
         if (!data) {
-          res.writeHead(404);
-          res.end();
+          finish(404);
           return;
         }
-        res.writeHead(200, {
-          'Content-Type': 'application/octet-stream',
+        const meta = objectMeta.get(rawPath);
+        const respHeaders = {
+          'Content-Type': meta?.contentType || 'application/octet-stream',
           'Content-Length': String(data.length),
-        });
-        res.end();
+        };
+        if (meta?.etag) respHeaders.ETag = meta.etag;
+        if (meta?.lastModified) respHeaders['Last-Modified'] = meta.lastModified;
+        if (meta?.objectLockMode) respHeaders['x-amz-object-lock-mode'] = meta.objectLockMode;
+        if (meta?.objectLockRetainUntilDate) {
+          respHeaders['x-amz-object-lock-retain-until-date'] = meta.objectLockRetainUntilDate;
+        }
+        finish(200, respHeaders);
         return;
       }
 
       if (req.method === 'DELETE') {
+        if (objects.has(rawPath) && isLocked(rawPath, req)) {
+          finish(
+            403,
+            { 'Content-Type': 'application/xml' },
+            '<Error><Code>AccessDenied</Code><Message>Object is locked by S3 Object Lock retention</Message></Error>'
+          );
+          return;
+        }
         stats.deletes += 1;
         objects.delete(rawPath);
-        res.writeHead(204);
-        res.end();
+        objectMeta.delete(rawPath);
+        finish(204);
         return;
       }
 
-      res.writeHead(405);
-      res.end();
+      finish(405);
     } catch (err) {
       res.writeHead(500, { 'Content-Type': 'text/plain' });
       res.end(String(err));
@@ -200,6 +427,21 @@ export async function startMockS3Server({
     secretAccessKey,
     region,
     getObjects: () => new Map(objects),
+    getObjectMeta: (objPath) => objectMeta.get(objPath) || null,
+    getRequestLog: () => [...requestLog],
+    tamperObject: (objPath, mutateFn) => {
+      const existing = objects.get(objPath);
+      if (!existing) {
+        throw new Error(`tamperObject: object not found at ${objPath}`);
+      }
+      const copy = Buffer.from(existing);
+      const mutated = mutateFn(copy) || copy;
+      objects.set(objPath, mutated);
+    },
+    deleteObjectDirect: (objPath) => {
+      objects.delete(objPath);
+      objectMeta.delete(objPath);
+    },
     getStats: () => ({ ...stats }),
     close: () => new Promise((resolve) => server.close(resolve)),
   };
