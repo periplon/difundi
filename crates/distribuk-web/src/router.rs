@@ -14,6 +14,7 @@ use crate::state::AppState;
 
 const DEFAULT_JSON_BODY_LIMIT_BYTES: usize = 1_048_576; // 1 MiB
 const UPLOAD_MULTIPART_OVERHEAD_BYTES: usize = 1_048_576; // 1 MiB
+const MIN_TEXT_JSON_OVERHEAD_BYTES: u64 = 64 * 1024; // 64 KiB
 
 /// Builds the complete Distribuk Axum `Router` with all REST API endpoints,
 /// share download portal, static frontend serving, and defense-in-depth middleware stack.
@@ -25,10 +26,25 @@ pub fn build_router(state: AppState) -> Router {
         .saturating_add(UPLOAD_MULTIPART_OVERHEAD_BYTES as u64)
         .min(usize::MAX as u64) as usize;
 
-    // Upload route gets its own higher body size limit (max_single_asset_bytes + 1 MiB).
+    // Allow 2x JSON-escaping headroom (quotes/newlines/backslashes double in JSON encoding)
+    // plus fixed JSON envelope overhead; exact plaintext UTF-8 length is still strictly
+    // enforced against `max_single_asset_bytes` by `QuotaPolicy::check_upload`.
+    let text_upload_limit = state
+        .config
+        .quota_config
+        .max_single_asset_bytes
+        .saturating_mul(2)
+        .saturating_add(MIN_TEXT_JSON_OVERHEAD_BYTES)
+        .min(usize::MAX as u64) as usize;
+
+    // Upload routes get dedicated body size limits aligned with max_single_asset_bytes.
     let upload_router = Router::new()
         .route("/api/assets", post(assets::upload_asset))
         .layer(DefaultBodyLimit::max(upload_limit));
+
+    let text_upload_router = Router::new()
+        .route("/api/assets/text", post(assets::create_text_asset))
+        .layer(DefaultBodyLimit::max(text_upload_limit));
 
     let mut api_router = Router::new()
         // Health & Public Config
@@ -145,6 +161,7 @@ pub fn build_router(state: AppState) -> Router {
 
     api_router
         .merge(upload_router)
+        .merge(text_upload_router)
         .nest_service("/js", js_service)
         .nest_service("/css", css_service)
         .nest_service("/assets", assets_service)

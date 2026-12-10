@@ -762,7 +762,8 @@ Applied in outer-to-inner order on the Axum `Router`:
    - All mutating requests (`POST`, `PUT`, `PATCH`, `DELETE`) under `/api/*` and `/auth/logout` MUST include the custom header `X-Distribuk-CSRF: 1` (and when authenticated, optional `X-CSRF-Token` matching `/api/me`). Cross-origin browsers cannot set custom headers without explicit CORS opt-in, neutralizing CSRF attacks.
 5. **Body Size Limits**:
    - Standard JSON routes: `1 MiB` (`DefaultBodyLimit`).
-   - Upload route (`POST /api/assets`): `max_single_asset_bytes + 1 MiB` multipart overhead (enforced both at Axum `DefaultBodyLimit` and inside `AssetUseCases`).
+   - File upload route (`POST /api/assets`): `max_single_asset_bytes + 1 MiB` multipart overhead (enforced both at Axum `DefaultBodyLimit` and inside `AssetUseCases`).
+   - Paste-text route (`POST /api/assets/text`): `max_single_asset_bytes * 2 + 64 KiB` JSON-escaping headroom at Axum `DefaultBodyLimit` (so valid quote/newline-heavy UTF-8 text up to `max_single_asset_bytes` never fails transport framing), while exact decoded UTF-8 byte length is strictly enforced against `max_single_asset_bytes` inside `AssetUseCases`.
 
 ### 9.2 Standardized Error Response Schema
 
@@ -818,6 +819,7 @@ Every non-2xx API error returns `application/json`:
 | Method & Path | Auth | Request & Response |
 |---|---|---|
 | `POST /api/assets` | Session + CSRF | `multipart/form-data`: field `file` (binary), optional field `group_id` (UUID). Returns `201 Created` with `AssetDto` (`id`, `filename`, `content_type`, `size_bytes`, `sha256`, `group_id`, `created_at`). |
+| `POST /api/assets/text` | Session + CSRF | JSON `{ "content": "...", "filename": "optional.md", "content_type": "text/plain\|text/markdown\|application/json\|text/csv\|application/xml\|text/yaml", "group_id": "optional-uuid" }` (also accepts `application/yaml` alias). Validates strict safe text MIME allowlist (rejects active-web types/extensions), auto-generates `note-YYYYMMDD-HHMMSS.{ext}` when filename is omitted, enforces UTF-8 byte quotas under per-user lock, PQ-encrypts identically to file uploads, and audits `AssetUploaded`. Returns `201 Created` `AssetDto`. |
 | `GET /api/assets` | Session | Query optional `?group_id=...`. Returns `200 OK` `{ "assets": [AssetDto, ...] }`. |
 | `GET /api/assets/{asset_id}` | Session | Returns `200 OK` `AssetDto` (owner only). |
 | `GET /api/assets/{asset_id}/download` | Session | Owner direct download (bypasses share limits). Returns `200 OK` raw decrypted stream + `Content-Disposition: attachment; filename="..."` + `X-Content-SHA256`. |

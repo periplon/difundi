@@ -74,6 +74,60 @@ const AUDIT_EVENT_TYPES = [
   'abuse_report_submitted',
 ];
 
+const PASTE_FORMATS = [
+  { key: 'txt', ext: 'txt', mime: 'text/plain', labelKey: 'assets.formatTxt' },
+  { key: 'md', ext: 'md', mime: 'text/markdown', labelKey: 'assets.formatMd' },
+  { key: 'json', ext: 'json', mime: 'application/json', labelKey: 'assets.formatJson' },
+  { key: 'csv', ext: 'csv', mime: 'text/csv', labelKey: 'assets.formatCsv' },
+  { key: 'yaml', ext: 'yaml', mime: 'text/yaml', labelKey: 'assets.formatYaml' },
+  { key: 'xml', ext: 'xml', mime: 'application/xml', labelKey: 'assets.formatXml' },
+];
+
+const MANAGED_PASTE_EXT_RE = /\.(txt|md|json|csv|yaml|yml|xml)$/i;
+const DISALLOWED_PASTE_EXTS = new Set([
+  'html', 'htm', 'xhtml', 'xht', 'shtml', 'shtm', 'mhtml', 'mht', 'hta',
+  'svg', 'svgz', 'js', 'mjs', 'cjs',
+]);
+const BIDI_AND_CONTROL_RE = /[\u0000-\u001F\u007F-\u009F\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/g;
+const UTF8_ENCODER = new TextEncoder();
+
+function validatePasteFilename(rawName) {
+  const trimmed = String(rawName || '').trim();
+  if (!trimmed) return null; // Blank filename auto-generates note-YYYYMMDD-HHMMSS.{ext}
+
+  const basename = trimmed.split(/[/\\]/).pop() || '';
+  let cleaned = basename.replace(BIDI_AND_CONTROL_RE, '');
+  while (cleaned.includes('..')) {
+    cleaned = cleaned.replace(/\.\./g, '');
+  }
+  const normalized = cleaned.replace(/^[\s.]+|[\s.]+$/g, '');
+  if (!normalized || normalized.length > 255) {
+    return t('assets.pasteInvalidFilename');
+  }
+  const dotIdx = normalized.lastIndexOf('.');
+  if (dotIdx > 0 && dotIdx < normalized.length - 1) {
+    const ext = normalized.slice(dotIdx + 1);
+    if (ext.length <= 10 && /^[a-z0-9]+$/i.test(ext)) {
+      const extLower = ext.toLowerCase();
+      if (DISALLOWED_PASTE_EXTS.has(extLower)) {
+        return t('assets.pasteDisallowedExt', { ext: extLower });
+      }
+    }
+  }
+  return null;
+}
+
+function getPasteFormatSpec(formatKey) {
+  return PASTE_FORMATS.find((f) => f.key === formatKey) || PASTE_FORMATS[0];
+}
+
+function computePasteStats(text) {
+  const bytes = UTF8_ENCODER.encode(text).length;
+  const chars = text.length;
+  const lines = text.length === 0 ? 0 : text.split(/\r\n|\r|\n/).length;
+  return { bytes, chars, lines };
+}
+
 const DEFAULT_CONFIG = {
   max_single_asset_bytes: 52_428_800,
   max_group_bytes: 209_715_200,
@@ -119,7 +173,13 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
     // Filters & view state
     assetSearch: '',
     assetGroupFilter: '',
+    uploadMode: 'files', // 'files' | 'paste'
     uploadGroupId: '',
+    pasteFilename: '',
+    pasteFormat: 'txt',
+    pasteContent: '',
+    pasteSubmitting: false,
+    pasteError: null,
     uploads: [], // { id, name, size, percent, status, error, abort }
     shareFilter: 'all',
     shareSearch: '',
@@ -227,6 +287,12 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
     }
     if (groupsRes.status === 'fulfilled' && groupsRes.value) {
       state.groups = Array.isArray(groupsRes.value.groups) ? groupsRes.value.groups : [];
+      if (state.uploadGroupId && !state.groups.some((g) => g.id === state.uploadGroupId)) {
+        state.uploadGroupId = '';
+      }
+      if (state.assetGroupFilter && !state.groups.some((g) => g.id === state.assetGroupFilter)) {
+        state.assetGroupFilter = '';
+      }
     }
     if (sharesRes.status === 'fulfilled' && sharesRes.value) {
       state.shares = Array.isArray(sharesRes.value.shares) ? sharesRes.value.shares : [];
@@ -381,8 +447,8 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
     if (files.length === 0) return;
 
     const limits = effectiveLimits();
-    const targetGroupId = state.uploadGroupId || null;
-    const targetGroup = targetGroupId ? getGroupById(targetGroupId) : null;
+    const targetGroup = state.uploadGroupId ? getGroupById(state.uploadGroupId) : null;
+    const targetGroupId = targetGroup ? targetGroup.id : null;
     let runningRemaining = limits.userRemaining;
     let runningGroupSize = targetGroup ? Number(targetGroup.total_size_bytes || 0) : 0;
 
@@ -464,11 +530,7 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
     }
 
     await refreshCoreData({ silent: true });
-    window.setTimeout(() => {
-      if (unmounted) return;
-      state.uploads = state.uploads.filter((u) => u.status === 'uploading' || u.status === 'error');
-      render();
-    }, 3000);
+    scheduleCompletedUploadCleanup();
   }
 
   function updateUploadBarInPlace(uploadItem) {
@@ -476,6 +538,138 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
     const label = document.querySelector(`[data-upload-pct="${uploadItem.id}"]`);
     if (fill) fill.style.width = `${uploadItem.percent}%`;
     if (label) label.textContent = `${uploadItem.percent}%`;
+  }
+
+  function scheduleCompletedUploadCleanup() {
+    window.setTimeout(() => {
+      if (unmounted) return;
+      const beforeCount = state.uploads.length;
+      state.uploads = state.uploads.filter((u) => u.status === 'uploading' || u.status === 'error');
+      if (state.uploads.length === beforeCount) return;
+
+      // Remove finished upload rows in place so we never rebuild the DOM or steal focus mid-typing.
+      const activeIds = new Set(state.uploads.map((u) => u.id));
+      const queueEl = document.querySelector('.upload-queue');
+      if (queueEl) {
+        queueEl.querySelectorAll('[data-upload-row]').forEach((row) => {
+          if (!activeIds.has(row.getAttribute('data-upload-row'))) {
+            row.remove();
+          }
+        });
+        if (queueEl.children.length === 0) {
+          queueEl.remove();
+        }
+      }
+    }, 3000);
+  }
+
+  function validatePasteDraft() {
+    const limits = effectiveLimits();
+    const stats = computePasteStats(state.pasteContent);
+    const targetGroup = state.uploadGroupId ? getGroupById(state.uploadGroupId) : null;
+    const targetGroupId = targetGroup ? targetGroup.id : null;
+    const filenameError = validatePasteFilename(state.pasteFilename);
+
+    let quotaError = null;
+    if (stats.bytes > limits.maxSingle) {
+      quotaError = t('assets.pasteExceedsSingleLimit', {
+        size: formatBytes(stats.bytes),
+        limit: formatBytes(limits.maxSingle),
+      });
+    } else if (stats.bytes > limits.userRemaining) {
+      quotaError = t('assets.pasteExceedsQuota', {
+        size: formatBytes(stats.bytes),
+        remaining: formatBytes(limits.userRemaining),
+      });
+    } else if (targetGroup && Number(targetGroup.total_size_bytes || 0) + stats.bytes > limits.maxGroup) {
+      quotaError = t('assets.pasteExceedsGroupLimit', {
+        limit: formatBytes(limits.maxGroup),
+        group: targetGroup.name,
+      });
+    }
+
+    return { stats, quotaError, filenameError, targetGroupId };
+  }
+
+  async function handleCreateTextAsset() {
+    if (state.pasteSubmitting) return;
+    const { stats, quotaError, filenameError, targetGroupId } = validatePasteDraft();
+    if (filenameError) {
+      state.pasteError = filenameError;
+      showToast(filenameError, 'danger');
+      render();
+      return;
+    }
+    if (stats.bytes === 0) {
+      state.pasteError = t('assets.pasteEmptyError');
+      render();
+      return;
+    }
+    if (quotaError) {
+      state.pasteError = quotaError;
+      showToast(quotaError, 'danger');
+      render();
+      return;
+    }
+
+    const fmt = getPasteFormatSpec(state.pasteFormat);
+    const trimmedName = state.pasteFilename.trim();
+    const displayName = trimmedName || `note.${fmt.ext}`;
+    const abortCtrl = new AbortController();
+
+    state.pasteSubmitting = true;
+    state.pasteError = null;
+
+    const uploadItem = {
+      id: `${Date.now()}-${Math.random().toString(16).slice(2)}`,
+      name: displayName,
+      size: stats.bytes,
+      percent: 45,
+      status: 'uploading',
+      error: null,
+      abort: () => abortCtrl.abort(),
+    };
+    state.uploads.unshift(uploadItem);
+    render();
+
+    let succeeded = false;
+    try {
+      const created = await api.createTextAsset({
+        filename: trimmedName || null,
+        content: state.pasteContent,
+        contentType: fmt.mime,
+        groupId: targetGroupId,
+        signal: abortCtrl.signal,
+      });
+      uploadItem.name = created.filename || displayName;
+      uploadItem.size = created.size_bytes ?? stats.bytes;
+      uploadItem.percent = 100;
+      uploadItem.status = 'done';
+      uploadItem.abort = null;
+      succeeded = true;
+
+      state.pasteContent = '';
+      state.pasteFilename = '';
+      state.pasteError = null;
+      showToast(t('assets.storedToast', { name: uploadItem.name }), 'success');
+      announce(t('assets.storedToast', { name: uploadItem.name }));
+      await refreshCoreData({ silent: true });
+    } catch (err) {
+      // Remove the transient upload row on error/cancel because #paste-quota-alert + toast already report it.
+      state.uploads = state.uploads.filter((u) => u.id !== uploadItem.id);
+      if (err && err.code === 'ABORTED') {
+        showToast(t('assets.uploadCancelled'), 'info');
+      } else {
+        state.pasteError = (err && err.message) || t('assets.uploadFailed');
+        showToast(state.pasteError, 'danger');
+      }
+    } finally {
+      state.pasteSubmitting = false;
+      if (!unmounted) render();
+      if (succeeded) {
+        scheduleCompletedUploadCleanup();
+      }
+    }
   }
 
   // =========================================================================
@@ -1831,6 +2025,8 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
 
   function renderAssetsView() {
     const limits = effectiveLimits();
+    const fmtSpec = getPasteFormatSpec(state.pasteFormat);
+
     const fileInput = el('input', {
       id: 'asset-file-input',
       type: 'file',
@@ -1852,6 +2048,8 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
         'aria-label': t('assets.uploadGroupAria'),
         onChange: (e) => {
           state.uploadGroupId = e.target.value;
+          const pasteGrp = document.getElementById('paste-group-select');
+          if (pasteGrp) pasteGrp.value = state.uploadGroupId;
         },
       },
       el('option', { value: '' }, t('assets.noGroupStandalone')),
@@ -1883,9 +2081,27 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
             handleFilesSelected(e.dataTransfer.files);
           }
         },
+        onPaste: (e) => {
+          // Only intercept paste when the dropzone container itself has focus (never inputs/buttons).
+          if (e.target !== dropzone) return;
+          const clipFiles = e.clipboardData?.files;
+          if (clipFiles && clipFiles.length > 0) {
+            e.preventDefault();
+            handleFilesSelected(clipFiles);
+            return;
+          }
+          const pastedText = e.clipboardData?.getData('text/plain');
+          if (pastedText) {
+            e.preventDefault();
+            state.pasteContent = pastedText;
+            state.pasteError = null;
+            setUploadMode('paste', { focusTextarea: true, silent: true });
+            announce(t('assets.pasteImportedFromDropzone'));
+          }
+        },
       },
       fileInput,
-      el('div', { className: 'dropzone-icon' }, icon('upload', { size: 24 })),
+      el('div', { className: 'dropzone-icon', 'aria-hidden': 'true' }, icon('upload', { size: 24 })),
       el(
         'div',
         { className: 'dropzone-copy' },
@@ -1912,6 +2128,386 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
       ),
     );
 
+    // --- Paste Text Composer (Tabpanel 2) ---
+    function handlePasteShortcutKeyDown(e) {
+      if (!e.isComposing && (e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+        e.preventDefault();
+        if (!pasteSubmitBtn.disabled) {
+          pasteForm.requestSubmit();
+        }
+      }
+    }
+
+    const pasteFilenameInput = el('input', {
+      id: 'paste-filename-input',
+      type: 'text',
+      className: 'input mono bidi-ltr',
+      placeholder: `secret-note.${fmtSpec.ext}`,
+      maxlength: '200',
+      autocomplete: 'off',
+      disabled: state.pasteSubmitting,
+      value: state.pasteFilename,
+      'aria-describedby': 'paste-filename-hint paste-quota-alert',
+      onInput: (e) => {
+        state.pasteFilename = e.target.value;
+        state.pasteError = null;
+        updatePasteMetaInPlace();
+      },
+      onKeyDown: handlePasteShortcutKeyDown,
+    });
+
+    const pasteFormatSelect = el(
+      'select',
+      {
+        id: 'paste-format-select',
+        className: 'input select',
+        disabled: state.pasteSubmitting,
+        onChange: (e) => {
+          state.pasteFormat = e.target.value;
+          const nextFmt = getPasteFormatSpec(state.pasteFormat);
+          pasteFilenameInput.placeholder = `secret-note.${nextFmt.ext}`;
+          if (MANAGED_PASTE_EXT_RE.test(state.pasteFilename.trim())) {
+            state.pasteFilename = state.pasteFilename.trim().replace(MANAGED_PASTE_EXT_RE, `.${nextFmt.ext}`);
+            pasteFilenameInput.value = state.pasteFilename;
+          }
+          state.pasteError = null;
+          updatePasteMetaInPlace();
+        },
+      },
+      PASTE_FORMATS.map((fmt) => {
+        const opt = el('option', { value: fmt.key }, t(fmt.labelKey));
+        if (fmt.key === state.pasteFormat) opt.selected = true;
+        return opt;
+      }),
+    );
+
+    const pasteGroupSelect = el(
+      'select',
+      {
+        id: 'paste-group-select',
+        className: 'input select',
+        disabled: state.pasteSubmitting,
+        onChange: (e) => {
+          state.uploadGroupId = e.target.value;
+          uploadGroupSelect.value = state.uploadGroupId;
+          state.pasteError = null;
+          updatePasteMetaInPlace();
+        },
+      },
+      el('option', { value: '' }, t('assets.noGroupStandalone')),
+      state.groups.map((g) => {
+        const opt = el('option', { value: g.id }, `${g.name} (${formatBytes(g.total_size_bytes)} / ${formatBytes(limits.maxGroup)})`);
+        if (g.id === state.uploadGroupId) opt.selected = true;
+        return opt;
+      }),
+    );
+
+    const pasteLiveStats = el('div', {
+      id: 'paste-text-meta',
+      className: 'paste-live-stats mono tabular',
+    });
+
+    const pasteQuotaAlert = el('div', {
+      id: 'paste-quota-alert',
+      className: 'inline-alert inline-alert-danger',
+      role: 'alert',
+      hidden: true,
+    });
+
+    const pasteTextarea = el('textarea', {
+      id: 'paste-text-input',
+      className: 'input textarea paste-textarea mono',
+      rows: '7',
+      spellcheck: 'false',
+      autocomplete: 'off',
+      autocorrect: 'off',
+      autocapitalize: 'off',
+      dir: 'auto',
+      disabled: state.pasteSubmitting,
+      placeholder: t('assets.pasteContentPlaceholder'),
+      'aria-describedby': 'paste-text-meta paste-quota-alert',
+      onInput: (e) => {
+        state.pasteContent = e.target.value;
+        state.pasteError = null;
+        updatePasteMetaInPlace();
+      },
+      onKeyDown: handlePasteShortcutKeyDown,
+    });
+    pasteTextarea.value = state.pasteContent;
+
+    const pasteClearBtn = el(
+      'button',
+      {
+        id: 'paste-clear-btn',
+        type: 'button',
+        className: 'btn btn-secondary',
+        onClick: () => {
+          state.pasteContent = '';
+          state.pasteFilename = '';
+          state.pasteError = null;
+          pasteTextarea.value = '';
+          pasteFilenameInput.value = '';
+          updatePasteMetaInPlace();
+          pasteTextarea.focus();
+        },
+      },
+      icon('x', { size: 16 }),
+      el('span', null, t('assets.pasteClearBtn')),
+    );
+
+    const pasteSubmitBtn = el(
+      'button',
+      {
+        id: 'paste-submit-btn',
+        type: 'submit',
+        className: 'btn btn-primary',
+      },
+      icon('lock', { size: 16 }),
+      el('span', null, state.pasteSubmitting ? t('assets.pasteSubmittingBtn') : t('assets.pasteSubmitBtn')),
+    );
+
+    function updatePasteMetaInPlace() {
+      const { stats, quotaError, filenameError } = validatePasteDraft();
+      pasteLiveStats.textContent = t('assets.pasteStats', {
+        size: formatBytes(stats.bytes),
+        chars: formatNumber(stats.chars),
+        lines: formatNumber(stats.lines),
+      });
+      pasteLiveStats.classList.toggle('is-over-limit', Boolean(quotaError));
+
+      const activeAlert = filenameError || quotaError || state.pasteError;
+      if (activeAlert) {
+        pasteQuotaAlert.textContent = activeAlert;
+        pasteQuotaAlert.hidden = false;
+      } else {
+        pasteQuotaAlert.textContent = '';
+        pasteQuotaAlert.hidden = true;
+      }
+
+      if (filenameError) {
+        pasteFilenameInput.setAttribute('aria-invalid', 'true');
+      } else {
+        pasteFilenameInput.removeAttribute('aria-invalid');
+      }
+
+      if (quotaError || (!filenameError && state.pasteError)) {
+        pasteTextarea.setAttribute('aria-invalid', 'true');
+      } else {
+        pasteTextarea.removeAttribute('aria-invalid');
+      }
+
+      pasteSubmitBtn.disabled =
+        state.pasteSubmitting || stats.bytes === 0 || Boolean(quotaError) || Boolean(filenameError);
+      pasteClearBtn.disabled =
+        state.pasteSubmitting || (!state.pasteContent && !state.pasteFilename && !state.pasteError);
+    }
+
+    updatePasteMetaInPlace();
+
+    const pasteMetaGrid = el(
+      'div',
+      { className: `paste-meta-grid ${state.groups.length > 0 ? 'has-groups' : ''}` },
+      el(
+        'div',
+        { className: 'field' },
+        el('label', { for: 'paste-filename-input', className: 'field-label' }, t('assets.pasteFilenameLabel')),
+        pasteFilenameInput,
+        el('p', { id: 'paste-filename-hint', className: 'field-hint' }, t('assets.pasteFilenameHint')),
+      ),
+      el(
+        'div',
+        { className: 'field' },
+        el('label', { for: 'paste-format-select', className: 'field-label' }, t('assets.pasteFormatLabel')),
+        pasteFormatSelect,
+      ),
+      state.groups.length > 0
+        ? el(
+            'div',
+            { className: 'field' },
+            el('label', { for: 'paste-group-select', className: 'field-label' }, t('assets.pasteGroupLabel')),
+            pasteGroupSelect,
+          )
+        : null,
+    );
+
+    const pasteForm = el(
+      'form',
+      {
+        id: 'paste-text-form',
+        className: 'paste-composer',
+        novalidate: true,
+        onSubmit: (e) => {
+          e.preventDefault();
+          handleCreateTextAsset();
+        },
+      },
+      el(
+        'div',
+        { className: 'paste-composer-header' },
+        el('div', { className: 'dropzone-icon', 'aria-hidden': 'true' }, icon('clipboard', { size: 22 })),
+        el(
+          'div',
+          { className: 'dropzone-copy' },
+          el('h2', { className: 'dropzone-title' }, t('assets.pasteTitle')),
+          el(
+            'p',
+            { className: 'dropzone-sub' },
+            t('assets.pasteSub', {
+              maxSingle: formatBytes(limits.maxSingle),
+              remaining: formatBytes(limits.userRemaining),
+            }),
+          ),
+        ),
+      ),
+      pasteMetaGrid,
+      el(
+        'div',
+        { className: 'field' },
+        el(
+          'div',
+          { className: 'field-label-row paste-textarea-label-row' },
+          el('label', { for: 'paste-text-input', className: 'field-label' }, t('assets.pasteContentLabel')),
+          pasteLiveStats,
+        ),
+        pasteTextarea,
+      ),
+      pasteQuotaAlert,
+      el(
+        'div',
+        { className: 'paste-composer-footer' },
+        el('span', { className: 'paste-shortcut-hint caption-muted hide-xs' }, t('assets.pasteShortcutHint')),
+        el('div', { className: 'paste-composer-actions' }, pasteClearBtn, pasteSubmitBtn),
+      ),
+    );
+
+    const filesTabBtn = el(
+      'button',
+      {
+        id: 'ingest-tab-files',
+        type: 'button',
+        role: 'tab',
+        className: `seg-btn upload-mode-tab ${state.uploadMode === 'files' ? 'active' : ''}`,
+        'aria-selected': String(state.uploadMode === 'files'),
+        'aria-controls': 'ingest-panel-files',
+        tabindex: state.uploadMode === 'files' ? '0' : '-1',
+        dataset: { tabId: 'files' },
+        onClick: () => setUploadMode('files'),
+      },
+      icon('upload', { size: 16 }),
+      el('span', null, t('assets.modeUploadFiles')),
+    );
+
+    const pasteTabBtn = el(
+      'button',
+      {
+        id: 'ingest-tab-paste',
+        type: 'button',
+        role: 'tab',
+        className: `seg-btn upload-mode-tab ${state.uploadMode === 'paste' ? 'active' : ''}`,
+        'aria-selected': String(state.uploadMode === 'paste'),
+        'aria-controls': 'ingest-panel-paste',
+        tabindex: state.uploadMode === 'paste' ? '0' : '-1',
+        dataset: { tabId: 'paste' },
+        onClick: () => setUploadMode('paste'),
+      },
+      icon('clipboard', { size: 16 }),
+      el('span', null, t('assets.modePasteText')),
+    );
+
+    const modeTablist = el(
+      'div',
+      {
+        id: 'ingest-mode-tablist',
+        className: 'segmented-control upload-mode-tabs',
+        role: 'tablist',
+        'aria-label': t('assets.ingestModeAria'),
+      },
+      filesTabBtn,
+      pasteTabBtn,
+    );
+
+    const filesPanel = el(
+      'div',
+      {
+        id: 'ingest-panel-files',
+        className: 'ingest-panel',
+        role: 'tabpanel',
+        'aria-labelledby': 'ingest-tab-files',
+        hidden: state.uploadMode !== 'files',
+      },
+      dropzone,
+    );
+
+    const pastePanel = el(
+      'div',
+      {
+        id: 'ingest-panel-paste',
+        className: 'ingest-panel',
+        role: 'tabpanel',
+        'aria-labelledby': 'ingest-tab-paste',
+        hidden: state.uploadMode !== 'paste',
+      },
+      pasteForm,
+    );
+
+    function setUploadMode(nextMode, { focusTab = false, focusTextarea = false, silent = false } = {}) {
+      if (nextMode !== 'files' && nextMode !== 'paste') return;
+      const changed = nextMode !== state.uploadMode;
+      state.uploadMode = nextMode;
+      const isFiles = nextMode === 'files';
+
+      filesTabBtn.classList.toggle('active', isFiles);
+      filesTabBtn.setAttribute('aria-selected', String(isFiles));
+      filesTabBtn.setAttribute('tabindex', isFiles ? '0' : '-1');
+
+      pasteTabBtn.classList.toggle('active', !isFiles);
+      pasteTabBtn.setAttribute('aria-selected', String(!isFiles));
+      pasteTabBtn.setAttribute('tabindex', !isFiles ? '0' : '-1');
+
+      filesPanel.hidden = !isFiles;
+      pastePanel.hidden = isFiles;
+
+      if (!isFiles) {
+        pasteGroupSelect.value = state.uploadGroupId;
+        pasteTextarea.value = state.pasteContent;
+        updatePasteMetaInPlace();
+      } else {
+        uploadGroupSelect.value = state.uploadGroupId;
+      }
+
+      if (focusTab) {
+        (isFiles ? filesTabBtn : pasteTabBtn).focus();
+      } else if (focusTextarea && !isFiles) {
+        pasteTextarea.focus();
+      }
+
+      if (changed && !silent) {
+        announce(
+          t('assets.modeSwitched', {
+            mode: isFiles ? t('assets.modeUploadFiles') : t('assets.modePasteText'),
+          }),
+        );
+      }
+    }
+
+    wireTablistKeyboard(modeTablist, {
+      onActivate: (mode, opts) => setUploadMode(mode, opts),
+    });
+
+    const uploadCardHeader = el(
+      'div',
+      { className: 'upload-card-header' },
+      modeTablist,
+      el(
+        'div',
+        { className: 'upload-limits-meta mono tabular' },
+        t('assets.limitsSummary', {
+          maxSingle: formatBytes(limits.maxSingle),
+          remaining: formatBytes(limits.userRemaining),
+        }),
+      ),
+    );
+
     const uploadQueue = state.uploads.length > 0
       ? el(
           'div',
@@ -1919,7 +2515,7 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
           state.uploads.map((u) =>
             el(
               'div',
-              { className: `upload-row upload-${u.status}` },
+              { className: `upload-row upload-${u.status}`, dataset: { uploadRow: u.id } },
               el(
                 'div',
                 { className: 'upload-row-top' },
@@ -1940,13 +2536,13 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
                           : `${u.percent}%`,
                   ),
                 ),
-                u.status === 'uploading'
+                u.status === 'uploading' && typeof u.abort === 'function'
                   ? el(
                       'button',
                       {
                         type: 'button',
                         className: 'btn btn-ghost btn-xs',
-                        onClick: () => u.abort && u.abort(),
+                        onClick: () => u.abort(),
                       },
                       t('common.cancel'),
                     )
@@ -2305,7 +2901,14 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
     return el(
       'div',
       { className: 'stack-6' },
-      el('section', { className: 'card upload-card', 'aria-label': t('assets.uploadSectionAria') }, dropzone, uploadQueue),
+      el(
+        'section',
+        { className: 'card upload-card', 'aria-label': t('assets.uploadSectionAria') },
+        uploadCardHeader,
+        filesPanel,
+        pastePanel,
+        uploadQueue,
+      ),
       el(
         'section',
         { className: 'card section-card', 'aria-labelledby': 'assets-heading' },
@@ -3388,7 +3991,12 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
     root.appendChild(renderComplianceFooter({ health: state.health, variant: 'workspace' }));
   }
 
-  unsubscribers.push(onLocaleChange(() => render()));
+  unsubscribers.push(
+    onLocaleChange(() => {
+      state.pasteError = null;
+      render();
+    }),
+  );
   unsubscribers.push(onComplianceChange(() => render()));
 
   await refreshCoreData();

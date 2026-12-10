@@ -85,6 +85,18 @@ pub struct AssetsListResponse {
     pub assets: Vec<AssetDto>,
 }
 
+/// JSON request payload for `POST /api/assets/text` (creating an encrypted asset from pasted text).
+#[derive(Deserialize)]
+pub struct CreateTextAssetRequest {
+    #[serde(default)]
+    pub filename: Option<String>,
+    pub content: String,
+    #[serde(default)]
+    pub content_type: Option<String>,
+    #[serde(default)]
+    pub group_id: Option<GroupId>,
+}
+
 #[derive(Serialize)]
 pub struct GroupDto {
     pub id: GroupId,
