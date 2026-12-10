@@ -41,7 +41,7 @@
   - **WCAG 2.2 AA/AAA Accessibility Preferences Drawer** (`Alt+A`: High-Contrast AAA, 100%–150% Text Scale, Dyslexia-Friendly Reading, Reduced Motion, Enhanced Focus Rings, ARIA `tablist` keyboard nav, modal focus traps).
   - See [docs/COMPLIANCE_AND_I18N.md](docs/COMPLIANCE_AND_I18N.md) for the complete compliance specification.
 - **Formal Verification with Verus (`formal/`)**
-  - **154 verified proof obligations across 5 proof modules with 0 errors** under `verus --no-cheating` (`expiration_and_access.rs`, `quota_enforcement.rs`, `audit_chain.rs`, `compliance_and_consent.rs`, and `fly_deploy.rs`) covering expiration & access control, per-recipient caps, overflow-safe quota enforcement, 1-based tamper-proof audit chains, opt-in prior consent soundness, `Sec-GPC: 1` dominance, retention upper bounds, DSAR erasure soundness, and single-machine Fly.io deployment / S3 configuration invariants.
+  - **116 verified proof obligations across 4 proof modules with 0 errors** under `verus --no-cheating` (`expiration_and_access.rs`, `quota_enforcement.rs`, `audit_chain.rs`, and `compliance_and_consent.rs`) covering expiration & access control, per-recipient caps, overflow-safe quota enforcement, 1-based tamper-proof audit chains, opt-in prior consent soundness, `Sec-GPC: 1` dominance, retention upper bounds, and DSAR erasure soundness.
 
 ---
 

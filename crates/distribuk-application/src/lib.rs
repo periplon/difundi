@@ -1,6 +1,6 @@
 //! Application layer (Hexagonal Ports & Use Cases) for Distribuk.
 //!
-//! Defines all 9 outbound port traits (driven ports), all 6 inbound use-case traits (driving ports),
+//! Defines all 9 outbound port traits (driven ports), all 7 inbound use-case traits (driving ports),
 //! concrete hexagonal application services, email templates, and canonical audit proof/CSV helpers.
 //! Depends strictly on `distribuk-domain` and never on infrastructure adapters.
 
@@ -21,15 +21,14 @@ pub use ports::{
 };
 pub use services::{
     AssetService, AuditService, AuthService, AuthServiceConfig, ComplianceService,
-    ComplianceServiceConfig, DeployService, DownloadService, ShareService, UserQuotaService,
+    ComplianceServiceConfig, DownloadService, ShareService, UserQuotaService,
 };
 pub use use_cases::{
     AbuseReportReceiptView, AssetUseCases, AuditUseCases, AuthCallbackResult, AuthUseCases,
     ComplianceConfigView, ComplianceUseCases, ConsentReceiptView, ConsentStateView,
-    CreateGroupCommand, CreateShareCommand, DeployUseCases, DownloadAssetCommand,
-    DownloadGroupZipCommand, DownloadUseCases, DownloadedFile, ErasureReceiptView,
-    ExecuteErasureCommand, FlyDeployDefaultsDto, FlyDeployPlanResult, GenerateFlyPlanCommand,
-    GroupWithAssets, InspectShareCommand, LegalDocumentSection, LegalDocumentView, PublicShareInfo,
+    CreateGroupCommand, CreateShareCommand, DownloadAssetCommand, DownloadGroupZipCommand,
+    DownloadUseCases, DownloadedFile, ErasureReceiptView, ExecuteErasureCommand, GroupWithAssets,
+    InspectShareCommand, LegalDocumentSection, LegalDocumentView, PublicShareInfo,
     RecordConsentCommand, RectifyProfileCommand, RuntimeDisclosures, ShareUseCases,
     SharedAssetSummary, SubmitAbuseReportCommand, UpdateGroupCommand, UploadAssetCommand,
     UserQuotaUseCases, VerifyPassphraseCommand, WithdrawConsentView,

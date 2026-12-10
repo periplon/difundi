@@ -21,11 +21,7 @@ Distribuk ships with a production-hardened **Fly.io v2 Apps** deployment stack:
 4. Choose your app name, Fly region, encrypted volume size, blob backend (`local_fs` or `s3` + `tigris` / `aws_s3` / `r2_custom`), email provider, and compliance jurisdiction.
    - Tip: Run once with **`dry_run = true`** first to validate `fly.toml` and inspect your sanitized deployment plan before creating any Fly.io resources!
 
-### Option 2: Interactive In-App "Deploy to Fly.io" Wizard
-
-Run Distribuk locally (`cargo run --bin distribuk-server`) or open an existing instance and launch the **Deploy to Fly.io** wizard from the navigation bar. It guides you through region, volume size, S3 storage mode (Local FS / Fly Tigris / AWS S3 / Cloudflare R2 & MinIO), email provider, and compliance profile, then generates a ready-to-run `fly.toml`, secret commands, and CLI deploy command.
-
-### Option 3: Local CLI (`./scripts/fly-deploy.sh`)
+### Option 2: Local CLI (`./scripts/fly-deploy.sh`)
 
 Install [`flyctl`](https://fly.io/docs/flyctl/install/) and authenticate (`fly auth login` or export `FLY_API_TOKEN`), then run:
 
@@ -326,11 +322,12 @@ Expected response:
   "blob_backend": "local_fs",
   "email_provider": "noop",
   "pq_kem": "ML-KEM-1024+X25519",
-  "pq_sig": "ML-DSA-65"
+  "pq_sig": "ML-DSA-65",
+  "fly_region": "ams"
 }
 ```
 
-*(When using S3/Tigris, `"blob_backend"` reports `"s3"`.)*
+*(When using S3/Tigris, `"blob_backend"` reports `"s3"`; `"fly_region"` is included automatically when running on Fly.io.)*
 
 ### 3. Functional Smoke Test
 

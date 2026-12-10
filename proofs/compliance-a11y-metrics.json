@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-10T08:19:25.822Z",
+  "generatedAt": "2026-12-10T11:23:05.786Z",
   "cmpEqualProminence": {
     "rejectHeight": 44,
     "acceptHeight": 44,
@@ -65,7 +65,7 @@
     "axeViolations": 0
   },
   "dsaAbuseReport": {
-    "receiptId": "4be6de8c-2169-4f13-808b-eeeea2ffa25c",
+    "receiptId": "18b98505-f157-4770-9f07-01264cfe3662",
     "emailCaptured": true,
     "openedFromFooter": true
   },
@@ -80,7 +80,7 @@
   "axeAudits": [
     {
       "view": "landing-with-consent-banner",
-      "passes": 25,
+      "passes": 26,
       "violationCount": 0,
       "violations": []
     },
@@ -104,13 +104,13 @@
     },
     {
       "view": "gpc-cookie-preferences-modal",
-      "passes": 25,
+      "passes": 26,
       "violationCount": 0,
       "violations": []
     },
     {
       "view": "gpc-ccpa-disclosure",
-      "passes": 25,
+      "passes": 26,
       "violationCount": 0,
       "violations": []
     }

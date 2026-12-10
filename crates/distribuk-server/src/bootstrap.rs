@@ -7,9 +7,9 @@ use axum::Router;
 use distribuk_application::{
     AppResult, ApplicationError, AssetService, AuditLogPort, AuditService, AuthService,
     AuthServiceConfig, AuthUseCases, BlobStoragePort, BlockingExecutorPort, BlockingJob,
-    ClockPort, ComplianceService, ComplianceServiceConfig, CryptoPort, DeployService,
-    DownloadService, EmailCaptureReadPort, EmailPort, IdGeneratorPort, MetadataStorePort,
-    OAuthProviderPort, ShareService, ShareUseCases, UserQuotaService,
+    ClockPort, ComplianceService, ComplianceServiceConfig, CryptoPort, DownloadService,
+    EmailCaptureReadPort, EmailPort, IdGeneratorPort, MetadataStorePort, OAuthProviderPort,
+    ShareService, ShareUseCases, UserQuotaService,
 };
 use distribuk_auth::{GoogleOAuth2Adapter, GoogleOAuth2Config, RandomIdGenerator, SystemClock};
 use distribuk_crypto::PqCryptoAdapter;
@@ -314,8 +314,6 @@ pub async fn compose_application(config: DistribukConfig) -> Result<ComposedApp,
         .with_blocking_executor(blocking),
     );
 
-    let deploy_service = Arc::new(DeployService::new());
-
     // 10. Wire inbound HTTP router (`distribuk-web`).
     let web_config = WebConfig {
         public_base_url: config.server.public_base_url.clone(),
@@ -341,7 +339,6 @@ pub async fn compose_application(config: DistribukConfig) -> Result<ComposedApp,
         audit_service,
         quota_service,
         compliance_service,
-        deploy_service,
         clock,
         email_capture,
         web_config,

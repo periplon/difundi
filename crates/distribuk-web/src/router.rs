@@ -1,11 +1,11 @@
 use axum::Router;
 use axum::extract::DefaultBodyLimit;
 use axum::middleware;
-use axum::routing::{delete, get, patch, post, put};
+use axum::routing::{any, delete, get, patch, post, put};
 use tower_http::services::{ServeDir, ServeFile};
 
 use crate::handlers::{
-    assets, audit, auth, compliance, deploy, dev, portal, quotas, shares, system,
+    assets, audit, auth, compliance, dev, portal, quotas, shares, system,
 };
 use crate::middleware::{
     csrf_protection, rate_limit, request_id_and_tracing, security_headers,
@@ -114,9 +114,10 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/privacy/export", get(compliance::export_personal_data))
         .route("/api/privacy/profile", patch(compliance::rectify_profile))
         .route("/api/privacy/erasure", post(compliance::execute_erasure))
-        // Fly.io Deployment Planner & Defaults
-        .route("/api/deploy/fly/defaults", get(deploy::get_fly_defaults))
-        .route("/api/deploy/fly/plan", post(deploy::generate_fly_plan))
+        // Unmatched /api/* JSON 404 fallback (prevent SPA index.html fallthrough)
+        .route("/api", any(system::api_not_found))
+        .route("/api/", any(system::api_not_found))
+        .route("/api/{*rest}", any(system::api_not_found))
         // Frontend index, Public Legal Pages (Google OAuth2 verification) & Share Download Portal
         .route("/", get(system::serve_index))
         .route("/privacy", get(system::serve_privacy_page))
@@ -137,10 +138,16 @@ pub fn build_router(state: AppState) -> Router {
 
     let frontend_dir = state.config.frontend_dir.clone();
     let index_file = frontend_dir.join("index.html");
+    let js_service = ServeDir::new(frontend_dir.join("js"));
+    let css_service = ServeDir::new(frontend_dir.join("css"));
+    let assets_service = ServeDir::new(frontend_dir.join("assets"));
     let static_service = ServeDir::new(frontend_dir).not_found_service(ServeFile::new(index_file));
 
     api_router
         .merge(upload_router)
+        .nest_service("/js", js_service)
+        .nest_service("/css", css_service)
+        .nest_service("/assets", assets_service)
         .fallback_service(static_service)
         // Middleware runs outer-to-inner (last `.layer()` added is outermost):
         // 1. request_id_and_tracing (outermost)

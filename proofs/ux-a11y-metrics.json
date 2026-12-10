@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-10T08:18:43.495Z",
+  "generatedAt": "2026-12-10T11:22:23.651Z",
   "views": [
     {
       "view": "landing-1440",
@@ -25,7 +25,7 @@
           "hierarchyValid": true
         },
         "tapTargets": {
-          "totalChecked": 14,
+          "totalChecked": 11,
           "below44Count": 0,
           "below44": []
         },
@@ -52,7 +52,7 @@
       },
       "axe": {
         "view": "landing-1440",
-        "passes": 25,
+        "passes": 26,
         "violationCount": 0,
         "violations": []
       },
@@ -82,7 +82,7 @@
           "hierarchyValid": true
         },
         "tapTargets": {
-          "totalChecked": 35,
+          "totalChecked": 33,
           "below44Count": 0,
           "below44": []
         },
@@ -163,7 +163,7 @@
           "hierarchyValid": true
         },
         "tapTargets": {
-          "totalChecked": 59,
+          "totalChecked": 57,
           "below44Count": 0,
           "below44": []
         },
@@ -244,7 +244,7 @@
           "hierarchyValid": true
         },
         "tapTargets": {
-          "totalChecked": 41,
+          "totalChecked": 39,
           "below44Count": 0,
           "below44": []
         },
@@ -325,7 +325,7 @@
           "hierarchyValid": true
         },
         "tapTargets": {
-          "totalChecked": 34,
+          "totalChecked": 32,
           "below44Count": 0,
           "below44": []
         },
@@ -406,7 +406,7 @@
           "hierarchyValid": true
         },
         "tapTargets": {
-          "totalChecked": 25,
+          "totalChecked": 23,
           "below44Count": 0,
           "below44": []
         },
@@ -480,14 +480,14 @@
           "bodyPx": 15,
           "h1Count": 1,
           "maxH1Px": 32,
-          "h2Count": 5,
+          "h2Count": 4,
           "maxH2Px": 20,
           "h3Count": 0,
           "bodyAtLeast14": true,
           "hierarchyValid": true
         },
         "tapTargets": {
-          "totalChecked": 27,
+          "totalChecked": 24,
           "below44Count": 0,
           "below44": []
         },
@@ -568,7 +568,7 @@
           "hierarchyValid": true
         },
         "tapTargets": {
-          "totalChecked": 17,
+          "totalChecked": 15,
           "below44Count": 0,
           "below44": []
         },
@@ -637,7 +637,7 @@
           "hierarchyValid": true
         },
         "tapTargets": {
-          "totalChecked": 34,
+          "totalChecked": 32,
           "below44Count": 0,
           "below44": []
         },
@@ -712,7 +712,7 @@
           "hierarchyValid": true
         },
         "tapTargets": {
-          "totalChecked": 14,
+          "totalChecked": 11,
           "below44Count": 0,
           "below44": []
         },
@@ -733,7 +733,7 @@
       },
       "axe": {
         "view": "landing-390",
-        "passes": 25,
+        "passes": 26,
         "violationCount": 0,
         "violations": []
       },
@@ -763,7 +763,7 @@
           "hierarchyValid": true
         },
         "tapTargets": {
-          "totalChecked": 34,
+          "totalChecked": 32,
           "below44Count": 0,
           "below44": []
         },
@@ -838,7 +838,7 @@
           "hierarchyValid": true
         },
         "tapTargets": {
-          "totalChecked": 33,
+          "totalChecked": 31,
           "below44Count": 0,
           "below44": []
         },
@@ -913,7 +913,7 @@
           "hierarchyValid": true
         },
         "tapTargets": {
-          "totalChecked": 18,
+          "totalChecked": 16,
           "below44Count": 0,
           "below44": []
         },
