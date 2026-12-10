@@ -1,0 +1,186 @@
+{
+  "generatedAt": "2026-12-10T14:18:55.141Z",
+  "localesChecked": [
+    "en",
+    "es",
+    "fr",
+    "de",
+    "ja",
+    "ar"
+  ],
+  "totalMissingI18nKeys": 0,
+  "viewsAudited": 6,
+  "totalAxeViolations": 0,
+  "overflowViews": [],
+  "topbarCollisions": [],
+  "tableWrapOverflows": [],
+  "typographyFailures": [],
+  "totalSmallTapTargets": 0,
+  "consoleErrors": [],
+  "pageErrors": [],
+  "serverErrors": [],
+  "audits": [
+    {
+      "label": "paste-desktop-1440-en",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "axeViolations": [],
+      "overflow": {
+        "scrollWidth": 1440,
+        "clientWidth": 1440,
+        "hasHorizontalOverflow": false
+      },
+      "typography": {
+        "bodyPx": 15,
+        "h1Count": 1,
+        "maxH1Px": 32,
+        "maxH2Px": 20,
+        "bodyAtLeast14": true,
+        "hierarchyValid": true
+      },
+      "checkedTargets": 51,
+      "smallTargets": [],
+      "topbarCollisions": [],
+      "tableWrapOverflows": [],
+      "missingI18nKeys": [],
+      "screenshot": "25-paste-text-desktop-1440.png"
+    },
+    {
+      "label": "paste-tablet-768-en",
+      "viewport": {
+        "width": 768,
+        "height": 1024
+      },
+      "axeViolations": [],
+      "overflow": {
+        "scrollWidth": 768,
+        "clientWidth": 768,
+        "hasHorizontalOverflow": false
+      },
+      "typography": {
+        "bodyPx": 15,
+        "h1Count": 1,
+        "maxH1Px": 26,
+        "maxH2Px": 20,
+        "bodyAtLeast14": true,
+        "hierarchyValid": true
+      },
+      "checkedTargets": 50,
+      "smallTargets": [],
+      "topbarCollisions": [],
+      "tableWrapOverflows": [],
+      "missingI18nKeys": [],
+      "screenshot": "26-paste-text-tablet-768.png"
+    },
+    {
+      "label": "paste-mobile-390-en",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "axeViolations": [],
+      "overflow": {
+        "scrollWidth": 390,
+        "clientWidth": 390,
+        "hasHorizontalOverflow": false
+      },
+      "typography": {
+        "bodyPx": 15,
+        "h1Count": 1,
+        "maxH1Px": 26,
+        "maxH2Px": 20,
+        "bodyAtLeast14": true,
+        "hierarchyValid": true
+      },
+      "checkedTargets": 50,
+      "smallTargets": [],
+      "topbarCollisions": [],
+      "tableWrapOverflows": [],
+      "missingI18nKeys": [],
+      "screenshot": "27-paste-text-mobile-390.png"
+    },
+    {
+      "label": "paste-desktop-1440-ar-rtl",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "axeViolations": [],
+      "overflow": {
+        "scrollWidth": 1440,
+        "clientWidth": 1440,
+        "hasHorizontalOverflow": false
+      },
+      "typography": {
+        "bodyPx": 15,
+        "h1Count": 1,
+        "maxH1Px": 32,
+        "maxH2Px": 20,
+        "bodyAtLeast14": true,
+        "hierarchyValid": true
+      },
+      "checkedTargets": 51,
+      "smallTargets": [],
+      "topbarCollisions": [],
+      "tableWrapOverflows": [],
+      "missingI18nKeys": [],
+      "screenshot": "28-paste-text-arabic-rtl-1440.png"
+    },
+    {
+      "label": "paste-desktop-1440-ar-rtl-aaa-125",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "axeViolations": [],
+      "overflow": {
+        "scrollWidth": 1440,
+        "clientWidth": 1440,
+        "hasHorizontalOverflow": false
+      },
+      "typography": {
+        "bodyPx": 18.75,
+        "h1Count": 1,
+        "maxH1Px": 36,
+        "maxH2Px": 25,
+        "bodyAtLeast14": true,
+        "hierarchyValid": true
+      },
+      "checkedTargets": 51,
+      "smallTargets": [],
+      "topbarCollisions": [],
+      "tableWrapOverflows": [],
+      "missingI18nKeys": [],
+      "screenshot": "29-paste-text-rtl-high-contrast-125.png"
+    },
+    {
+      "label": "hybrid-group-recipient-portal-1280",
+      "viewport": {
+        "width": 1280,
+        "height": 860
+      },
+      "axeViolations": [],
+      "overflow": {
+        "scrollWidth": 1280,
+        "clientWidth": 1280,
+        "hasHorizontalOverflow": false
+      },
+      "typography": {
+        "bodyPx": 15,
+        "h1Count": 1,
+        "maxH1Px": 32,
+        "maxH2Px": null,
+        "bodyAtLeast14": true,
+        "hierarchyValid": true
+      },
+      "checkedTargets": 15,
+      "smallTargets": [],
+      "topbarCollisions": [],
+      "tableWrapOverflows": [],
+      "missingI18nKeys": [],
+      "screenshot": "30-hybrid-group-recipient-portal.png"
+    }
+  ]
+}

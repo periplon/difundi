@@ -731,3 +731,231 @@ fn retention_policy_caps_rejects_and_prevents_overflow() {
         })
     );
 }
+
+#[test]
+fn text_asset_content_type_allows_safe_types_and_utf8_charset() {
+    use crate::TextAssetContentType;
+
+    assert_eq!(TextAssetContentType::parse(None).unwrap(), TextAssetContentType::Plain);
+    assert_eq!(TextAssetContentType::parse(Some("")).unwrap(), TextAssetContentType::Plain);
+    assert_eq!(TextAssetContentType::parse(Some("   ")).unwrap(), TextAssetContentType::Plain);
+
+    let cases = [
+        ("text/plain", TextAssetContentType::Plain, "text/plain", ".txt"),
+        ("TEXT/PLAIN; charset=utf-8", TextAssetContentType::Plain, "text/plain", ".txt"),
+        ("text/plain; charset=\"UTF-8\"", TextAssetContentType::Plain, "text/plain", ".txt"),
+        ("text/markdown", TextAssetContentType::Markdown, "text/markdown", ".md"),
+        ("text/x-markdown; charset=utf-8", TextAssetContentType::Markdown, "text/markdown", ".md"),
+        ("application/json", TextAssetContentType::Json, "application/json", ".json"),
+        ("text/json; charset=UTF-8", TextAssetContentType::Json, "application/json", ".json"),
+        ("text/csv", TextAssetContentType::Csv, "text/csv", ".csv"),
+        ("application/xml", TextAssetContentType::Xml, "application/xml", ".xml"),
+        ("text/xml; charset=utf-8", TextAssetContentType::Xml, "application/xml", ".xml"),
+        ("text/yaml", TextAssetContentType::Yaml, "text/yaml", ".yaml"),
+        ("application/yaml", TextAssetContentType::Yaml, "text/yaml", ".yaml"),
+        ("application/x-yaml", TextAssetContentType::Yaml, "text/yaml", ".yaml"),
+    ];
+
+    for (raw, expected, mime, ext) in cases {
+        let parsed = TextAssetContentType::parse(Some(raw)).unwrap();
+        assert_eq!(parsed, expected, "failed for {raw}");
+        assert_eq!(parsed.as_mime(), mime);
+        assert_eq!(parsed.default_extension(), ext);
+    }
+}
+
+#[test]
+fn text_asset_content_type_rejects_unsafe_mimes_and_charsets() {
+    use crate::TextAssetContentType;
+
+    for bad in [
+        "text/html",
+        "text/html; charset=utf-8",
+        "application/xhtml+xml",
+        "image/svg+xml",
+        "text/javascript",
+        "application/javascript",
+        "application/octet-stream",
+        "text/plain; charset=utf-7",
+        "text/plain; charset=latin1",
+        "text/plain; charset=\"utf-8",
+        "text/plain; charset=\"\"utf-8\"\"",
+        "text/plain; evil=1",
+        "text/plain\r\nX-Injected: 1",
+        "text/plain\r\n",
+        "\r\n",
+        "\ttext/plain",
+    ] {
+        assert!(
+            matches!(TextAssetContentType::parse(Some(bad)), Err(DomainError::Validation(_))),
+            "expected unsafe content_type '{bad}' to be rejected"
+        );
+    }
+
+    // Over-long content_type (> 127 bytes) rejected upfront without reflection
+    let huge_mime = format!("text/plain; {}", "a".repeat(200));
+    let err = TextAssetContentType::parse(Some(&huge_mime)).unwrap_err();
+    assert!(matches!(err, DomainError::Validation(_)));
+    assert!(err.to_string().len() < 128);
+}
+
+#[test]
+fn text_asset_filename_resolution_defaults_auto_extends_and_sanitizes() {
+    use crate::{TextAssetContentType, resolve_text_asset_filename};
+
+    let now = ts(2026, 12, 10, 12, 0, 0);
+
+    // Blank / omitted -> timestamped default with matching extension
+    assert_eq!(
+        resolve_text_asset_filename(None, TextAssetContentType::Plain, now)
+            .unwrap()
+            .as_str(),
+        "note-20261210-120000.txt"
+    );
+    assert_eq!(
+        resolve_text_asset_filename(Some("   "), TextAssetContentType::Json, now)
+            .unwrap()
+            .as_str(),
+        "note-20261210-120000.json"
+    );
+
+    // Bare titles & dotted non-extensions auto-append format extension
+    assert_eq!(
+        resolve_text_asset_filename(Some("API Runbook"), TextAssetContentType::Markdown, now)
+            .unwrap()
+            .as_str(),
+        "API Runbook.md"
+    );
+    assert_eq!(
+        resolve_text_asset_filename(Some("Release v1.2 Notes"), TextAssetContentType::Plain, now)
+            .unwrap()
+            .as_str(),
+        "Release v1.2 Notes.txt"
+    );
+    assert_eq!(
+        resolve_text_asset_filename(Some(".hidden"), TextAssetContentType::Plain, now)
+            .unwrap()
+            .as_str(),
+        "hidden.txt"
+    );
+    assert_eq!(
+        resolve_text_asset_filename(Some("report."), TextAssetContentType::Csv, now)
+            .unwrap()
+            .as_str(),
+        "report.csv"
+    );
+
+    // Explicit safe extensions preserved
+    assert_eq!(
+        resolve_text_asset_filename(Some("config.toml"), TextAssetContentType::Plain, now)
+            .unwrap()
+            .as_str(),
+        "config.toml"
+    );
+
+    // Active-web extensions explicitly rejected (including trailing dots/spaces & double extensions)
+    for bad_name in [
+        "page.html",
+        "doc.HTM",
+        "xss.xhtml",
+        "doc.xht",
+        "ssi.shtml",
+        "ssi.shtm",
+        "archive.mhtml",
+        "archive.mht",
+        "app.hta",
+        "icon.svg",
+        "icon.svgz",
+        "run.js",
+        "mod.mjs",
+        "mod.cjs",
+        "evil.html .",
+        "doc.txt.html",
+    ] {
+        assert!(
+            matches!(
+                resolve_text_asset_filename(Some(bad_name), TextAssetContentType::Plain, now),
+                Err(DomainError::Validation(_))
+            ),
+            "expected '{bad_name}' to be rejected"
+        );
+    }
+
+    // Safe double extension ending in .txt is allowed
+    assert_eq!(
+        resolve_text_asset_filename(Some("doc.html.txt"), TextAssetContentType::Plain, now)
+            .unwrap()
+            .as_str(),
+        "doc.html.txt"
+    );
+
+    // Alternating dots/spaces are strictly idempotent and never produce empty/whitespace names
+    assert!(matches!(
+        resolve_text_asset_filename(Some(". ."), TextAssetContentType::Plain, now),
+        Err(DomainError::InvalidFilename(_))
+    ));
+    let dot_space_txt =
+        resolve_text_asset_filename(Some(". .txt"), TextAssetContentType::Plain, now).unwrap();
+    assert_eq!(dot_space_txt.as_str(), "txt.txt");
+    assert_eq!(SafeFilename::parse(dot_space_txt.as_str()).unwrap(), dot_space_txt);
+
+    let trailing_dot_space =
+        resolve_text_asset_filename(Some("notes.txt ."), TextAssetContentType::Plain, now).unwrap();
+    assert_eq!(trailing_dot_space.as_str(), "notes.txt");
+    assert_eq!(
+        SafeFilename::parse(trailing_dot_space.as_str()).unwrap(),
+        trailing_dot_space
+    );
+
+    // Unicode Bidi RLO / isolate characters stripped to prevent visual extension spoofing
+    let bidi_spoof =
+        resolve_text_asset_filename(Some("notes\u{202E}lmth.txt"), TextAssetContentType::Plain, now)
+            .unwrap();
+    assert_eq!(bidi_spoof.as_str(), "noteslmth.txt");
+
+    // Path traversal sanitized; traversal-only / control-only rejected
+    assert_eq!(
+        resolve_text_asset_filename(Some("../../notes"), TextAssetContentType::Plain, now)
+            .unwrap()
+            .as_str(),
+        "notes.txt"
+    );
+    assert!(matches!(
+        resolve_text_asset_filename(Some("../../.."), TextAssetContentType::Plain, now),
+        Err(DomainError::InvalidFilename(_))
+    ));
+    assert!(matches!(
+        resolve_text_asset_filename(Some("\0\r\n"), TextAssetContentType::Plain, now),
+        Err(DomainError::InvalidFilename(_))
+    ));
+
+    // Length boundary (ASCII and multi-byte UTF-8): 251 + ".txt" (255 chars) succeeds; 252 + ".txt" (256 chars) fails
+    let ok_251 = "a".repeat(251);
+    assert_eq!(
+        resolve_text_asset_filename(Some(&ok_251), TextAssetContentType::Plain, now)
+            .unwrap()
+            .as_str()
+            .chars()
+            .count(),
+        255
+    );
+    let over_252 = "a".repeat(252);
+    assert!(matches!(
+        resolve_text_asset_filename(Some(&over_252), TextAssetContentType::Plain, now),
+        Err(DomainError::InvalidFilename(_))
+    ));
+    let ok_251_utf8 = "日".repeat(251);
+    assert_eq!(
+        resolve_text_asset_filename(Some(&ok_251_utf8), TextAssetContentType::Plain, now)
+            .unwrap()
+            .as_str()
+            .chars()
+            .count(),
+        255
+    );
+    let over_252_utf8 = "日".repeat(252);
+    assert!(matches!(
+        resolve_text_asset_filename(Some(&over_252_utf8), TextAssetContentType::Plain, now),
+        Err(DomainError::InvalidFilename(_))
+    ));
+}

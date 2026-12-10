@@ -102,7 +102,7 @@ function buildMutatingHeaders(extra = {}) {
   return headers;
 }
 
-async function request(method, path, { json = undefined, headers = {} } = {}) {
+async function request(method, path, { json = undefined, headers = {}, signal = undefined } = {}) {
   const upper = method.toUpperCase();
   const isMutating = upper === 'POST' || upper === 'PUT' || upper === 'PATCH' || upper === 'DELETE';
 
@@ -113,12 +113,21 @@ async function request(method, path, { json = undefined, headers = {} } = {}) {
     body = JSON.stringify(json);
   }
 
-  const res = await fetch(path, {
-    method: upper,
-    credentials: 'same-origin',
-    headers: reqHeaders,
-    body,
-  });
+  let res;
+  try {
+    res = await fetch(path, {
+      method: upper,
+      credentials: 'same-origin',
+      headers: reqHeaders,
+      body,
+      signal,
+    });
+  } catch (err) {
+    if (err && err.name === 'AbortError') {
+      throw new ApiError(0, 'ABORTED', t('error.ABORTED'));
+    }
+    throw err;
+  }
 
   if (!res.ok) {
     throw await parseErrorResponse(res);
@@ -292,6 +301,29 @@ export function uploadAssetWithProgress(file, { groupId = null, onProgress = nul
     promise,
     abort: () => xhr.abort(),
   };
+}
+
+/**
+ * Creates a post-quantum encrypted asset directly from pasted UTF-8 text via `POST /api/assets/text`.
+ */
+export async function createTextAsset({
+  filename = null,
+  content,
+  contentType = 'text/plain',
+  groupId = null,
+  signal = undefined,
+}) {
+  const payload = {
+    content,
+    content_type: contentType,
+  };
+  if (filename && filename.trim()) {
+    payload.filename = filename.trim();
+  }
+  if (groupId) {
+    payload.group_id = groupId;
+  }
+  return request('POST', '/api/assets/text', { json: payload, signal });
 }
 
 export function listGroups() {

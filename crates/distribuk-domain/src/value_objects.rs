@@ -311,10 +311,19 @@ impl SafeFilename {
             .next()
             .unwrap_or_default();
 
-        // Strip NUL bytes, control chars, and collapse path traversal tokens.
+        // Strip NUL bytes, control chars, Unicode Bidi format controls (RLO/isolates),
+        // and collapse path traversal tokens.
         let mut cleaned = String::with_capacity(basename.len());
         for ch in basename.chars() {
-            if ch == '\0' || ch.is_control() || ch == '/' || ch == '\\' {
+            if ch == '\0'
+                || ch.is_control()
+                || ch == '/'
+                || ch == '\\'
+                || matches!(
+                    ch,
+                    '\u{061C}' | '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}'
+                )
+            {
                 continue;
             }
             cleaned.push(ch);
@@ -324,7 +333,7 @@ impl SafeFilename {
             cleaned = cleaned.replace("..", "");
         }
 
-        let trimmed = cleaned.trim().trim_matches('.');
+        let trimmed = cleaned.trim_matches(|c: char| c.is_whitespace() || c == '.');
         if trimmed.is_empty() {
             return Err(DomainError::InvalidFilename(
                 "filename is empty after sanitization".into(),

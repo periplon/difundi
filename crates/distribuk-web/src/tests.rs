@@ -486,6 +486,22 @@ fn build_test_app_with_options(
     trusted_proxies: Vec<String>,
     fly_region: Option<String>,
 ) -> axum::Router {
+    build_test_app_with_quotas(
+        rate_limits,
+        enable_email_capture,
+        trusted_proxies,
+        fly_region,
+        QuotaConfig::default(),
+    )
+}
+
+fn build_test_app_with_quotas(
+    rate_limits: RateLimitConfig,
+    enable_email_capture: bool,
+    trusted_proxies: Vec<String>,
+    fly_region: Option<String>,
+    quota_config: QuotaConfig,
+) -> axum::Router {
     let clock: Arc<dyn ClockPort> = Arc::new(FixedClock(
         Utc.with_ymd_and_hms(2026, 12, 10, 12, 0, 0).unwrap(),
     ));
@@ -512,7 +528,6 @@ fn build_test_app_with_options(
 
     let mut admins = HashSet::new();
     admins.insert(Email::parse("owner@acme.com").unwrap());
-    let quota_config = QuotaConfig::default();
 
     let auth = Arc::new(AuthService::new(
         Arc::new(FakeOAuth),
@@ -1598,4 +1613,583 @@ async fn audit_http_verify_deep_requires_admin_and_include_archived_query_parses
         .await
         .unwrap();
     assert_eq!(export_hot.status(), StatusCode::OK);
+}
+
+async fn login_with_csrf(app: &axum::Router, code: &str) -> (String, String) {
+    let cookie = login_with_code(app, code).await;
+    let me_resp = app
+        .clone()
+        .oneshot(
+            Request::get("/api/me")
+                .header(header::COOKIE, &cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(me_resp.status(), StatusCode::OK);
+    let me_json = body_json(me_resp).await;
+    let csrf = me_json["csrf_token"].as_str().unwrap().to_owned();
+    (cookie, csrf)
+}
+
+#[tokio::test]
+async fn create_text_asset_full_lifecycle_share_zip_and_audit_parity() {
+    let app = build_test_app(RateLimitConfig::default(), false);
+
+    // 1. Unauthenticated -> 401
+    let unauth = app
+        .clone()
+        .oneshot(
+            Request::post("/api/assets/text")
+                .header("x-distribuk-csrf", "1")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(r#"{"content":"hi"}"#))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(unauth.status(), StatusCode::UNAUTHORIZED);
+
+    let (cookie, csrf) = login_with_csrf(&app, "ok-code").await;
+
+    // 2. Missing X-CSRF-Token -> 403 CSRF_REQUIRED
+    let no_csrf = app
+        .clone()
+        .oneshot(
+            Request::post("/api/assets/text")
+                .header(header::COOKIE, &cookie)
+                .header("x-distribuk-csrf", "1")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(r#"{"content":"hi"}"#))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(no_csrf.status(), StatusCode::FORBIDDEN);
+    assert_eq!(body_json(no_csrf).await["error"]["code"], "CSRF_REQUIRED");
+
+    // 3. Default filename & MIME with multi-byte UTF-8 content
+    let utf8_text = "Hello 🌍\n日本語 · مرحبا\n";
+    let expected_bytes = utf8_text.as_bytes();
+    let expected_sha = {
+        let mut h = Sha256::new();
+        h.update(expected_bytes);
+        hex::encode(h.finalize())
+    };
+    let created_default = app
+        .clone()
+        .oneshot(
+            Request::post("/api/assets/text")
+                .header(header::COOKIE, &cookie)
+                .header("x-distribuk-csrf", "1")
+                .header("x-csrf-token", &csrf)
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    serde_json::json!({ "content": utf8_text }).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(created_default.status(), StatusCode::CREATED);
+    let default_json = body_json(created_default).await;
+    assert_eq!(default_json["filename"], "note-20261210-120000.txt");
+    assert_eq!(default_json["content_type"], "text/plain");
+    assert_eq!(default_json["size_bytes"], expected_bytes.len() as u64);
+    assert_eq!(default_json["sha256"], expected_sha);
+    let asset1_id = default_json["id"].as_str().unwrap().to_owned();
+
+    // 4. Download own text asset -> exact bytes + strict security headers
+    let dl_resp = app
+        .clone()
+        .oneshot(
+            Request::get(format!("/api/assets/{asset1_id}/download"))
+                .header(header::COOKIE, &cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(dl_resp.status(), StatusCode::OK);
+    assert_eq!(dl_resp.headers().get("x-content-sha256").unwrap(), &expected_sha);
+    assert_eq!(dl_resp.headers().get(header::CONTENT_TYPE).unwrap(), "text/plain");
+    assert!(
+        dl_resp
+            .headers()
+            .get(header::CONTENT_DISPOSITION)
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .starts_with("attachment; filename=\"note-20261210-120000.txt\"")
+    );
+    assert_eq!(
+        dl_resp.headers().get(header::X_CONTENT_TYPE_OPTIONS).unwrap(),
+        "nosniff"
+    );
+    assert_eq!(dl_resp.headers().get(header::CACHE_CONTROL).unwrap(), "no-store");
+    let dl_bytes = axum::body::to_bytes(dl_resp.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    assert_eq!(dl_bytes.as_ref(), expected_bytes);
+
+    // 5. Bare title + text/markdown; charset=utf-8 + group assignment -> share group -> download ZIP
+    let grp_resp = app
+        .clone()
+        .oneshot(
+            Request::post("/api/groups")
+                .header(header::COOKIE, &cookie)
+                .header("x-distribuk-csrf", "1")
+                .header("x-csrf-token", &csrf)
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    serde_json::json!({ "name": "Runbooks", "asset_ids": [asset1_id] }).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(grp_resp.status(), StatusCode::CREATED);
+    let group_id = body_json(grp_resp).await["id"].as_str().unwrap().to_owned();
+
+    let md_content = "# Runbook\n\nStep 1: Verify SHA-256.\n";
+    let md_resp = app
+        .clone()
+        .oneshot(
+            Request::post("/api/assets/text")
+                .header(header::COOKIE, &cookie)
+                .header("x-distribuk-csrf", "1")
+                .header("x-csrf-token", &csrf)
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    serde_json::json!({
+                        "filename": "API Runbook",
+                        "content": md_content,
+                        "content_type": "text/markdown; charset=utf-8",
+                        "group_id": group_id,
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(md_resp.status(), StatusCode::CREATED);
+    let md_json = body_json(md_resp).await;
+    assert_eq!(md_json["filename"], "API Runbook.md");
+    assert_eq!(md_json["content_type"], "text/markdown");
+    assert_eq!(md_json["group_id"], group_id);
+
+    // Share group and download ZIP
+    let share_resp = app
+        .clone()
+        .oneshot(
+            Request::post("/api/shares")
+                .header(header::COOKIE, &cookie)
+                .header("x-distribuk-csrf", "1")
+                .header("x-csrf-token", &csrf)
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    serde_json::json!({
+                        "target": { "type": "asset_group", "group_id": group_id },
+                        "access_policy": { "type": "public_link" },
+                        "expiration_policy": {}
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(share_resp.status(), StatusCode::CREATED);
+    let share_token = body_json(share_resp).await["token"].as_str().unwrap().to_owned();
+
+    let zip_resp = app
+        .clone()
+        .oneshot(
+            Request::get(format!("/api/shares/{share_token}/download-zip"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(zip_resp.status(), StatusCode::OK);
+    let zip_bytes = axum::body::to_bytes(zip_resp.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    assert!(zip_bytes.starts_with(b"PK\x03\x04"), "valid ZIP header");
+
+    // Audit chain contains asset_uploaded and verifies cleanly
+    let audit_resp = app
+        .clone()
+        .oneshot(
+            Request::get("/api/audit?event_type=asset_uploaded")
+                .header(header::COOKIE, &cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(audit_resp.status(), StatusCode::OK);
+    assert_eq!(body_json(audit_resp).await["total"], 2);
+}
+
+#[tokio::test]
+async fn create_text_asset_rejects_empty_unsafe_mime_bad_filename_and_foreign_group() {
+    let app = build_test_app(RateLimitConfig::default(), false);
+    let (owner_cookie, owner_csrf) = login_with_csrf(&app, "ok-code").await;
+    let (bob_cookie, bob_csrf) = login_with_csrf(&app, "non-admin-code").await;
+
+    // Create a group owned by Bob
+    let bob_grp = app
+        .clone()
+        .oneshot(
+            Request::post("/api/groups")
+                .header(header::COOKIE, &bob_cookie)
+                .header("x-distribuk-csrf", "1")
+                .header("x-csrf-token", &bob_csrf)
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(r#"{"name":"Bob Private","asset_ids":[]}"#))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(bob_grp.status(), StatusCode::CREATED);
+    let bob_group_id = body_json(bob_grp).await["id"].as_str().unwrap().to_owned();
+
+    // Validation rejections -> 400 VALIDATION_ERROR
+    for payload in [
+        serde_json::json!({ "content": "" }),
+        serde_json::json!({ "content": "<b>hi</b>", "content_type": "text/html" }),
+        serde_json::json!({ "content": "<svg/>", "content_type": "image/svg+xml" }),
+        serde_json::json!({ "content": "hi", "content_type": "text/plain; charset=utf-7" }),
+        serde_json::json!({ "content": "hi", "filename": "../../.." }),
+        serde_json::json!({ "content": "hi", "filename": "evil.html" }),
+    ] {
+        let resp = app
+            .clone()
+            .oneshot(
+                Request::post("/api/assets/text")
+                    .header(header::COOKIE, &owner_cookie)
+                    .header("x-distribuk-csrf", "1")
+                    .header("x-csrf-token", &owner_csrf)
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(payload.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::BAD_REQUEST, "failed for {payload}");
+        assert_eq!(body_json(resp).await["error"]["code"], "VALIDATION_ERROR");
+    }
+
+    // Invalid JSON syntax -> 400 VALIDATION_ERROR JSON envelope
+    let bad_json = app
+        .clone()
+        .oneshot(
+            Request::post("/api/assets/text")
+                .header(header::COOKIE, &owner_cookie)
+                .header("x-distribuk-csrf", "1")
+                .header("x-csrf-token", &owner_csrf)
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from("{not-valid-json"))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(bad_json.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(body_json(bad_json).await["error"]["code"], "VALIDATION_ERROR");
+
+    // Nonexistent group -> 404 NOT_FOUND
+    let missing_grp = app
+        .clone()
+        .oneshot(
+            Request::post("/api/assets/text")
+                .header(header::COOKIE, &owner_cookie)
+                .header("x-distribuk-csrf", "1")
+                .header("x-csrf-token", &owner_csrf)
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    serde_json::json!({
+                        "content": "hello",
+                        "group_id": "00000000-0000-0000-0000-000000009999"
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(missing_grp.status(), StatusCode::NOT_FOUND);
+
+    // Foreign user's group -> 403 ACCESS_DENIED
+    let foreign_grp = app
+        .clone()
+        .oneshot(
+            Request::post("/api/assets/text")
+                .header(header::COOKIE, &owner_cookie)
+                .header("x-distribuk-csrf", "1")
+                .header("x-csrf-token", &owner_csrf)
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    serde_json::json!({
+                        "content": "hello",
+                        "group_id": bob_group_id
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(foreign_grp.status(), StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn create_text_asset_large_payload_body_limit_and_quota_enforcement() {
+    // 1. Default quotas (50 MiB): a 1.5 MiB text paste exceeds DEFAULT_JSON_BODY_LIMIT_BYTES (1 MiB)
+    //    but succeeds via dedicated `text_upload_router`.
+    let big_app = build_test_app(RateLimitConfig::default(), false);
+    let (big_cookie, big_csrf) = login_with_csrf(&big_app, "ok-code").await;
+    let large_text = "x".repeat(1_500_000);
+    let large_resp = big_app
+        .clone()
+        .oneshot(
+            Request::post("/api/assets/text")
+                .header(header::COOKIE, &big_cookie)
+                .header("x-distribuk-csrf", "1")
+                .header("x-csrf-token", &big_csrf)
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    serde_json::json!({ "filename": "large-log.txt", "content": large_text })
+                        .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(large_resp.status(), StatusCode::CREATED);
+    assert_eq!(body_json(large_resp).await["size_bytes"], 1_500_000);
+
+    // 1b. JSON-escaped payload (~1.5 MiB plaintext with quotes/newlines -> ~3.0 MiB JSON wire body)
+    // still succeeds when <= max_single_asset_bytes (2 MiB) thanks to 2x JSON-escape headroom
+    let escaped_text = "\"\n".repeat(750_000);
+    let escaped_resp = big_app
+        .clone()
+        .oneshot(
+            Request::post("/api/assets/text")
+                .header(header::COOKIE, &big_cookie)
+                .header("x-distribuk-csrf", "1")
+                .header("x-csrf-token", &big_csrf)
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    serde_json::json!({ "filename": "escaped.csv", "content": escaped_text, "content_type": "text/csv" })
+                        .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(escaped_resp.status(), StatusCode::CREATED);
+    assert_eq!(body_json(escaped_resp).await["size_bytes"], 1_500_000);
+
+    // 2. Small quotas: verify single-asset quota, transport body-limit JSON 413, group quota, user quota, CSRF & Content-Type
+    let small_app = build_test_app_with_quotas(
+        RateLimitConfig::default(),
+        false,
+        vec![],
+        None,
+        QuotaConfig {
+            max_single_asset_bytes: 1024,
+            max_group_bytes: 1500,
+            default_user_quota_bytes: 2048,
+        },
+    );
+    let (cookie, csrf) = login_with_csrf(&small_app, "ok-code").await;
+
+    // Missing X-Distribuk-CSRF header -> 403 CSRF_REQUIRED
+    let no_csrf = small_app
+        .clone()
+        .oneshot(
+            Request::post("/api/assets/text")
+                .header(header::COOKIE, &cookie)
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(serde_json::json!({ "content": "hi" }).to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(no_csrf.status(), StatusCode::FORBIDDEN);
+    assert_eq!(body_json(no_csrf).await["error"]["code"], "CSRF_REQUIRED");
+
+    // Missing Content-Type: application/json -> structured JSON 400 VALIDATION_ERROR
+    let missing_ct = small_app
+        .clone()
+        .oneshot(
+            Request::post("/api/assets/text")
+                .header(header::COOKIE, &cookie)
+                .header("x-distribuk-csrf", "1")
+                .header("x-csrf-token", &csrf)
+                .body(Body::from(serde_json::json!({ "content": "hi" }).to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(missing_ct.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(body_json(missing_ct).await["error"]["code"], "VALIDATION_ERROR");
+
+    // 1025-byte content -> 413 SINGLE_ASSET_TOO_LARGE
+    let over_single = small_app
+        .clone()
+        .oneshot(
+            Request::post("/api/assets/text")
+                .header(header::COOKIE, &cookie)
+                .header("x-distribuk-csrf", "1")
+                .header("x-csrf-token", &csrf)
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    serde_json::json!({ "content": "a".repeat(1025) }).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(over_single.status(), StatusCode::PAYLOAD_TOO_LARGE);
+    assert_eq!(
+        body_json(over_single).await["error"]["code"],
+        "SINGLE_ASSET_TOO_LARGE"
+    );
+
+    // Wire body exceeding text_upload_limit (1024*2 + 65536 = 67584) -> structured JSON 413
+    let over_wire = small_app
+        .clone()
+        .oneshot(
+            Request::post("/api/assets/text")
+                .header(header::COOKIE, &cookie)
+                .header("x-distribuk-csrf", "1")
+                .header("x-csrf-token", &csrf)
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    serde_json::json!({ "content": "b".repeat(80_000) }).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(over_wire.status(), StatusCode::PAYLOAD_TOO_LARGE);
+    assert_eq!(
+        body_json(over_wire).await["error"]["code"],
+        "SINGLE_ASSET_TOO_LARGE"
+    );
+
+    // Create a group (limit 1500B), paste 1000B into it (OK), then paste 600B into it -> 413 GROUP_QUOTA_EXCEEDED
+    let grp_resp = small_app
+        .clone()
+        .oneshot(
+            Request::post("/api/groups")
+                .header(header::COOKIE, &cookie)
+                .header("x-distribuk-csrf", "1")
+                .header("x-csrf-token", &csrf)
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    serde_json::json!({ "name": "Small Group", "asset_ids": [] }).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(grp_resp.status(), StatusCode::CREATED);
+    let grp_id = body_json(grp_resp).await["id"].as_str().unwrap().to_owned();
+
+    let in_group_ok = small_app
+        .clone()
+        .oneshot(
+            Request::post("/api/assets/text")
+                .header(header::COOKIE, &cookie)
+                .header("x-distribuk-csrf", "1")
+                .header("x-csrf-token", &csrf)
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    serde_json::json!({
+                        "filename": "chunk-0.txt",
+                        "content": "c".repeat(1000),
+                        "group_id": grp_id,
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(in_group_ok.status(), StatusCode::CREATED);
+
+    let over_group = small_app
+        .clone()
+        .oneshot(
+            Request::post("/api/assets/text")
+                .header(header::COOKIE, &cookie)
+                .header("x-distribuk-csrf", "1")
+                .header("x-csrf-token", &csrf)
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    serde_json::json!({
+                        "filename": "chunk-group-over.txt",
+                        "content": "g".repeat(600),
+                        "group_id": grp_id,
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(over_group.status(), StatusCode::PAYLOAD_TOO_LARGE);
+    assert_eq!(
+        body_json(over_group).await["error"]["code"],
+        "GROUP_QUOTA_EXCEEDED"
+    );
+
+    // Second standalone 1000B paste succeeds (2000B total <= 2048B user quota);
+    // third 100B paste exceeds 2048B user quota -> 413 USER_QUOTA_EXCEEDED
+    let second_ok = small_app
+        .clone()
+        .oneshot(
+            Request::post("/api/assets/text")
+                .header(header::COOKIE, &cookie)
+                .header("x-distribuk-csrf", "1")
+                .header("x-csrf-token", &csrf)
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    serde_json::json!({
+                        "filename": "chunk-1.txt",
+                        "content": "c".repeat(1000),
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(second_ok.status(), StatusCode::CREATED);
+
+    let over_user = small_app
+        .clone()
+        .oneshot(
+            Request::post("/api/assets/text")
+                .header(header::COOKIE, &cookie)
+                .header("x-distribuk-csrf", "1")
+                .header("x-csrf-token", &csrf)
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    serde_json::json!({ "content": "d".repeat(100) }).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(over_user.status(), StatusCode::PAYLOAD_TOO_LARGE);
+    assert_eq!(
+        body_json(over_user).await["error"]["code"],
+        "USER_QUOTA_EXCEEDED"
+    );
 }

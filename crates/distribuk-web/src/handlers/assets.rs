@@ -1,16 +1,20 @@
 use axum::Json;
+use axum::extract::rejection::JsonRejection;
 use axum::extract::{Multipart, Path, Query, State};
 use axum::http::{HeaderName, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use distribuk_application::{
     CreateGroupCommand, DownloadedFile, UpdateGroupCommand, UploadAssetCommand,
 };
-use distribuk_domain::{AssetId, GroupId};
+use distribuk_domain::{
+    AssetId, GroupId, TextAssetContentType, resolve_text_asset_filename,
+};
 use serde::Deserialize;
+use serde_json::json;
 
 use crate::dto::{
-    AssetDto, AssetsListResponse, GroupDetailDto, GroupDto, GroupMutationRequest,
-    GroupsListResponse,
+    AssetDto, AssetsListResponse, CreateTextAssetRequest, GroupDetailDto, GroupDto,
+    GroupMutationRequest, GroupsListResponse,
 };
 use crate::error::ApiError;
 use crate::extractors::{ClientIp, RequireAuth};
@@ -84,6 +88,55 @@ pub async fn upload_asset(
             raw_filename: filename,
             content_type,
             group_id,
+            bytes,
+            client_ip: Some(ip),
+        })
+        .await?;
+
+    Ok((StatusCode::CREATED, Json(AssetDto::from(asset))))
+}
+
+/// `POST /api/assets/text` (application/json: `{ filename?, content, content_type?, group_id? }`)
+pub async fn create_text_asset(
+    State(state): State<AppState>,
+    auth: RequireAuth,
+    ClientIp(ip): ClientIp,
+    payload: Result<Json<CreateTextAssetRequest>, JsonRejection>,
+) -> Result<(StatusCode, Json<AssetDto>), ApiError> {
+    let Json(req) = match payload {
+        Ok(json_body) => json_body,
+        Err(JsonRejection::BytesRejection(ref bytes_err))
+            if bytes_err.status() == StatusCode::PAYLOAD_TOO_LARGE =>
+        {
+            let max_bytes = state.config.quota_config.max_single_asset_bytes;
+            return Err(ApiError::new(
+                StatusCode::PAYLOAD_TOO_LARGE,
+                "SINGLE_ASSET_TOO_LARGE",
+                format!(
+                    "Pasted text request exceeds the maximum allowed payload size ({max_bytes} bytes)."
+                ),
+            )
+            .with_details(json!({ "max_bytes": max_bytes })));
+        }
+        Err(err) => {
+            return Err(ApiError::validation(format!(
+                "invalid JSON text asset payload: {err}"
+            )));
+        }
+    };
+
+    let content_type = TextAssetContentType::parse(req.content_type.as_deref())?;
+    let filename =
+        resolve_text_asset_filename(req.filename.as_deref(), content_type, state.clock.now())?;
+    let bytes = req.content.into_bytes();
+
+    let asset = state
+        .assets
+        .upload_asset(UploadAssetCommand {
+            caller: auth.principal(),
+            raw_filename: filename.as_str().to_owned(),
+            content_type: Some(content_type.as_mime().to_owned()),
+            group_id: req.group_id,
             bytes,
             client_ip: Some(ip),
         })

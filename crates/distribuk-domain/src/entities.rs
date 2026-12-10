@@ -109,6 +109,166 @@ impl Asset {
     }
 }
 
+/// Strictly allowlisted safe text/structured MIME types for pasted-text asset creation.
+///
+/// Active web document types (`text/html`, `application/xhtml+xml`, `image/svg+xml`,
+/// `text/javascript`, `application/javascript`) are explicitly rejected as defense-in-depth.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TextAssetContentType {
+    Plain,
+    Markdown,
+    Json,
+    Csv,
+    Xml,
+    Yaml,
+}
+
+impl TextAssetContentType {
+    /// Parses an optional client-supplied content type into a safe canonical text MIME type.
+    /// Defaults to [`Self::Plain`] when `None` or blank; rejects unknown MIME types, non-UTF-8
+    /// charsets (e.g. `utf-7`), or header control characters.
+    pub fn parse(raw: Option<&str>) -> Result<Self, DomainError> {
+        let Some(raw_val) = raw else {
+            return Ok(Self::Plain);
+        };
+        if raw_val.chars().any(char::is_control) {
+            return Err(DomainError::Validation(
+                "content_type must not contain control characters".into(),
+            ));
+        }
+        let value = raw_val.trim();
+        if value.is_empty() {
+            return Ok(Self::Plain);
+        }
+        if value.len() > 127 {
+            return Err(DomainError::Validation(
+                "content_type exceeds maximum length (127 bytes)".into(),
+            ));
+        }
+
+        let mut parts = value.split(';');
+        let essence = parts.next().unwrap_or_default().trim().to_ascii_lowercase();
+
+        for raw_param in parts {
+            let param = raw_param.trim();
+            if param.is_empty() {
+                continue;
+            }
+            let Some((k, v)) = param.split_once('=') else {
+                return Err(DomainError::Validation(format!(
+                    "unsupported content_type parameter '{param}'"
+                )));
+            };
+            let key = k.trim().to_ascii_lowercase();
+            let trimmed_v = v.trim();
+            let unquoted = trimmed_v
+                .strip_prefix('"')
+                .and_then(|s| s.strip_suffix('"'))
+                .unwrap_or(trimmed_v);
+            let val = unquoted.to_ascii_lowercase();
+            if key != "charset" || val != "utf-8" {
+                return Err(DomainError::Validation(
+                    "only charset=utf-8 is supported for text assets".into(),
+                ));
+            }
+        }
+
+        match essence.as_str() {
+            "text/plain" => Ok(Self::Plain),
+            "text/markdown" | "text/x-markdown" => Ok(Self::Markdown),
+            "application/json" | "text/json" => Ok(Self::Json),
+            "text/csv" => Ok(Self::Csv),
+            "application/xml" | "text/xml" => Ok(Self::Xml),
+            "text/yaml" | "application/yaml" | "application/x-yaml" | "text/x-yaml" => {
+                Ok(Self::Yaml)
+            }
+            _ => Err(DomainError::Validation(format!(
+                "unsupported text asset content_type '{essence}' (allowed: text/plain, text/markdown, application/json, text/csv, text/yaml, application/xml)"
+            ))),
+        }
+    }
+
+    pub const fn as_mime(self) -> &'static str {
+        match self {
+            Self::Plain => "text/plain",
+            Self::Markdown => "text/markdown",
+            Self::Json => "application/json",
+            Self::Csv => "text/csv",
+            Self::Xml => "application/xml",
+            Self::Yaml => "text/yaml",
+        }
+    }
+
+    pub const fn default_extension(self) -> &'static str {
+        match self {
+            Self::Plain => ".txt",
+            Self::Markdown => ".md",
+            Self::Json => ".json",
+            Self::Csv => ".csv",
+            Self::Xml => ".xml",
+            Self::Yaml => ".yaml",
+        }
+    }
+}
+
+/// Active web/script extensions disallowed on pasted text assets as defense-in-depth against
+/// local OS browser execution when downloaded.
+const DISALLOWED_TEXT_EXTENSIONS: &[&str] = &[
+    "html", "htm", "xhtml", "xht", "shtml", "shtm", "mhtml", "mht", "hta", "svg", "svgz", "js",
+    "mjs", "cjs",
+];
+
+/// Resolves and sanitizes a pasted text asset filename:
+/// - When `raw` is `None` or blank, generates `note-YYYYMMDD-HHMMSS.{ext}` using `now`.
+/// - When `raw` is non-blank, sanitizes via [`SafeFilename::parse`], rejects active-web
+///   extensions (`.html`, `.htm`, `.xhtml`, `.xht`, `.shtml`, `.shtm`, `.mhtml`, `.mht`,
+///   `.hta`, `.svg`, `.svgz`, `.js`, `.mjs`, `.cjs`), and appends
+///   `content_type.default_extension()` automatically when no explicit extension is present.
+pub fn resolve_text_asset_filename(
+    raw: Option<&str>,
+    content_type: TextAssetContentType,
+    now: DateTime<Utc>,
+) -> Result<SafeFilename, DomainError> {
+    let trimmed = raw.map(str::trim).unwrap_or("");
+    if trimmed.is_empty() {
+        let generated = format!(
+            "note-{}{}",
+            now.format("%Y%m%d-%H%M%S"),
+            content_type.default_extension()
+        );
+        return SafeFilename::parse(&generated);
+    }
+
+    let sanitized = SafeFilename::parse(trimmed)?;
+    let name = sanitized.as_str();
+
+    let has_extension = match name.rsplit_once('.') {
+        Some((stem, ext)) => {
+            !stem.is_empty()
+                && !ext.is_empty()
+                && ext.len() <= 10
+                && ext.bytes().all(|b| b.is_ascii_alphanumeric())
+        }
+        None => false,
+    };
+
+    if has_extension {
+        let ext_lower = name
+            .rsplit_once('.')
+            .map(|(_, e)| e.to_ascii_lowercase())
+            .unwrap_or_default();
+        if DISALLOWED_TEXT_EXTENSIONS.contains(&ext_lower.as_str()) {
+            return Err(DomainError::Validation(format!(
+                "filename extension '.{ext_lower}' is not permitted for pasted text assets"
+            )));
+        }
+        return Ok(sanitized);
+    }
+
+    let with_ext = format!("{name}{}", content_type.default_extension());
+    SafeFilename::parse(&with_ext)
+}
+
 /// Logical container grouping multiple assets owned by the same user.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AssetGroup {

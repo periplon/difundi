@@ -32,7 +32,8 @@ pub use compliance::{
 };
 pub use email::{CapturedEmailRecord, EmailCategory, EmailMessage};
 pub use entities::{
-    Asset, AssetGroup, AuthenticatedPrincipal, OAuthPendingState, Session, Share, ShareTarget, User,
+    Asset, AssetGroup, AuthenticatedPrincipal, OAuthPendingState, Session, Share, ShareTarget,
+    TextAssetContentType, User, resolve_text_asset_filename,
 };
 pub use error::DomainError;
 pub use i18n::{Locale, LocaleMetadata, TextDirection};
