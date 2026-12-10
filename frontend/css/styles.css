@@ -883,14 +883,28 @@ button {
   transition: border-color 0.15s ease, box-shadow 0.15s ease;
 }
 
-.input:hover:not(:disabled) {
+.input:hover:not(:disabled):not(:focus) {
   border-color: #94A3B8;
 }
 
 .input:focus {
   border-color: var(--accent-primary);
-  box-shadow: 0 0 0 3px rgba(29, 78, 216, 0.15);
+  box-shadow: 0 0 0 3px rgba(29, 78, 216, 0.22);
+}
+
+.input:focus:not(:focus-visible) {
   outline: none;
+}
+
+.input:focus-visible {
+  outline: 2px solid var(--border-focus);
+  outline-offset: 2px;
+}
+
+input[type="search"]::-webkit-search-cancel-button,
+input[type="search"]::-webkit-search-decoration {
+  -webkit-appearance: none;
+  appearance: none;
 }
 
 .input:disabled {
@@ -947,9 +961,9 @@ button {
   position: relative;
   display: flex;
   align-items: center;
-  min-width: 290px;
-  flex: 1 1 290px;
-  max-width: 380px;
+  min-width: 240px;
+  flex: 1 1 260px;
+  max-width: 340px;
 }
 
 .search-icon {
@@ -961,6 +975,71 @@ button {
 
 .search-input {
   padding-inline-start: 38px;
+  padding-inline-end: 44px;
+}
+
+.search-clear-btn {
+  position: absolute;
+  inset-inline-end: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  width: var(--tap-min);
+  height: var(--tap-min);
+  min-width: var(--tap-min);
+  min-height: var(--tap-min);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--ink-muted);
+  cursor: pointer;
+  transition: color 0.15s ease, background-color 0.15s ease;
+}
+
+.search-clear-btn[hidden] {
+  display: none;
+}
+
+.search-clear-btn:hover {
+  color: var(--ink-primary);
+  background: var(--bg-subtle);
+}
+
+.audit-expand-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: var(--tap-min);
+  min-width: var(--tap-min);
+  padding: 4px 10px;
+  margin: -4px 0;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--ink-primary);
+  font-family: var(--font-mono);
+  font-size: inherit;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.audit-expand-btn:hover {
+  background: var(--bg-subtle);
+  border-color: var(--border-subtle);
+}
+
+.audit-expand-btn .audit-expand-chevron {
+  transition: transform 0.15s ease;
+  color: var(--ink-muted);
+  flex-shrink: 0;
+}
+
+.audit-expand-btn[aria-expanded="true"] .audit-expand-chevron {
+  transform: rotate(180deg);
 }
 
 .toolbar-controls {
@@ -968,6 +1047,17 @@ button {
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-3);
+  max-width: 100%;
+}
+
+.section-header > .toolbar-controls {
+  flex: 0 0 auto;
+}
+
+.section-header > .toolbar-controls .search-wrap {
+  flex: 0 1 260px;
+  width: 260px;
+  max-width: 100%;
 }
 
 /* Progress Bars */
@@ -2314,6 +2404,16 @@ html[data-contrast="high"] .paste-textarea[aria-invalid="true"] {
   background: var(--bg-subtle);
 }
 
+.outbox-header-btn .outbox-chevron {
+  transition: transform 0.15s ease;
+  color: var(--ink-muted);
+  flex-shrink: 0;
+}
+
+.outbox-header-btn[aria-expanded="true"] .outbox-chevron {
+  transform: rotate(180deg);
+}
+
 .outbox-icon {
   color: var(--accent-primary);
   flex-shrink: 0;
@@ -3178,7 +3278,10 @@ html[data-contrast="high"] .paste-textarea[aria-invalid="true"] {
     grid-template-columns: 1fr;
   }
 
+  .section-header > .toolbar-controls,
+  .section-header > .toolbar-controls .search-wrap,
   .search-wrap {
+    flex: 1 1 100%;
     min-width: 0;
     max-width: none;
     width: 100%;
@@ -4056,6 +4159,11 @@ html[data-focus-ring="enhanced"] .policy-card:has(input:focus-visible) {
   box-shadow: 0 0 0 6px #FFFFFF, 0 0 0 9px var(--border-focus) !important;
 }
 
+html[data-focus-ring="enhanced"] .toolbar-controls,
+html[data-focus-ring="enhanced"] .shares-toolbar {
+  gap: var(--space-4);
+}
+
 /* High-Contrast AAA Mode (>= 7:1 contrast across ALL surfaces, crisp 2px ink borders) */
 html[data-contrast="high"] {
   --bg-canvas: #FFFFFF;
@@ -4184,6 +4292,22 @@ html[data-contrast="high"] .btn-danger {
 html[data-contrast="high"] :focus-visible {
   outline: 3px solid #000080;
   outline-offset: 2px;
+}
+
+html[data-contrast="high"] .input:focus {
+  border-color: #000080;
+  box-shadow: none;
+}
+
+html[data-contrast="high"] .search-clear-btn,
+html[data-contrast="high"] .audit-expand-btn {
+  color: #000000;
+}
+
+html[data-contrast="high"] .search-clear-btn:hover,
+html[data-contrast="high"] .audit-expand-btn:hover {
+  background: #E5E7EB;
+  border-color: #000000;
 }
 
 /* ==========================================================================
@@ -4933,6 +5057,26 @@ html[data-contrast="high"] .inline-legal-link {
 
   .legal-doc-pill {
     flex: 1 1 auto;
+  }
+}
+
+/* Windows High Contrast / Forced Colors Mode */
+@media (forced-colors: active) {
+  .input:focus {
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
+  }
+
+  .filter-chip.active,
+  .filter-chip[aria-pressed="true"] {
+    border-color: Highlight;
+    outline: 2px solid Highlight;
+    outline-offset: 1px;
+  }
+
+  .search-clear-btn:hover,
+  .audit-expand-btn:hover {
+    border-color: Highlight;
   }
 }
 

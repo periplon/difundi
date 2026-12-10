@@ -1,0 +1,265 @@
+{
+  "generatedAt": "2026-12-10T16:43:19.376Z",
+  "localesChecked": [
+    "en",
+    "es",
+    "fr",
+    "de",
+    "ja",
+    "ar"
+  ],
+  "totalMissingI18nKeys": 0,
+  "viewsAudited": 6,
+  "totalAxeViolations": 0,
+  "overflowViews": [],
+  "topbarCollisions": [],
+  "tableWrapOverflows": [],
+  "typographyFailures": [],
+  "totalSmallTapTargets": 0,
+  "consoleErrors": [],
+  "pageErrors": [],
+  "serverErrors": [],
+  "focusPreservation": {
+    "inputsVerified": [
+      "audit-search",
+      "shares-search",
+      "assets-search"
+    ],
+    "totalKeystrokesVerified": 44,
+    "midStringCaretTestsPassed": 3,
+    "asyncAuditLoadFocusPreserved": true,
+    "imeCompositionLifecycleVerified": true,
+    "totalDetachedNodeEvents": 0,
+    "totalUnexpectedBlurEvents": 0
+  },
+  "audits": [
+    {
+      "label": "audit-search-focused-1440",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "focusProof": {
+        "activeIsOrigInput": true,
+        "isConnected": true,
+        "value": "alice",
+        "selectionStart": 5,
+        "selectionEnd": 5,
+        "filteredRowCount": 3,
+        "borderColor": "rgb(29, 78, 216)",
+        "outline": "2px solid rgb(29, 78, 216)",
+        "boxShadow": "rgba(29, 78, 216, 0.22) 0px 0px 0px 3px"
+      },
+      "axeViolations": [],
+      "overflow": {
+        "scrollWidth": 1440,
+        "clientWidth": 1440,
+        "hasHorizontalOverflow": false
+      },
+      "typography": {
+        "bodyPx": 15,
+        "h1Count": 1,
+        "maxH1Px": 32,
+        "maxH2Px": 20,
+        "bodyAtLeast14": true,
+        "hierarchyValid": true
+      },
+      "checkedTargets": 30,
+      "smallTargets": [],
+      "topbarCollisions": [],
+      "tableWrapOverflows": [],
+      "missingI18nKeys": [],
+      "screenshot": "37-audit-search-focused-1440.png"
+    },
+    {
+      "label": "shares-search-focused-1440",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "focusProof": {
+        "activeIsOrigInput": true,
+        "isConnected": true,
+        "value": "Quantum",
+        "selectionStart": 7,
+        "selectionEnd": 7,
+        "filteredRowCount": 1,
+        "borderColor": "rgb(29, 78, 216)",
+        "outline": "2px solid rgb(29, 78, 216)",
+        "boxShadow": "rgba(29, 78, 216, 0.22) 0px 0px 0px 3px"
+      },
+      "axeViolations": [],
+      "overflow": {
+        "scrollWidth": 1440,
+        "clientWidth": 1440,
+        "hasHorizontalOverflow": false
+      },
+      "typography": {
+        "bodyPx": 15,
+        "h1Count": 1,
+        "maxH1Px": 32,
+        "maxH2Px": 20,
+        "bodyAtLeast14": true,
+        "hierarchyValid": true
+      },
+      "checkedTargets": 29,
+      "smallTargets": [],
+      "topbarCollisions": [],
+      "tableWrapOverflows": [],
+      "missingI18nKeys": [],
+      "screenshot": "38-shares-search-focused-1440.png"
+    },
+    {
+      "label": "assets-search-focused-1440",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "focusProof": {
+        "activeIsOrigInput": true,
+        "isConnected": true,
+        "value": "briefing",
+        "selectionStart": 8,
+        "selectionEnd": 8,
+        "filteredRowCount": 1,
+        "borderColor": "rgb(29, 78, 216)",
+        "outline": "2px solid rgb(29, 78, 216)",
+        "boxShadow": "rgba(29, 78, 216, 0.22) 0px 0px 0px 3px"
+      },
+      "axeViolations": [],
+      "overflow": {
+        "scrollWidth": 1440,
+        "clientWidth": 1440,
+        "hasHorizontalOverflow": false
+      },
+      "typography": {
+        "bodyPx": 15,
+        "h1Count": 1,
+        "maxH1Px": 32,
+        "maxH2Px": 20,
+        "bodyAtLeast14": true,
+        "hierarchyValid": true
+      },
+      "checkedTargets": 35,
+      "smallTargets": [],
+      "topbarCollisions": [],
+      "tableWrapOverflows": [],
+      "missingI18nKeys": [],
+      "screenshot": "39-assets-search-focused-1440.png"
+    },
+    {
+      "label": "audit-search-mobile-390",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "focusProof": {
+        "activeIsOrigInput": true,
+        "isConnected": true,
+        "value": "alice",
+        "selectionStart": 5,
+        "selectionEnd": 5,
+        "filteredRowCount": 3,
+        "borderColor": "rgb(29, 78, 216)",
+        "outline": "2px solid rgb(29, 78, 216)",
+        "boxShadow": "rgba(29, 78, 216, 0.22) 0px 0px 0px 3px"
+      },
+      "axeViolations": [],
+      "overflow": {
+        "scrollWidth": 390,
+        "clientWidth": 390,
+        "hasHorizontalOverflow": false
+      },
+      "typography": {
+        "bodyPx": 15,
+        "h1Count": 1,
+        "maxH1Px": 26,
+        "maxH2Px": 20,
+        "bodyAtLeast14": true,
+        "hierarchyValid": true
+      },
+      "checkedTargets": 29,
+      "smallTargets": [],
+      "topbarCollisions": [],
+      "tableWrapOverflows": [],
+      "missingI18nKeys": [],
+      "screenshot": "40-audit-search-mobile-390.png"
+    },
+    {
+      "label": "audit-search-arabic-rtl-aaa-focus-1440",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "focusProof": {
+        "activeIsOrigInput": true,
+        "isConnected": true,
+        "value": "alice",
+        "selectionStart": 5,
+        "selectionEnd": 5,
+        "filteredRowCount": 3,
+        "borderColor": "rgb(0, 0, 128)",
+        "outline": "3px solid rgb(0, 0, 128)",
+        "boxShadow": "rgb(255, 255, 255) 0px 0px 0px 6px, rgb(0, 0, 128) 0px 0px 0px 9px"
+      },
+      "axeViolations": [],
+      "overflow": {
+        "scrollWidth": 1440,
+        "clientWidth": 1440,
+        "hasHorizontalOverflow": false
+      },
+      "typography": {
+        "bodyPx": 18.75,
+        "h1Count": 1,
+        "maxH1Px": 36,
+        "maxH2Px": 25,
+        "bodyAtLeast14": true,
+        "hierarchyValid": true
+      },
+      "checkedTargets": 30,
+      "smallTargets": [],
+      "topbarCollisions": [],
+      "tableWrapOverflows": [],
+      "missingI18nKeys": [],
+      "screenshot": "41-audit-search-arabic-rtl-aaa-focus-1440.png"
+    },
+    {
+      "label": "shares-search-enhanced-focus-tablet-768",
+      "viewport": {
+        "width": 768,
+        "height": 1024
+      },
+      "focusProof": {
+        "activeIsOrigInput": true,
+        "isConnected": true,
+        "value": "Quantum",
+        "selectionStart": 7,
+        "selectionEnd": 7,
+        "filteredRowCount": 1,
+        "borderColor": "rgb(29, 78, 216)",
+        "outline": "3px solid rgb(29, 78, 216)",
+        "boxShadow": "rgb(255, 255, 255) 0px 0px 0px 6px, rgb(29, 78, 216) 0px 0px 0px 9px"
+      },
+      "axeViolations": [],
+      "overflow": {
+        "scrollWidth": 768,
+        "clientWidth": 768,
+        "hasHorizontalOverflow": false
+      },
+      "typography": {
+        "bodyPx": 15,
+        "h1Count": 1,
+        "maxH1Px": 26,
+        "maxH2Px": 20,
+        "bodyAtLeast14": true,
+        "hierarchyValid": true
+      },
+      "checkedTargets": 28,
+      "smallTargets": [],
+      "topbarCollisions": [],
+      "tableWrapOverflows": [],
+      "missingI18nKeys": [],
+      "screenshot": "42-shares-search-enhanced-focus-tablet-768.png"
+    }
+  ]
+}

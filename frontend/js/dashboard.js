@@ -37,6 +37,7 @@ import {
   extractShareTarget,
   getShareUrl,
   formatEventTypeLabel,
+  formatAuditOutcomeLabel,
   copyToClipboard,
   showToast,
   openModal,
@@ -45,6 +46,8 @@ import {
   registerCountdown,
   clearAllCountdowns,
   announce,
+  captureFocusState,
+  restoreFocusState,
 } from './utils.js';
 
 const AUDIT_EVENT_TYPES = [
@@ -147,6 +150,8 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
 
   function cleanup() {
     unmounted = true;
+    clearShareCountdowns();
+    clearLiveAnnounceTimers();
     clearAllCountdowns();
     for (const unsub of unsubscribers) {
       try {
@@ -229,9 +234,24 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
       // ignore
     }
     if (nextTab === 'audit') {
-      loadAuditData();
-    } else if (nextTab === 'security') {
+      render();
+      if (focusTab) {
+        const elTab = document.getElementById(`tab-${nextTab}`);
+        if (elTab) elTab.focus();
+      }
+      announce(t('dash.tabSwitched', { tab: tabTitle(nextTab) }));
+      loadAuditData({ announceResult: false });
+      return;
+    }
+    if (nextTab === 'security') {
+      render();
+      if (focusTab) {
+        const elTab = document.getElementById(`tab-${nextTab}`);
+        if (elTab) elTab.focus();
+      }
+      announce(t('dash.tabSwitched', { tab: tabTitle(nextTab) }));
       loadSecurityExtras();
+      return;
     }
     render();
     if (focusTab) {
@@ -253,6 +273,158 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
   }
 
   let auditVerifyInFlight = null;
+  let auditLoadSeq = 0;
+  let auditVerifySeq = 0;
+  let securityLoadSeq = 0;
+  let viewHooks = {};
+  let shareCountdownUnsubs = [];
+  const liveAnnounceTimers = new Map();
+
+  function clearShareCountdowns() {
+    for (const unsub of shareCountdownUnsubs) {
+      try {
+        unsub();
+      } catch {
+        // ignore
+      }
+    }
+    shareCountdownUnsubs = [];
+  }
+
+  function clearLiveAnnounceTimers() {
+    for (const timer of liveAnnounceTimers.values()) {
+      window.clearTimeout(timer);
+    }
+    liveAnnounceTimers.clear();
+  }
+
+  function cancelLiveStatus(key) {
+    const prevTimer = liveAnnounceTimers.get(key);
+    if (prevTimer) {
+      window.clearTimeout(prevTimer);
+      liveAnnounceTimers.delete(key);
+    }
+  }
+
+  function scheduleLiveStatus(key, statusNode, message, { immediate = false, isComposing = false } = {}) {
+    cancelLiveStatus(key);
+    if (!statusNode || isComposing) return;
+    const apply = () => {
+      liveAnnounceTimers.delete(key);
+      if (!unmounted && statusNode.isConnected) {
+        statusNode.textContent = message;
+      }
+    };
+    if (immediate) {
+      apply();
+    } else {
+      liveAnnounceTimers.set(key, window.setTimeout(apply, 350));
+    }
+  }
+
+  function createSearchControl({
+    id,
+    clearId,
+    controlsId,
+    liveStatusKey = null,
+    value,
+    placeholder,
+    ariaLabel,
+    onQueryChange,
+  }) {
+    let composing = false;
+    const clearBtn = el(
+      'button',
+      {
+        id: clearId,
+        type: 'button',
+        className: 'search-clear-btn',
+        'aria-label': t('common.clearSearch'),
+        hidden: !value,
+        onClick: () => {
+          composing = false;
+          input.value = '';
+          clearBtn.hidden = true;
+          onQueryChange('', { immediate: true, isComposing: false });
+          input.focus({ preventScroll: true });
+        },
+      },
+      icon('x', { size: 15 }),
+    );
+
+    const input = el('input', {
+      id,
+      type: 'search',
+      className: 'input search-input',
+      autocomplete: 'off',
+      spellcheck: 'false',
+      placeholder,
+      'aria-label': ariaLabel,
+      'aria-controls': controlsId,
+      value,
+      onCompositionstart: () => {
+        composing = true;
+        if (liveStatusKey) cancelLiveStatus(liveStatusKey);
+      },
+      onCompositionend: (e) => {
+        composing = false;
+        clearBtn.hidden = !e.target.value;
+        onQueryChange(e.target.value, { immediate: false, isComposing: false });
+      },
+      onInput: (e) => {
+        const nextVal = e.target.value;
+        clearBtn.hidden = !nextVal;
+        onQueryChange(nextVal, { immediate: false, isComposing: Boolean(composing) });
+      },
+      onKeydown: (e) => {
+        if (composing || e.isComposing || e.keyCode === 229) return;
+        if (e.key === 'Escape' && input.value) {
+          e.preventDefault();
+          e.stopPropagation();
+          input.value = '';
+          clearBtn.hidden = true;
+          onQueryChange('', { immediate: true, isComposing: false });
+        }
+      },
+    });
+
+    const wrap = el(
+      'div',
+      { className: 'search-wrap' },
+      icon('search', { size: 16, className: 'search-icon' }),
+      input,
+      clearBtn,
+    );
+    return { wrap, input, clearBtn };
+  }
+
+  function updateKpiAuditCardInPlace() {
+    const cardHost = document.getElementById('kpi-audit-card-host');
+    if (!cardHost) return;
+    const auditOk = state.auditVerify ? state.auditVerify.valid : null;
+    clear(cardHost);
+    cardHost.appendChild(el('div', { className: 'kpi-label' }, t('kpi.auditChainPosture')));
+    cardHost.appendChild(
+      el(
+        'div',
+        { className: 'kpi-status-line' },
+        auditOk === true
+          ? el('span', { className: 'badge badge-success' }, icon('shieldCheck', { size: 14 }), t('kpi.chainVerified'))
+          : auditOk === false
+            ? el('span', { className: 'badge badge-danger' }, icon('shieldAlert', { size: 14 }), t('kpi.tamperDetected'))
+            : el('span', { className: 'badge badge-pq' }, icon('shield', { size: 14 }), t('kpi.mldsaSigned')),
+      ),
+    );
+    cardHost.appendChild(
+      el(
+        'div',
+        { className: 'kpi-sub mono tabular' },
+        state.auditVerify
+          ? t('kpi.signedEntries', { count: formatNumber(state.auditVerify.entries_verified ?? 0) })
+          : t('kpi.sigActive', { sig: state.health.pq_sig || 'ML-DSA-65' }),
+      ),
+    );
+  }
 
   function ensureAuditVerified() {
     if (state.auditVerify) return Promise.resolve(state.auditVerify);
@@ -306,83 +478,118 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
     }
     state.loadingCore = false;
 
+    render();
     if (state.tab === 'audit') {
-      loadAuditData();
+      loadAuditData({ announceResult: false });
     } else if (state.tab === 'security') {
       loadSecurityExtras();
     }
-
-    render();
   }
 
-  async function loadAuditData() {
+  async function loadAuditData({ paginationSource = null, announceResult = true } = {}) {
     if (unmounted) return;
+    const reqSeq = ++auditLoadSeq;
     state.auditLoading = true;
-    render();
+    if (state.tab === 'audit' && viewHooks.renderAuditTable) {
+      viewHooks.renderAuditTable({ immediateAnnounce: false, announceResult: false });
+    }
     try {
       let listData = await api.listAudit({
         limit: state.auditLimit,
         offset: state.auditOffset,
         event_type: state.auditEventType,
       });
+      if (unmounted || reqSeq !== auditLoadSeq) return;
       const latestTotal = Number(listData.total ?? (Array.isArray(listData.entries) ? listData.entries.length : 0));
       const verifiedLast = Number(state.auditVerify?.last_sequence ?? 0);
       if (!state.auditVerify || (state.auditEventType === '' && state.auditOffset === 0 && latestTotal > verifiedLast)) {
         try {
-          state.auditVerify = await api.verifyAudit();
+          const freshVerify = await api.verifyAudit();
+          if (unmounted || reqSeq !== auditLoadSeq) return;
+          state.auditVerify = freshVerify;
           listData = await api.listAudit({
             limit: state.auditLimit,
             offset: state.auditOffset,
             event_type: state.auditEventType,
           });
+          if (unmounted || reqSeq !== auditLoadSeq) return;
         } catch {
           // Preserve existing verification state if re-verify fails transiently
         }
       }
-      if (unmounted) return;
+      if (unmounted || reqSeq !== auditLoadSeq) return;
       state.auditEntries = Array.isArray(listData.entries) ? listData.entries : [];
       state.auditTotal = Number(listData.total ?? state.auditEntries.length);
       state.auditSignerKeyId = listData.signer_key_id || state.auditSignerKeyId;
     } catch (err) {
-      showToast(err?.message || t('audit.loadFailed'), 'danger');
+      if (!unmounted && reqSeq === auditLoadSeq) {
+        showToast(err?.message || t('audit.loadFailed'), 'danger');
+      }
     } finally {
-      state.auditLoading = false;
-      if (!unmounted) render();
+      if (!unmounted && reqSeq === auditLoadSeq) {
+        state.auditLoading = false;
+        updateKpiAuditCardInPlace();
+        if (state.tab === 'audit' && viewHooks.renderAuditTable) {
+          viewHooks.renderAuditVerify?.();
+          viewHooks.renderAuditTable({ immediateAnnounce: true, announceResult, paginationSource });
+        }
+      }
     }
   }
 
   async function reverifyAuditChain() {
-    if (unmounted) return;
+    if (unmounted || state.auditVerifying) return;
+    const verifySeq = ++auditVerifySeq;
+    let listSeq = null;
+    const restoreFocusAfterVerify = document.activeElement?.id === 'audit-reverify-btn';
     state.auditVerifying = true;
-    render();
+    if (state.tab === 'audit' && viewHooks.renderAuditVerify) {
+      viewHooks.renderAuditVerify();
+    }
     try {
-      state.auditVerify = await api.verifyAudit();
+      const verifyRes = await api.verifyAudit();
+      if (unmounted || verifySeq !== auditVerifySeq) return;
+      state.auditVerify = verifyRes;
       if (state.auditVerify?.valid) {
         showToast(t('audit.verifiedToast', { count: formatNumber(state.auditVerify.entries_verified ?? 0) }), 'success');
       } else {
         showToast(t('audit.tamperToast'), 'danger');
       }
+      listSeq = ++auditLoadSeq;
       const listData = await api.listAudit({
         limit: state.auditLimit,
         offset: state.auditOffset,
         event_type: state.auditEventType,
       });
-      if (unmounted) return;
+      if (unmounted || listSeq !== auditLoadSeq) return;
       state.auditEntries = Array.isArray(listData.entries) ? listData.entries : [];
       state.auditTotal = Number(listData.total ?? state.auditEntries.length);
+      state.auditLoading = false;
     } catch (err) {
-      showToast(err.message || t('audit.verifyFailed'), 'danger');
+      if (!unmounted && verifySeq === auditVerifySeq) {
+        showToast(err?.message || t('audit.verifyFailed'), 'danger');
+      }
     } finally {
-      state.auditVerifying = false;
-      if (!unmounted) render();
+      if (!unmounted && listSeq !== null && listSeq === auditLoadSeq) {
+        state.auditLoading = false;
+      }
+      if (!unmounted && verifySeq === auditVerifySeq) {
+        state.auditVerifying = false;
+        updateKpiAuditCardInPlace();
+        if (state.tab === 'audit' && viewHooks.renderAuditVerify) {
+          viewHooks.renderAuditVerify({ restoreFocusAfterVerify });
+          viewHooks.renderAuditTable?.({ immediateAnnounce: false, announceResult: false });
+        }
+      }
     }
   }
 
   async function loadSecurityExtras() {
     if (unmounted) return;
+    const reqSeq = ++securityLoadSeq;
     const tasks = [
-      api.getQuota().then((q) => { state.quota = q; }).catch(() => {}),
-      api.getHealth().then((h) => { state.health = h; }).catch(() => {}),
+      api.getQuota().then((q) => { if (!unmounted && reqSeq === securityLoadSeq) state.quota = q; }).catch(() => {}),
+      api.getHealth().then((h) => { if (!unmounted && reqSeq === securityLoadSeq) state.health = h; }).catch(() => {}),
       ensureAuditVerified(),
     ];
     if (state.user?.is_admin) {
@@ -390,10 +597,18 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
       tasks.push(
         api.listAdminQuotas()
           .then((res) => {
-            state.adminOverrides = Array.isArray(res?.overrides) ? res.overrides : [];
+            if (!unmounted && reqSeq === securityLoadSeq) {
+              state.adminOverrides = Array.isArray(res?.overrides) ? res.overrides : [];
+            }
           })
-          .catch((err) => showToast(err.message || t('security.adminLoadFailed'), 'danger'))
-          .finally(() => { state.adminLoading = false; }),
+          .catch((err) => {
+            if (!unmounted && reqSeq === securityLoadSeq) {
+              showToast(err?.message || t('security.adminLoadFailed'), 'danger');
+            }
+          })
+          .finally(() => {
+            if (reqSeq === securityLoadSeq) state.adminLoading = false;
+          }),
       );
     }
     if (state.user?.is_admin && state.config.email_capture_enabled) {
@@ -401,15 +616,26 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
       tasks.push(
         api.listDevEmails()
           .then((res) => {
-            state.devEmails = Array.isArray(res?.emails) ? res.emails : [];
+            if (!unmounted && reqSeq === securityLoadSeq) {
+              state.devEmails = Array.isArray(res?.emails) ? res.emails : [];
+            }
           })
           .catch(() => {})
-          .finally(() => { state.devEmailsLoading = false; }),
+          .finally(() => {
+            if (reqSeq === securityLoadSeq) state.devEmailsLoading = false;
+          }),
       );
     }
-    render();
+    if (state.tab === 'security' && viewHooks.refreshSecurity) {
+      viewHooks.refreshSecurity();
+    }
     await Promise.all(tasks);
-    if (!unmounted) render();
+    if (!unmounted && reqSeq === securityLoadSeq) {
+      updateKpiAuditCardInPlace();
+      if (state.tab === 'security' && viewHooks.refreshSecurity) {
+        viewHooks.refreshSecurity();
+      }
+    }
   }
 
   // =========================================================================
@@ -601,18 +827,33 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
     if (filenameError) {
       state.pasteError = filenameError;
       showToast(filenameError, 'danger');
-      render();
+      if (viewHooks.syncPasteMeta) {
+        viewHooks.syncPasteMeta();
+        document.getElementById('paste-filename-input')?.focus();
+      } else {
+        render();
+      }
       return;
     }
     if (stats.bytes === 0) {
       state.pasteError = t('assets.pasteEmptyError');
-      render();
+      if (viewHooks.syncPasteMeta) {
+        viewHooks.syncPasteMeta();
+        document.getElementById('paste-text-input')?.focus();
+      } else {
+        render();
+      }
       return;
     }
     if (quotaError) {
       state.pasteError = quotaError;
       showToast(quotaError, 'danger');
-      render();
+      if (viewHooks.syncPasteMeta) {
+        viewHooks.syncPasteMeta();
+        document.getElementById('paste-text-input')?.focus();
+      } else {
+        render();
+      }
       return;
     }
 
@@ -1139,9 +1380,9 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
       },
     });
 
-    function renderChips(listNode, items, onRemove, prefix = '') {
+    function renderChips(listNode, items, onRemove, prefix = '', fallbackFocusEl = null) {
       clear(listNode);
-      for (const item of items) {
+      items.forEach((item, idx) => {
         listNode.appendChild(
           el(
             'span',
@@ -1153,13 +1394,22 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
                 type: 'button',
                 className: 'chip-remove',
                 'aria-label': t('shareModal.removeItemAria', { item }),
-                onClick: () => onRemove(item),
+                onClick: () => {
+                  onRemove(item);
+                  const remaining = listNode.querySelectorAll('.chip-remove');
+                  if (remaining.length > 0) {
+                    const nextBtn = remaining[Math.min(idx, remaining.length - 1)];
+                    nextBtn?.focus();
+                  } else if (fallbackFocusEl && typeof fallbackFocusEl.focus === 'function') {
+                    fallbackFocusEl.focus();
+                  }
+                },
               },
               icon('x', { size: 13 }),
             ),
           ),
         );
-      }
+      });
     }
 
     function commitEmailInput() {
@@ -1191,20 +1441,20 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
       renderChips(emailChipList, emailChips, (val) => {
         emailChips = emailChips.filter((x) => x !== val);
         syncChips();
-      });
+      }, '', emailEntryInput);
       renderChips(domainChipList, domainChips, (val) => {
         domainChips = domainChips.filter((x) => x !== val);
         syncChips();
-      }, '@');
+      }, '@', domainEntryInput);
       renderChips(otpEmailChipList, otpEmailChips, (val) => {
         otpEmailChips = otpEmailChips.filter((x) => x !== val);
         syncChips();
         updateInviteRowState();
-      });
+      }, '', otpEmailEntryInput);
       renderChips(otpDomainChipList, otpDomainChips, (val) => {
         otpDomainChips = otpDomainChips.filter((x) => x !== val);
         syncChips();
-      }, '@');
+      }, '@', otpDomainEntryInput);
     }
 
     function commitOtpEmailInput() {
@@ -2258,7 +2508,7 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
       ),
       el(
         'div',
-        { className: 'kpi-card' },
+        { id: 'kpi-audit-card-host', className: 'kpi-card' },
         el('div', { className: 'kpi-label' }, t('kpi.auditChainPosture')),
         el(
           'div',
@@ -2834,26 +3084,40 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
       return true;
     });
 
-    const assetSearchInput = el('input', {
-      type: 'search',
-      className: 'input search-input',
-      placeholder: t('assets.searchPlaceholder'),
-      'aria-label': t('assets.searchAria'),
+    viewHooks.syncPasteMeta = updatePasteMetaInPlace;
+
+    const assetsStatusNode = el('div', {
+      id: 'assets-results-status',
+      className: 'sr-only',
+      role: 'status',
+      'aria-live': 'polite',
+      'aria-atomic': 'true',
+    });
+
+    const assetSearchControl = createSearchControl({
+      id: 'assets-search-input',
+      clearId: 'assets-search-clear',
+      controlsId: 'assets-table-host',
+      liveStatusKey: 'assets',
       value: state.assetSearch,
-      onInput: (e) => {
-        state.assetSearch = e.target.value;
-        renderAssetsTableOnly();
+      placeholder: t('assets.searchPlaceholder'),
+      ariaLabel: t('assets.searchAria'),
+      onQueryChange: (val, { immediate, isComposing }) => {
+        state.assetSearch = val;
+        renderAssetsTableOnly({ immediateAnnounce: immediate, isComposing });
       },
     });
 
     const groupFilterSelect = el(
       'select',
       {
+        id: 'assets-group-filter',
         className: 'input select select-sm',
         'aria-label': t('assets.groupFilterAria'),
+        'aria-controls': 'assets-table-host',
         onChange: (e) => {
           state.assetGroupFilter = e.target.value;
-          render();
+          renderAssetsTableOnly({ immediateAnnounce: true });
         },
       },
       el('option', { value: '' }, t('assets.allGroups')),
@@ -2869,7 +3133,7 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
     function populateAssetsTable(list) {
       clear(assetsContainer);
       if (state.loadingCore) {
-        assetsContainer.appendChild(el('div', { className: 'empty-state' }, el('div', { className: 'spinner' }), el('p', null, t('assets.loading'))));
+        assetsContainer.appendChild(el('div', { className: 'empty-state' }, el('div', { className: 'spinner', 'aria-hidden': 'true' }), el('p', null, t('assets.loading'))));
         return;
       }
       if (list.length === 0) {
@@ -3011,7 +3275,7 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
       assetsContainer.appendChild(table);
     }
 
-    function renderAssetsTableOnly() {
+    function renderAssetsTableOnly({ immediateAnnounce = false, isComposing = false } = {}) {
       const q = state.assetSearch.trim().toLowerCase();
       const next = state.assets.filter((a) => {
         if (state.assetGroupFilter && a.group_id !== state.assetGroupFilter) return false;
@@ -3022,6 +3286,14 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
         return true;
       });
       populateAssetsTable(next);
+      scheduleLiveStatus(
+        'assets',
+        assetsStatusNode,
+        next.length === 1
+          ? t('assets.resultsCountOne')
+          : t('assets.resultsCount', { count: formatNumber(next.length) }),
+        { immediate: immediateAnnounce, isComposing },
+      );
     }
 
     populateAssetsTable(filteredAssets);
@@ -3185,10 +3457,11 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
           el(
             'div',
             { className: 'toolbar-controls' },
-            el('div', { className: 'search-wrap' }, icon('search', { size: 16, className: 'search-icon' }), assetSearchInput),
+            assetSearchControl.wrap,
             state.groups.length > 0 ? groupFilterSelect : null,
           ),
         ),
+        assetsStatusNode,
         assetsContainer,
       ),
       groupsSection,
@@ -3208,53 +3481,128 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
       { id: 'revoked', label: t('shares.filterRevoked') },
     ];
 
-    const filteredShares = state.shares.filter((share) => {
-      const lc = normalizeLifecycle(share.lifecycle_state);
-      if (state.shareFilter === 'active' && lc.key !== 'active') return false;
-      if (state.shareFilter === 'scheduled' && lc.key !== 'scheduled') return false;
-      if (state.shareFilter === 'revoked' && lc.key !== 'revoked') return false;
-      if (state.shareFilter === 'inactive' && !['exhausted', 'expired_by_time', 'expired_by_inactivity'].includes(lc.key)) return false;
-
-      const q = state.shareSearch.trim().toLowerCase();
-      if (q) {
-        const tgt = extractShareTarget(share.target);
-        const tgtName = tgt.kind === 'asset' ? getAssetById(tgt.id)?.filename : getGroupById(tgt.id)?.name;
-        const hay = `${share.title || ''} ${tgtName || ''} ${share.token || ''}`.toLowerCase();
-        if (!hay.includes(q)) return false;
-      }
-      return true;
+    const sharesStatusNode = el('div', {
+      id: 'shares-results-status',
+      className: 'sr-only',
+      role: 'status',
+      'aria-live': 'polite',
+      'aria-atomic': 'true',
     });
+    const sharesListHost = el('div', { id: 'shares-list-host' });
 
+    function computeFilteredShares() {
+      const q = state.shareSearch.trim().toLowerCase();
+      return state.shares.filter((share) => {
+        const lc = normalizeLifecycle(share.lifecycle_state);
+        if (state.shareFilter === 'active' && lc.key !== 'active') return false;
+        if (state.shareFilter === 'scheduled' && lc.key !== 'scheduled') return false;
+        if (state.shareFilter === 'revoked' && lc.key !== 'revoked') return false;
+        if (state.shareFilter === 'inactive' && !['exhausted', 'expired_by_time', 'expired_by_inactivity'].includes(lc.key)) return false;
+
+        if (q) {
+          const tgt = extractShareTarget(share.target);
+          const tgtName = tgt.kind === 'asset' ? getAssetById(tgt.id)?.filename : getGroupById(tgt.id)?.name;
+          const hay = `${share.title || ''} ${tgtName || ''} ${share.token || ''}`.toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      });
+    }
+
+    function renderSharesListOnly({ immediateAnnounce = false, isComposing = false, announceResult = true } = {}) {
+      clearShareCountdowns();
+      clear(sharesListHost);
+      const filteredShares = computeFilteredShares();
+      if (filteredShares.length === 0) {
+        sharesListHost.appendChild(
+          el(
+            'div',
+            { className: 'empty-state' },
+            el('div', { className: 'empty-icon' }, icon('share', { size: 28 })),
+            el('h3', null, state.shares.length === 0 ? t('shares.emptyTitle') : t('shares.emptyFilteredTitle')),
+            el(
+              'p',
+              { className: 'text-muted' },
+              state.shares.length === 0 ? t('shares.emptyBody') : t('shares.emptyFilteredBody'),
+            ),
+            state.shares.length === 0 && (state.assets.length > 0 || state.groups.length > 0)
+              ? el(
+                  'button',
+                  { type: 'button', className: 'btn btn-primary mt-3', onClick: () => openCreateShareModal() },
+                  icon('plus', { size: 16 }),
+                  t('shares.createFirstBtn'),
+                )
+              : null,
+          ),
+        );
+      } else {
+        sharesListHost.appendChild(
+          el(
+            'div',
+            { className: 'shares-list' },
+            filteredShares.map((share) => renderShareRow(share, shareCountdownUnsubs)),
+          ),
+        );
+      }
+      if (announceResult) {
+        scheduleLiveStatus(
+          'shares',
+          sharesStatusNode,
+          filteredShares.length === 1
+            ? t('shares.resultsCountOne')
+            : t('shares.resultsCount', { count: formatNumber(filteredShares.length) }),
+          { immediate: immediateAnnounce, isComposing },
+        );
+      }
+    }
+
+    const chipButtons = new Map();
     const filterChips = el(
       'div',
       { className: 'filter-chip-row', role: 'group', 'aria-label': t('shares.filterAria') },
-      filters.map((f) =>
-        el(
+      filters.map((f) => {
+        const isActive = state.shareFilter === f.id;
+        const btn = el(
           'button',
           {
             type: 'button',
-            className: `filter-chip ${state.shareFilter === f.id ? 'active' : ''}`,
+            className: `filter-chip ${isActive ? 'active' : ''}`,
+            dataset: { shareFilter: f.id },
+            'aria-pressed': String(isActive),
+            'aria-controls': 'shares-list-host',
             onClick: () => {
+              if (state.shareFilter === f.id) return;
               state.shareFilter = f.id;
-              render();
+              for (const [chipId, chipBtn] of chipButtons.entries()) {
+                const selected = chipId === state.shareFilter;
+                chipBtn.classList.toggle('active', selected);
+                chipBtn.setAttribute('aria-pressed', String(selected));
+              }
+              renderSharesListOnly({ immediateAnnounce: true });
             },
           },
           f.label,
-        ),
-      ),
+        );
+        chipButtons.set(f.id, btn);
+        return btn;
+      }),
     );
 
-    const shareSearchInput = el('input', {
-      type: 'search',
-      className: 'input search-input',
-      placeholder: t('shares.searchPlaceholder'),
-      'aria-label': t('shares.searchAria'),
+    const shareSearchControl = createSearchControl({
+      id: 'shares-search-input',
+      clearId: 'shares-search-clear',
+      controlsId: 'shares-list-host',
+      liveStatusKey: 'shares',
       value: state.shareSearch,
-      onInput: (e) => {
-        state.shareSearch = e.target.value;
-        render();
+      placeholder: t('shares.searchPlaceholder'),
+      ariaLabel: t('shares.searchAria'),
+      onQueryChange: (val, { immediate, isComposing }) => {
+        state.shareSearch = val;
+        renderSharesListOnly({ immediateAnnounce: immediate, isComposing });
       },
     });
+
+    renderSharesListOnly({ announceResult: false });
 
     return el(
       'section',
@@ -3283,37 +3631,14 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
         'div',
         { className: 'shares-toolbar' },
         filterChips,
-        el('div', { className: 'search-wrap' }, icon('search', { size: 16, className: 'search-icon' }), shareSearchInput),
+        shareSearchControl.wrap,
       ),
-      filteredShares.length === 0
-        ? el(
-            'div',
-            { className: 'empty-state' },
-            el('div', { className: 'empty-icon' }, icon('share', { size: 28 })),
-            el('h3', null, state.shares.length === 0 ? t('shares.emptyTitle') : t('shares.emptyFilteredTitle')),
-            el(
-              'p',
-              { className: 'text-muted' },
-              state.shares.length === 0 ? t('shares.emptyBody') : t('shares.emptyFilteredBody'),
-            ),
-            state.shares.length === 0 && (state.assets.length > 0 || state.groups.length > 0)
-              ? el(
-                  'button',
-                  { type: 'button', className: 'btn btn-primary mt-3', onClick: () => openCreateShareModal() },
-                  icon('plus', { size: 16 }),
-                  t('shares.createFirstBtn'),
-                )
-              : null,
-          )
-        : el(
-            'div',
-            { className: 'shares-list' },
-            filteredShares.map((share) => renderShareRow(share)),
-          ),
+      sharesStatusNode,
+      sharesListHost,
     );
   }
 
-  function renderShareRow(share) {
+  function renderShareRow(share, unsubBucket = null) {
     const lc = normalizeLifecycle(share.lifecycle_state);
     const policy = describeAccessPolicy(share.access_policy, share.access_policy_type);
     const tgt = extractShareTarget(share.target);
@@ -3338,7 +3663,8 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
           : formatDateTimeShort(exp.available_from);
       };
       tick(Date.now());
-      registerCountdown(tick);
+      const unsub = registerCountdown(tick);
+      if (unsubBucket) unsubBucket.push(unsub);
     } else if (lc.key === 'active' && exp.expires_at) {
       const tick = (nowMs) => {
         const res = formatCountdown(exp.expires_at, nowMs);
@@ -3347,7 +3673,8 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
           : formatDateTimeShort(exp.expires_at);
       };
       tick(Date.now());
-      registerCountdown(tick);
+      const unsub = registerCountdown(tick);
+      if (unsubBucket) unsubBucket.push(unsub);
     } else if (exp.expires_at) {
       countdownNode.textContent = t('shares.endedAt', { time: formatDateTimeShort(exp.expires_at) });
     } else if (exp.inactivity_duration_secs) {
@@ -3459,96 +3786,453 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
   // =========================================================================
 
   function renderAuditView() {
-    const verify = state.auditVerify;
-    const isValid = verify?.valid === true;
-    const keyId = verify?.signer_key_id || state.auditSignerKeyId || '—';
+    const verifyHost = el('div', { id: 'audit-verify-host' });
+    const tableHost = el('div', { id: 'audit-table-host', tabindex: '-1' });
+    const auditStatusNode = el('div', {
+      id: 'audit-results-status',
+      className: 'sr-only',
+      role: 'status',
+      'aria-live': 'polite',
+      'aria-atomic': 'true',
+    });
 
-    const verifyBanner = el(
-      'section',
-      { className: `card verify-banner ${verify ? (isValid ? 'verify-ok' : 'verify-fail') : 'verify-pending'}`, 'aria-labelledby': 'verify-heading' },
-      el(
-        'div',
-        { className: 'verify-banner-left' },
+    function renderAuditVerifyOnly({ restoreFocusAfterVerify = false } = {}) {
+      const prevFocusedId =
+        document.activeElement && verifyHost.contains(document.activeElement)
+          ? document.activeElement.id
+          : null;
+      clear(verifyHost);
+      const verify = state.auditVerify;
+      const isValid = verify?.valid === true;
+      const keyId = verify?.signer_key_id || state.auditSignerKeyId || '—';
+
+      let seqRangeSpan = null;
+      if (verify?.first_sequence && verify?.last_sequence) {
+        const rawSeqMeta = t('audit.seqRange', { first: '__FIRST__', last: '__LAST__' });
+        const seqMarker = '#__FIRST__–#__LAST__';
+        if (rawSeqMeta.includes(seqMarker)) {
+          const [seqBefore, seqAfter = ''] = rawSeqMeta.split(seqMarker);
+          seqRangeSpan = el(
+            'span',
+            null,
+            seqBefore,
+            el('bdi', { dir: 'ltr' }, `#${verify.first_sequence}–#${verify.last_sequence}`),
+            seqAfter,
+          );
+        } else {
+          seqRangeSpan = el(
+            'span',
+            null,
+            t('audit.seqRange', { first: verify.first_sequence, last: verify.last_sequence }),
+          );
+        }
+      }
+
+      let signerKeySpan = null;
+      if (verify) {
+        const rawSignerMeta = t('audit.signerKeyId', { keyId: '__KEY__' });
+        const [signerBefore, signerAfter = ''] = rawSignerMeta.split('__KEY__');
+        signerKeySpan = el(
+          'span',
+          null,
+          signerBefore,
+          el('bdi', { dir: 'ltr' }, truncateHash(keyId, 16, 0)),
+          signerAfter,
+        );
+      }
+
+      verifyHost.appendChild(
         el(
-          'div',
-          { className: `verify-icon-wrap ${verify ? (isValid ? 'tone-success' : 'tone-danger') : 'tone-pq'}` },
-          icon(verify ? (isValid ? 'shieldCheck' : 'shieldAlert') : 'shield', { size: 24 }),
-        ),
-        el(
-          'div',
-          { className: 'verify-copy' },
+          'section',
+          {
+            className: `card verify-banner ${verify ? (isValid ? 'verify-ok' : 'verify-fail') : 'verify-pending'}`,
+            'aria-labelledby': 'verify-heading',
+          },
           el(
             'div',
-            { className: 'verify-title-row' },
+            { className: 'verify-banner-left' },
             el(
-              'h2',
-              { id: 'verify-heading', className: 'verify-title' },
-              state.auditVerifying
-                ? t('audit.verifyingTitle')
-                : verify
-                  ? (isValid ? t('audit.verifiedTitle') : t('audit.errorTitle'))
-                  : t('audit.pendingTitle'),
+              'div',
+              { className: `verify-icon-wrap ${verify ? (isValid ? 'tone-success' : 'tone-danger') : 'tone-pq'}` },
+              icon(verify ? (isValid ? 'shieldCheck' : 'shieldAlert') : 'shield', { size: 24 }),
             ),
-            verify && isValid
-              ? el('span', { className: 'badge badge-success' }, icon('check', { size: 13 }), t('audit.validBadge'))
-              : null,
+            el(
+              'div',
+              { className: 'verify-copy' },
+              el(
+                'div',
+                { className: 'verify-title-row' },
+                el(
+                  'h2',
+                  { id: 'verify-heading', className: 'verify-title' },
+                  state.auditVerifying
+                    ? t('audit.verifyingTitle')
+                    : verify
+                      ? (isValid ? t('audit.verifiedTitle') : t('audit.errorTitle'))
+                      : t('audit.pendingTitle'),
+                ),
+                verify && isValid
+                  ? el('span', { className: 'badge badge-success' }, icon('check', { size: 13 }), t('audit.validBadge'))
+                  : null,
+              ),
+              el(
+                'div',
+                { className: 'verify-meta mono tabular' },
+                verify
+                  ? [
+                      el('span', null, t('audit.entriesVerified', { count: formatNumber(verify.entries_verified ?? 0) })),
+                      seqRangeSpan,
+                      signerKeySpan,
+                    ]
+                  : t('audit.pendingMeta'),
+              ),
+              verify && !isValid && Array.isArray(verify.errors) && verify.errors.length > 0
+                ? el(
+                    'ul',
+                    { className: 'verify-error-list' },
+                    verify.errors.map((errStr) => el('li', null, errStr)),
+                  )
+                : null,
+            ),
           ),
           el(
             'div',
-            { className: 'verify-meta mono tabular' },
-            verify
-              ? [
-                  el('span', null, t('audit.entriesVerified', { count: formatNumber(verify.entries_verified ?? 0) })),
-                  verify.first_sequence && verify.last_sequence
-                    ? el('span', null, t('audit.seqRange', { first: verify.first_sequence, last: verify.last_sequence }))
-                    : null,
-                  el('span', { className: 'bidi-ltr' }, t('audit.signerKeyId', { keyId: truncateHash(keyId, 16, 0) })),
-                ]
-              : t('audit.pendingMeta'),
-          ),
-          verify && !isValid && Array.isArray(verify.errors) && verify.errors.length > 0
-            ? el(
-                'ul',
-                { className: 'verify-error-list' },
-                verify.errors.map((errStr) => el('li', null, errStr)),
-              )
-            : null,
-        ),
-      ),
-      el(
-        'div',
-        { className: 'verify-banner-actions' },
-        verify?.ml_dsa_65_public_key_b64
-          ? el(
+            { className: 'verify-banner-actions' },
+            verify?.ml_dsa_65_public_key_b64
+              ? el(
+                  'button',
+                  {
+                    id: 'audit-copy-key-btn',
+                    type: 'button',
+                    className: 'btn btn-secondary btn-sm',
+                    onClick: () => copyToClipboard(verify.ml_dsa_65_public_key_b64, t('audit.keyCopied')),
+                  },
+                  icon('copy', { size: 15 }),
+                  t('audit.copyKeyBtn'),
+                )
+              : null,
+            el(
               'button',
               {
+                id: 'audit-reverify-btn',
                 type: 'button',
-                className: 'btn btn-secondary btn-sm',
-                onClick: () => copyToClipboard(verify.ml_dsa_65_public_key_b64, t('audit.keyCopied')),
+                className: 'btn btn-primary btn-sm',
+                disabled: state.auditVerifying,
+                onClick: reverifyAuditChain,
               },
-              icon('copy', { size: 15 }),
-              t('audit.copyKeyBtn'),
-            )
-          : null,
-        el(
-          'button',
-          {
-            type: 'button',
-            className: 'btn btn-primary btn-sm',
-            disabled: state.auditVerifying,
-            onClick: reverifyAuditChain,
-          },
-          icon('refresh', { size: 15 }),
-          state.auditVerifying ? t('audit.verifyingBtn') : t('audit.reverifyBtn'),
+              icon('refresh', { size: 15 }),
+              state.auditVerifying ? t('audit.verifyingBtn') : t('audit.reverifyBtn'),
+            ),
+          ),
         ),
-      ),
+      );
+
+      const targetId =
+        prevFocusedId
+          || (restoreFocusAfterVerify && (!document.activeElement || document.activeElement === document.body)
+            ? 'audit-reverify-btn'
+            : null);
+      if (targetId) {
+        const nextBtnEl = verifyHost.querySelector(`#${CSS.escape(targetId)}`);
+        if (nextBtnEl && !nextBtnEl.disabled) {
+          nextBtnEl.focus({ preventScroll: true });
+        }
+      }
+    }
+
+    const paginationRange = el('span', { className: 'caption-muted mono tabular' });
+    const prevBtn = el(
+      'button',
+      {
+        id: 'audit-prev-btn',
+        type: 'button',
+        className: 'btn btn-secondary btn-sm',
+        onClick: () => {
+          state.auditOffset = Math.max(0, state.auditOffset - state.auditLimit);
+          loadAuditData({ paginationSource: 'prev' });
+        },
+      },
+      t('common.previous'),
     );
+    const nextBtn = el(
+      'button',
+      {
+        id: 'audit-next-btn',
+        type: 'button',
+        className: 'btn btn-secondary btn-sm',
+        onClick: () => {
+          state.auditOffset += state.auditLimit;
+          loadAuditData({ paginationSource: 'next' });
+        },
+      },
+      t('common.next'),
+    );
+    const paginationBar = el(
+      'div',
+      { id: 'audit-pagination-bar', className: 'pagination-bar', hidden: true },
+      paginationRange,
+      el('div', { className: 'btn-row' }, prevBtn, nextBtn),
+    );
+
+    function buildAuditDetailRow(entry) {
+      const metaEntries = entry.metadata ? Object.entries(entry.metadata) : [];
+      return el(
+        'tr',
+        {
+          id: `audit-detail-${entry.sequence}`,
+          className: 'audit-detail-row',
+          dataset: { auditDetailSeq: String(entry.sequence) },
+        },
+        el(
+          'td',
+          { colspan: '6' },
+          el(
+            'div',
+            { className: 'audit-detail-grid' },
+            el('div', null, el('strong', null, t('audit.detailTarget')), el('span', { className: 'mono bidi-ltr' }, entry.target_type ? `${entry.target_type}:${entry.target_id || '—'}` : '—')),
+            el('div', null, el('strong', null, t('audit.detailPrevHash')), el('span', { className: 'mono bidi-ltr' }, truncateHash(entry.prev_hash, 16, 8))),
+            el('div', null, el('strong', null, t('audit.detailSignerKey')), el('span', { className: 'mono bidi-ltr' }, entry.signer_key_id || '—')),
+            metaEntries.length > 0
+              ? el(
+                  'div',
+                  { className: 'audit-meta-kv' },
+                  el('strong', null, t('audit.detailMetadata')),
+                  metaEntries.map(([k, v]) => el('span', { className: 'chip mono bidi-ltr' }, `${k}=${v}`)),
+                )
+              : null,
+          ),
+        ),
+      );
+    }
+
+    function renderAuditTableOnly({ immediateAnnounce = false, isComposing = false, announceResult = true, paginationSource = null } = {}) {
+      const hasPrev = state.auditOffset > 0;
+      const hasNext = state.auditOffset + state.auditLimit < state.auditTotal;
+      paginationBar.hidden = !(state.auditTotal > state.auditLimit);
+      prevBtn.disabled = paginationBar.hidden || !hasPrev || state.auditLoading;
+      nextBtn.disabled = paginationBar.hidden || !hasNext || state.auditLoading;
+      if (!paginationBar.hidden) {
+        paginationRange.textContent = t('audit.showingRange', {
+          from: formatNumber(state.auditOffset + 1),
+          to: formatNumber(Math.min(state.auditOffset + state.auditLimit, state.auditTotal)),
+          total: formatNumber(state.auditTotal),
+        });
+      }
+
+      if (state.auditLoading) {
+        tableHost.setAttribute('aria-busy', 'true');
+        clear(tableHost);
+        tableHost.appendChild(
+          el('div', { className: 'empty-state' }, el('div', { className: 'spinner', 'aria-hidden': 'true' }), el('p', null, t('audit.loading'))),
+        );
+        return;
+      }
+
+      tableHost.removeAttribute('aria-busy');
+      const q = state.auditSearch.trim().toLowerCase();
+      const visibleEntries = state.auditEntries.filter((entry) => {
+        if (!q) return true;
+        const hay = [
+          entry.sequence,
+          entry.event_type,
+          formatEventTypeLabel(entry.event_type),
+          entry.actor_email,
+          entry.target_type,
+          entry.target_id,
+          entry.entry_hash,
+          entry.outcome,
+          formatAuditOutcomeLabel(entry.outcome || 'Success'),
+        ].filter(Boolean).join(' ').toLowerCase();
+        return hay.includes(q);
+      });
+
+      clear(tableHost);
+      if (visibleEntries.length === 0) {
+        tableHost.appendChild(
+          el('div', { className: 'empty-state compact' }, el('p', { className: 'text-muted' }, t('audit.empty'))),
+        );
+      } else {
+        const tbody = el('tbody');
+        for (const entry of visibleEntries) {
+          const outcomeRaw = String(entry.outcome || 'Success').toLowerCase();
+          const outcomeTone = outcomeRaw === 'success' ? 'success' : outcomeRaw === 'denied' ? 'warning' : 'danger';
+          const outcomeIcon = outcomeRaw === 'success' ? 'checkCircle' : outcomeRaw === 'denied' ? 'ban' : 'alert';
+          const isExpanded = state.expandedAuditSeq === entry.sequence;
+
+          const detailId = `audit-detail-${entry.sequence}`;
+          let mainRow = null;
+          const expandBtn = el(
+            'button',
+            {
+              type: 'button',
+              className: 'audit-expand-btn',
+              'aria-expanded': String(isExpanded),
+              'aria-controls': isExpanded ? detailId : null,
+              'aria-label': t('audit.toggleDetailsAria', { seq: String(entry.sequence) }),
+              onClick: (e) => {
+                e.stopPropagation();
+                toggleRowExpansion();
+              },
+            },
+            el('span', null, `#${entry.sequence}`),
+            icon('chevronDown', { size: 14, className: 'audit-expand-chevron' }),
+          );
+
+          function toggleRowExpansion() {
+            const currentlyOpen = state.expandedAuditSeq === entry.sequence;
+            // Close any previously open detail row in place
+            for (const openDetail of tbody.querySelectorAll('tr.audit-detail-row')) {
+              openDetail.remove();
+            }
+            for (const openMain of tbody.querySelectorAll('tr.audit-row.expanded')) {
+              openMain.classList.remove('expanded');
+              const prevBtnEl = openMain.querySelector('.audit-expand-btn');
+              prevBtnEl?.setAttribute('aria-expanded', 'false');
+              prevBtnEl?.removeAttribute('aria-controls');
+            }
+
+            if (currentlyOpen) {
+              state.expandedAuditSeq = null;
+            } else {
+              state.expandedAuditSeq = entry.sequence;
+              mainRow.classList.add('expanded');
+              expandBtn.setAttribute('aria-expanded', 'true');
+              expandBtn.setAttribute('aria-controls', detailId);
+              mainRow.after(buildAuditDetailRow(entry));
+            }
+          }
+
+          mainRow = el(
+            'tr',
+            {
+              className: `audit-row ${isExpanded ? 'expanded' : ''}`,
+              onClick: () => toggleRowExpansion(),
+            },
+            el('td', { className: 'mono tabular strong', dataset: { label: t('audit.colSeq') } }, expandBtn),
+            el('td', { className: 'mono tabular text-muted', dataset: { label: t('audit.colTimestamp') } }, formatDateTime(entry.timestamp)),
+            el(
+              'td',
+              { dataset: { label: t('audit.colEvent') } },
+              el('span', { className: 'event-pill' }, formatEventTypeLabel(entry.event_type)),
+            ),
+            el(
+              'td',
+              { dataset: { label: t('audit.colActor') } },
+              el(
+                'span',
+                { className: 'truncate bidi-ltr', title: entry.actor_email || entry.actor_ip_hash || t('common.system') },
+                entry.actor_email || (entry.actor_ip_hash ? `anon:${truncateHash(entry.actor_ip_hash, 8, 0)}` : t('common.system')),
+              ),
+            ),
+            el(
+              'td',
+              { dataset: { label: t('audit.colOutcome') } },
+              el('span', { className: `badge badge-${outcomeTone}` }, icon(outcomeIcon, { size: 13 }), formatAuditOutcomeLabel(entry.outcome || 'Success')),
+            ),
+            el(
+              'td',
+              { dataset: { label: t('audit.colEntryHashShort') } },
+              el(
+                'div',
+                { className: 'hash-cell' },
+                el(
+                  'button',
+                  {
+                    type: 'button',
+                    className: 'hash-copy-chip mono bidi-ltr',
+                    title: t('audit.copyHashTitle', { hash: entry.entry_hash }),
+                    onClick: (e) => {
+                      e.stopPropagation();
+                      copyToClipboard(entry.entry_hash, t('audit.hashCopied'));
+                    },
+                  },
+                  el('span', null, truncateHash(entry.entry_hash, 10, 6)),
+                  icon('copy', { size: 13 }),
+                ),
+                el(
+                  'span',
+                  { className: 'badge badge-pq badge-xs bidi-ltr', title: t('audit.signedWith', { alg: entry.signature_alg || 'ML-DSA-65' }) },
+                  entry.signature_alg || 'ML-DSA-65',
+                ),
+              ),
+            ),
+          );
+
+          tbody.appendChild(mainRow);
+          if (isExpanded) {
+            tbody.appendChild(buildAuditDetailRow(entry));
+          }
+        }
+
+        tableHost.appendChild(
+          el(
+            'div',
+            { className: 'table-wrap' },
+            el(
+              'table',
+              { className: 'data-table audit-table' },
+              el(
+                'thead',
+                null,
+                el(
+                  'tr',
+                  null,
+                  el('th', { scope: 'col' }, t('audit.colSeq')),
+                  el('th', { scope: 'col' }, t('audit.colTimestamp')),
+                  el('th', { scope: 'col' }, t('audit.colEvent')),
+                  el('th', { scope: 'col' }, t('audit.colActor')),
+                  el('th', { scope: 'col' }, t('audit.colOutcome')),
+                  el('th', { scope: 'col' }, t('audit.colEntryHash')),
+                ),
+              ),
+              tbody,
+            ),
+          ),
+        );
+      }
+
+      // Preserve/restore pagination focus without stealing focus if user moved elsewhere during load
+      if (paginationSource) {
+        const active = document.activeElement;
+        const canMoveFocus = !active || active === document.body || paginationBar.contains(active);
+        if (canMoveFocus) {
+          if (paginationBar.hidden) {
+            tableHost.focus({ preventScroll: true });
+          } else if (paginationSource === 'prev') {
+            if (!prevBtn.disabled) prevBtn.focus({ preventScroll: true });
+            else if (!nextBtn.disabled) nextBtn.focus({ preventScroll: true });
+            else tableHost.focus({ preventScroll: true });
+          } else if (paginationSource === 'next') {
+            if (!nextBtn.disabled) nextBtn.focus({ preventScroll: true });
+            else if (!prevBtn.disabled) prevBtn.focus({ preventScroll: true });
+            else tableHost.focus({ preventScroll: true });
+          }
+        }
+      }
+
+      if (announceResult) {
+        scheduleLiveStatus(
+          'audit',
+          auditStatusNode,
+          t('audit.resultsCount', {
+            visible: formatNumber(visibleEntries.length),
+            total: formatNumber(state.auditTotal),
+          }),
+          { immediate: immediateAnnounce, isComposing },
+        );
+      }
+    }
+
+    viewHooks.renderAuditVerify = renderAuditVerifyOnly;
+    viewHooks.renderAuditTable = renderAuditTableOnly;
 
     const eventSelect = el(
       'select',
       {
+        id: 'audit-event-filter',
         className: 'input select select-sm',
         'aria-label': t('audit.filterEventAria'),
+        'aria-controls': 'audit-table-host',
         onChange: (e) => {
           state.auditEventType = e.target.value;
           state.auditOffset = 0;
@@ -3563,41 +4247,27 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
       }),
     );
 
-    const auditSearchInput = el('input', {
-      type: 'search',
-      className: 'input search-input',
-      placeholder: t('audit.searchPlaceholder'),
-      'aria-label': t('audit.searchAria'),
+    const auditSearchControl = createSearchControl({
+      id: 'audit-search-input',
+      clearId: 'audit-search-clear',
+      controlsId: 'audit-table-host',
+      liveStatusKey: 'audit',
       value: state.auditSearch,
-      onInput: (e) => {
-        state.auditSearch = e.target.value;
-        render();
+      placeholder: t('audit.searchPlaceholder'),
+      ariaLabel: t('audit.searchAria'),
+      onQueryChange: (val, { immediate, isComposing }) => {
+        state.auditSearch = val;
+        renderAuditTableOnly({ immediateAnnounce: immediate, isComposing });
       },
     });
 
-    const q = state.auditSearch.trim().toLowerCase();
-    const visibleEntries = state.auditEntries.filter((entry) => {
-      if (!q) return true;
-      const hay = [
-        entry.sequence,
-        entry.event_type,
-        formatEventTypeLabel(entry.event_type),
-        entry.actor_email,
-        entry.target_type,
-        entry.target_id,
-        entry.entry_hash,
-        entry.outcome,
-      ].filter(Boolean).join(' ').toLowerCase();
-      return hay.includes(q);
-    });
-
-    const hasPrev = state.auditOffset > 0;
-    const hasNext = state.auditOffset + state.auditLimit < state.auditTotal;
+    renderAuditVerifyOnly();
+    renderAuditTableOnly({ announceResult: false });
 
     return el(
       'div',
       { className: 'stack-6' },
-      verifyBanner,
+      verifyHost,
       el(
         'section',
         { className: 'card section-card', 'aria-labelledby': 'audit-table-heading' },
@@ -3653,176 +4323,11 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
           'div',
           { className: 'toolbar-controls mb-4' },
           eventSelect,
-          el('div', { className: 'search-wrap' }, icon('search', { size: 16, className: 'search-icon' }), auditSearchInput),
+          auditSearchControl.wrap,
         ),
-        state.auditLoading
-          ? el('div', { className: 'empty-state' }, el('div', { className: 'spinner' }), el('p', null, t('audit.loading')))
-          : visibleEntries.length === 0
-            ? el('div', { className: 'empty-state compact' }, el('p', { className: 'text-muted' }, t('audit.empty')))
-            : el(
-                'div',
-                { className: 'table-wrap' },
-                el(
-                  'table',
-                  { className: 'data-table audit-table' },
-                  el(
-                    'thead',
-                    null,
-                    el(
-                      'tr',
-                      null,
-                      el('th', { scope: 'col' }, t('audit.colSeq')),
-                      el('th', { scope: 'col' }, t('audit.colTimestamp')),
-                      el('th', { scope: 'col' }, t('audit.colEvent')),
-                      el('th', { scope: 'col' }, t('audit.colActor')),
-                      el('th', { scope: 'col' }, t('audit.colOutcome')),
-                      el('th', { scope: 'col' }, t('audit.colEntryHash')),
-                    ),
-                  ),
-                  el(
-                    'tbody',
-                    null,
-                    visibleEntries.flatMap((entry) => {
-                      const outcomeRaw = String(entry.outcome || 'Success').toLowerCase();
-                      const outcomeTone = outcomeRaw === 'success' ? 'success' : outcomeRaw === 'denied' ? 'warning' : 'danger';
-                      const outcomeIcon = outcomeRaw === 'success' ? 'checkCircle' : outcomeRaw === 'denied' ? 'ban' : 'alert';
-                      const isExpanded = state.expandedAuditSeq === entry.sequence;
-                      const metaEntries = entry.metadata ? Object.entries(entry.metadata) : [];
-
-                      const mainRow = el(
-                        'tr',
-                        {
-                          className: `audit-row ${isExpanded ? 'expanded' : ''}`,
-                          onClick: () => {
-                            state.expandedAuditSeq = isExpanded ? null : entry.sequence;
-                            render();
-                          },
-                        },
-                        el('td', { className: 'mono tabular strong', dataset: { label: t('audit.colSeq') } }, `#${entry.sequence}`),
-                        el('td', { className: 'mono tabular text-muted', dataset: { label: t('audit.colTimestamp') } }, formatDateTime(entry.timestamp)),
-                        el(
-                          'td',
-                          { dataset: { label: t('audit.colEvent') } },
-                          el('span', { className: 'event-pill' }, formatEventTypeLabel(entry.event_type)),
-                        ),
-                        el(
-                          'td',
-                          { dataset: { label: t('audit.colActor') } },
-                          el(
-                            'span',
-                            { className: 'truncate bidi-ltr', title: entry.actor_email || entry.actor_ip_hash || t('common.system') },
-                            entry.actor_email || (entry.actor_ip_hash ? `anon:${truncateHash(entry.actor_ip_hash, 8, 0)}` : t('common.system')),
-                          ),
-                        ),
-                        el(
-                          'td',
-                          { dataset: { label: t('audit.colOutcome') } },
-                          el('span', { className: `badge badge-${outcomeTone}` }, icon(outcomeIcon, { size: 13 }), formatEventTypeLabel(entry.outcome || 'Success')),
-                        ),
-                        el(
-                          'td',
-                          { dataset: { label: t('audit.colEntryHashShort') } },
-                          el(
-                            'div',
-                            { className: 'hash-cell' },
-                            el(
-                              'button',
-                              {
-                                type: 'button',
-                                className: 'hash-copy-chip mono bidi-ltr',
-                                title: t('audit.copyHashTitle', { hash: entry.entry_hash }),
-                                onClick: (e) => {
-                                  e.stopPropagation();
-                                  copyToClipboard(entry.entry_hash, t('audit.hashCopied'));
-                                },
-                              },
-                              el('span', null, truncateHash(entry.entry_hash, 10, 6)),
-                              icon('copy', { size: 13 }),
-                            ),
-                            el(
-                              'span',
-                              { className: 'badge badge-pq badge-xs bidi-ltr', title: t('audit.signedWith', { alg: entry.signature_alg || 'ML-DSA-65' }) },
-                              entry.signature_alg || 'ML-DSA-65',
-                            ),
-                          ),
-                        ),
-                      );
-
-                      if (!isExpanded) return [mainRow];
-
-                      const detailRow = el(
-                        'tr',
-                        { className: 'audit-detail-row' },
-                        el(
-                          'td',
-                          { colspan: '6' },
-                          el(
-                            'div',
-                            { className: 'audit-detail-grid' },
-                            el('div', null, el('strong', null, t('audit.detailTarget')), el('span', { className: 'mono bidi-ltr' }, entry.target_type ? `${entry.target_type}:${entry.target_id || '—'}` : '—')),
-                            el('div', null, el('strong', null, t('audit.detailPrevHash')), el('span', { className: 'mono bidi-ltr' }, truncateHash(entry.prev_hash, 16, 8))),
-                            el('div', null, el('strong', null, t('audit.detailSignerKey')), el('span', { className: 'mono bidi-ltr' }, entry.signer_key_id || '—')),
-                            metaEntries.length > 0
-                              ? el(
-                                  'div',
-                                  { className: 'audit-meta-kv' },
-                                  el('strong', null, t('audit.detailMetadata')),
-                                  metaEntries.map(([k, v]) => el('span', { className: 'chip mono bidi-ltr' }, `${k}=${v}`)),
-                                )
-                              : null,
-                          ),
-                        ),
-                      );
-                      return [mainRow, detailRow];
-                    }),
-                  ),
-                ),
-              ),
-        state.auditTotal > state.auditLimit
-          ? el(
-              'div',
-              { className: 'pagination-bar' },
-              el(
-                'span',
-                { className: 'caption-muted mono tabular' },
-                t('audit.showingRange', {
-                  from: formatNumber(state.auditOffset + 1),
-                  to: formatNumber(Math.min(state.auditOffset + state.auditLimit, state.auditTotal)),
-                  total: formatNumber(state.auditTotal),
-                }),
-              ),
-              el(
-                'div',
-                { className: 'btn-row' },
-                el(
-                  'button',
-                  {
-                    type: 'button',
-                    className: 'btn btn-secondary btn-sm',
-                    disabled: !hasPrev,
-                    onClick: () => {
-                      state.auditOffset = Math.max(0, state.auditOffset - state.auditLimit);
-                      loadAuditData();
-                    },
-                  },
-                  t('common.previous'),
-                ),
-                el(
-                  'button',
-                  {
-                    type: 'button',
-                    className: 'btn btn-secondary btn-sm',
-                    disabled: !hasNext,
-                    onClick: () => {
-                      state.auditOffset += state.auditLimit;
-                      loadAuditData();
-                    },
-                  },
-                  t('common.next'),
-                ),
-              ),
-            )
-          : null,
+        auditStatusNode,
+        tableHost,
+        paginationBar,
       ),
     );
   }
@@ -3850,67 +4355,75 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
   // =========================================================================
 
   function renderSecurityView() {
-    const limits = effectiveLimits();
-    const pct = limits.userLimit > 0 ? Math.min(100, (limits.userUsed / limits.userLimit) * 100) : 0;
+    const securityQuotaHost = el('div', { id: 'security-quota-host' });
 
-    const quotaCard = el(
-      'section',
-      { className: 'card section-card', 'aria-labelledby': 'quota-heading' },
-      el(
-        'div',
-        { className: 'section-header' },
+    function populateSecurityQuotaCard() {
+      clear(securityQuotaHost);
+      const curLimits = effectiveLimits();
+      const curPct = curLimits.userLimit > 0 ? Math.min(100, (curLimits.userUsed / curLimits.userLimit) * 100) : 0;
+      securityQuotaHost.appendChild(
         el(
-          'div',
-          null,
-          el('h2', { id: 'quota-heading', className: 'section-title' }, t('security.quotaTitle')),
-          el('p', { className: 'section-sub' }, t('security.quotaSub')),
+          'section',
+          { className: 'card section-card', 'aria-labelledby': 'quota-heading' },
+          el(
+            'div',
+            { className: 'section-header' },
+            el(
+              'div',
+              null,
+              el('h2', { id: 'quota-heading', className: 'section-title' }, t('security.quotaTitle')),
+              el('p', { className: 'section-sub' }, t('security.quotaSub')),
+            ),
+            state.quota?.is_custom_override
+              ? el('span', { className: 'badge badge-pq' }, icon('shieldCheck', { size: 14 }), t('security.customOverrideBadge'))
+              : el('span', { className: 'badge badge-neutral' }, t('security.standardTierBadge')),
+          ),
+          el(
+            'div',
+            { className: 'quota-hero' },
+            el(
+              'div',
+              { className: 'field-label-row' },
+              el('span', { className: 'quota-used-big mono tabular' }, t('security.usedAmount', { used: formatBytes(curLimits.userUsed) })),
+              el('span', { className: 'mono tabular caption-strong' }, t('security.pctOfLimit', { pct: curPct.toFixed(1), limit: formatBytes(curLimits.userLimit) })),
+            ),
+            el(
+              'div',
+              { className: 'progress-track progress-lg' },
+              el('div', {
+                className: `progress-fill ${curPct >= 90 ? 'fill-danger' : curPct >= 75 ? 'fill-warning' : 'fill-primary'}`,
+                style: { width: `${curPct.toFixed(1)}%` },
+              }),
+            ),
+            el('p', { className: 'caption-muted mono tabular' }, t('security.availableForUploads', { remaining: formatBytes(curLimits.userRemaining) })),
+          ),
+          el(
+            'div',
+            { className: 'limits-grid' },
+            el(
+              'div',
+              { className: 'limit-tile' },
+              el('span', { className: 'limit-tile-label' }, t('security.maxSingleAsset')),
+              el('span', { className: 'limit-tile-value mono tabular bidi-ltr' }, formatBytes(curLimits.maxSingle)),
+            ),
+            el(
+              'div',
+              { className: 'limit-tile' },
+              el('span', { className: 'limit-tile-label' }, t('security.maxAssetGroup')),
+              el('span', { className: 'limit-tile-value mono tabular bidi-ltr' }, formatBytes(curLimits.maxGroup)),
+            ),
+            el(
+              'div',
+              { className: 'limit-tile' },
+              el('span', { className: 'limit-tile-label' }, t('security.defaultUserQuota')),
+              el('span', { className: 'limit-tile-value mono tabular bidi-ltr' }, formatBytes(state.config.default_user_quota_bytes)),
+            ),
+          ),
         ),
-        state.quota?.is_custom_override
-          ? el('span', { className: 'badge badge-pq' }, icon('shieldCheck', { size: 14 }), t('security.customOverrideBadge'))
-          : el('span', { className: 'badge badge-neutral' }, t('security.standardTierBadge')),
-      ),
-      el(
-        'div',
-        { className: 'quota-hero' },
-        el(
-          'div',
-          { className: 'field-label-row' },
-          el('span', { className: 'quota-used-big mono tabular' }, t('security.usedAmount', { used: formatBytes(limits.userUsed) })),
-          el('span', { className: 'mono tabular caption-strong' }, t('security.pctOfLimit', { pct: pct.toFixed(1), limit: formatBytes(limits.userLimit) })),
-        ),
-        el(
-          'div',
-          { className: 'progress-track progress-lg' },
-          el('div', {
-            className: `progress-fill ${pct >= 90 ? 'fill-danger' : pct >= 75 ? 'fill-warning' : 'fill-primary'}`,
-            style: { width: `${pct.toFixed(1)}%` },
-          }),
-        ),
-        el('p', { className: 'caption-muted mono tabular' }, t('security.availableForUploads', { remaining: formatBytes(limits.userRemaining) })),
-      ),
-      el(
-        'div',
-        { className: 'limits-grid' },
-        el(
-          'div',
-          { className: 'limit-tile' },
-          el('span', { className: 'limit-tile-label' }, t('security.maxSingleAsset')),
-          el('span', { className: 'limit-tile-value mono tabular bidi-ltr' }, formatBytes(limits.maxSingle)),
-        ),
-        el(
-          'div',
-          { className: 'limit-tile' },
-          el('span', { className: 'limit-tile-label' }, t('security.maxAssetGroup')),
-          el('span', { className: 'limit-tile-value mono tabular bidi-ltr' }, formatBytes(limits.maxGroup)),
-        ),
-        el(
-          'div',
-          { className: 'limit-tile' },
-          el('span', { className: 'limit-tile-label' }, t('security.defaultUserQuota')),
-          el('span', { className: 'limit-tile-value mono tabular bidi-ltr' }, formatBytes(state.config.default_user_quota_bytes)),
-        ),
-      ),
-    );
+      );
+    }
+
+    populateSecurityQuotaCard();
 
     const postureCard = el(
       'section',
@@ -3938,14 +4451,23 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
       ),
     );
 
-    const sections = [quotaCard, postureCard];
+    const sections = [securityQuotaHost, postureCard];
+    const securityRefreshers = [populateSecurityQuotaCard];
 
     if (state.user?.is_admin) {
-      sections.push(renderAdminQuotasCard());
+      const adminCard = renderAdminQuotasCard();
+      sections.push(adminCard.node);
+      securityRefreshers.push(adminCard.refreshList);
     }
     if (state.user?.is_admin && state.config.email_capture_enabled) {
-      sections.push(renderDevEmailsCard());
+      const emailsCard = renderDevEmailsCard();
+      sections.push(emailsCard.node);
+      securityRefreshers.push(emailsCard.refreshList);
     }
+
+    viewHooks.refreshSecurity = () => {
+      for (const fn of securityRefreshers) fn();
+    };
 
     return el('div', { className: 'stack-6' }, sections);
   }
@@ -4034,7 +4556,70 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
       ),
     );
 
-    return el(
+    const overridesHost = el('div', { id: 'admin-quotas-list-host' });
+
+    function refreshList() {
+      clear(overridesHost);
+      if (state.adminLoading) {
+        overridesHost.appendChild(el('p', { className: 'caption-muted mt-4' }, t('security.adminLoading')));
+      } else if (state.adminOverrides.length === 0) {
+        overridesHost.appendChild(el('p', { className: 'caption-muted mt-4' }, t('security.adminEmpty')));
+      } else {
+        overridesHost.appendChild(
+          el(
+            'div',
+            { className: 'table-wrap mt-4' },
+            el(
+              'table',
+              { className: 'data-table' },
+              el(
+                'thead',
+                null,
+                el('tr', null, el('th', null, t('security.adminColEmail')), el('th', null, t('security.adminColLimit')), el('th', { className: 'col-actions' }, t('assets.colActions'))),
+              ),
+              el(
+                'tbody',
+                null,
+                state.adminOverrides.map((ov) =>
+                  el(
+                    'tr',
+                    null,
+                    el('td', { className: 'mono bidi-ltr', dataset: { label: t('security.adminColEmail') } }, ov.email),
+                    el('td', { className: 'td-size mono tabular bidi-ltr', dataset: { label: t('security.adminColLimitShort') } }, formatBytes(ov.limit_bytes)),
+                    el(
+                      'td',
+                      { className: 'col-actions', dataset: { label: t('assets.colActions') } },
+                      el(
+                        'button',
+                        {
+                          type: 'button',
+                          className: 'btn btn-danger-outline btn-sm',
+                          onClick: async () => {
+                            try {
+                              await api.deleteAdminQuota(ov.email);
+                              showToast(t('security.adminRemovedToast', { email: ov.email }), 'success');
+                              await loadSecurityExtras();
+                            } catch (err) {
+                              showToast(err.message || t('security.adminRemoveFailed'), 'danger');
+                            }
+                          },
+                        },
+                        icon('trash', { size: 14 }),
+                        t('common.remove'),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+      }
+    }
+
+    refreshList();
+
+    const node = el(
       'section',
       { className: 'card section-card', 'aria-labelledby': 'admin-quotas-heading' },
       el(
@@ -4049,62 +4634,115 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
         el('span', { className: 'badge badge-pq' }, icon('shield', { size: 14 }), t('common.adminOnly')),
       ),
       form,
-      state.adminLoading
-        ? el('p', { className: 'caption-muted mt-4' }, t('security.adminLoading'))
-        : state.adminOverrides.length === 0
-          ? el('p', { className: 'caption-muted mt-4' }, t('security.adminEmpty'))
-          : el(
-              'div',
-              { className: 'table-wrap mt-4' },
-              el(
-                'table',
-                { className: 'data-table' },
-                el(
-                  'thead',
-                  null,
-                  el('tr', null, el('th', null, t('security.adminColEmail')), el('th', null, t('security.adminColLimit')), el('th', { className: 'col-actions' }, t('assets.colActions'))),
-                ),
-                el(
-                  'tbody',
-                  null,
-                  state.adminOverrides.map((ov) =>
-                    el(
-                      'tr',
-                      null,
-                      el('td', { className: 'mono bidi-ltr', dataset: { label: t('security.adminColEmail') } }, ov.email),
-                      el('td', { className: 'td-size mono tabular bidi-ltr', dataset: { label: t('security.adminColLimitShort') } }, formatBytes(ov.limit_bytes)),
-                      el(
-                        'td',
-                        { className: 'col-actions', dataset: { label: t('assets.colActions') } },
-                        el(
-                          'button',
-                          {
-                            type: 'button',
-                            className: 'btn btn-danger-outline btn-sm',
-                            onClick: async () => {
-                              try {
-                                await api.deleteAdminQuota(ov.email);
-                                showToast(t('security.adminRemovedToast', { email: ov.email }), 'success');
-                                await loadSecurityExtras();
-                              } catch (err) {
-                                showToast(err.message || t('security.adminRemoveFailed'), 'danger');
-                              }
-                            },
-                          },
-                          icon('trash', { size: 14 }),
-                          t('common.remove'),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ),
+      overridesHost,
     );
+    return { node, refreshList };
   }
 
   function renderDevEmailsCard() {
-    return el(
+    const outboxHost = el('div', { id: 'dev-emails-list-host' });
+    const refreshOutboxBtn = el(
+      'button',
+      {
+        type: 'button',
+        className: 'btn btn-secondary btn-sm',
+        onClick: () => loadSecurityExtras(),
+      },
+      icon('refresh', { size: 15 }),
+      t('common.refresh'),
+    );
+    const clearOutboxBtn = el(
+      'button',
+      {
+        type: 'button',
+        className: 'btn btn-danger-outline btn-sm',
+        disabled: state.devEmails.length === 0,
+        onClick: async () => {
+          const wasFocused = document.activeElement === clearOutboxBtn;
+          try {
+            await api.clearDevEmails();
+            state.devEmails = [];
+            state.expandedEmailIdx = null;
+            showToast(t('security.outboxClearedToast'), 'info');
+            refreshList();
+            if (wasFocused && clearOutboxBtn.disabled && (!document.activeElement || document.activeElement === document.body)) {
+              refreshOutboxBtn.focus({ preventScroll: true });
+            }
+          } catch (err) {
+            showToast(err.message || t('security.outboxClearFailed'), 'danger');
+          }
+        },
+      },
+      icon('trash', { size: 15 }),
+      t('security.outboxClearBtn'),
+    );
+
+    function refreshList() {
+      clearOutboxBtn.disabled = state.devEmails.length === 0;
+      clear(outboxHost);
+      if (state.devEmailsLoading) {
+        outboxHost.appendChild(el('p', { className: 'caption-muted' }, t('security.outboxLoading')));
+        return;
+      }
+      if (state.devEmails.length === 0) {
+        outboxHost.appendChild(
+          el('div', { className: 'empty-state compact' }, el('p', { className: 'text-muted' }, t('security.outboxEmpty'))),
+        );
+        return;
+      }
+
+      const listEl = el(
+        'div',
+        { className: 'outbox-list' },
+        state.devEmails.map((mail, idx) => {
+          const toVal = Array.isArray(mail.to) ? mail.to.join(', ') : (mail.to || mail.recipient || '—');
+          const ts = mail.captured_at || mail.sent_at || mail.created_at || mail.timestamp || null;
+          const textBody = mail.text_body || mail.body_text || mail.text || '';
+          const isOpen = state.expandedEmailIdx === idx;
+          const bodyId = `outbox-body-${idx}`;
+          const bodyNode = el(
+            'div',
+            { id: bodyId, className: 'outbox-body', hidden: !isOpen },
+            el('pre', { className: 'outbox-text mono' }, textBody || t('security.outboxEmptyBody')),
+          );
+          const headerBtn = el(
+            'button',
+            {
+              type: 'button',
+              className: 'outbox-header-btn',
+              'aria-expanded': String(isOpen),
+              'aria-controls': bodyId,
+              onClick: () => {
+                const nextOpen = state.expandedEmailIdx !== idx;
+                state.expandedEmailIdx = nextOpen ? idx : null;
+                for (const item of listEl.querySelectorAll('.outbox-item')) {
+                  const btn = item.querySelector('.outbox-header-btn');
+                  const body = item.querySelector('.outbox-body');
+                  const openThis = btn === headerBtn && nextOpen;
+                  btn?.setAttribute('aria-expanded', String(openThis));
+                  if (body) body.hidden = !openThis;
+                }
+              },
+            },
+            el('span', { className: 'outbox-icon' }, icon('mail', { size: 16 })),
+            el(
+              'span',
+              { className: 'outbox-summary' },
+              el('strong', { className: 'truncate' }, mail.subject || t('security.outboxNoSubject')),
+              el('span', { className: 'caption-muted mono truncate bidi-ltr' }, t('security.outboxToPrefix', { to: toVal })),
+            ),
+            ts ? el('span', { className: 'caption-muted mono tabular' }, formatDateTimeShort(ts)) : null,
+            icon('chevronDown', { size: 16, className: 'outbox-chevron' }),
+          );
+          return el('article', { className: 'outbox-item' }, headerBtn, bodyNode);
+        }),
+      );
+      outboxHost.appendChild(listEl);
+    }
+
+    refreshList();
+
+    const node = el(
       'section',
       { className: 'card section-card', 'aria-labelledby': 'outbox-heading' },
       el(
@@ -4119,85 +4757,13 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
         el(
           'div',
           { className: 'btn-row' },
-          el(
-            'button',
-            {
-              type: 'button',
-              className: 'btn btn-secondary btn-sm',
-              onClick: () => loadSecurityExtras(),
-            },
-            icon('refresh', { size: 15 }),
-            t('common.refresh'),
-          ),
-          el(
-            'button',
-            {
-              type: 'button',
-              className: 'btn btn-danger-outline btn-sm',
-              disabled: state.devEmails.length === 0,
-              onClick: async () => {
-                try {
-                  await api.clearDevEmails();
-                  state.devEmails = [];
-                  showToast(t('security.outboxClearedToast'), 'info');
-                  render();
-                } catch (err) {
-                  showToast(err.message || t('security.outboxClearFailed'), 'danger');
-                }
-              },
-            },
-            icon('trash', { size: 15 }),
-            t('security.outboxClearBtn'),
-          ),
+          refreshOutboxBtn,
+          clearOutboxBtn,
         ),
       ),
-      state.devEmailsLoading
-        ? el('p', { className: 'caption-muted' }, t('security.outboxLoading'))
-        : state.devEmails.length === 0
-          ? el('div', { className: 'empty-state compact' }, el('p', { className: 'text-muted' }, t('security.outboxEmpty')))
-          : el(
-              'div',
-              { className: 'outbox-list' },
-              state.devEmails.map((mail, idx) => {
-                const toVal = Array.isArray(mail.to) ? mail.to.join(', ') : (mail.to || mail.recipient || '—');
-                const ts = mail.captured_at || mail.sent_at || mail.created_at || mail.timestamp || null;
-                const textBody = mail.text_body || mail.body_text || mail.text || '';
-                const isOpen = state.expandedEmailIdx === idx;
-                return el(
-                  'article',
-                  { className: 'outbox-item' },
-                  el(
-                    'button',
-                    {
-                      type: 'button',
-                      className: 'outbox-header-btn',
-                      'aria-expanded': String(isOpen),
-                      onClick: () => {
-                        state.expandedEmailIdx = isOpen ? null : idx;
-                        render();
-                      },
-                    },
-                    el('span', { className: 'outbox-icon' }, icon('mail', { size: 16 })),
-                    el(
-                      'span',
-                      { className: 'outbox-summary' },
-                      el('strong', { className: 'truncate' }, mail.subject || t('security.outboxNoSubject')),
-                      el('span', { className: 'caption-muted mono truncate bidi-ltr' }, t('security.outboxToPrefix', { to: toVal })),
-                    ),
-                    ts ? el('span', { className: 'caption-muted mono tabular' }, formatDateTimeShort(ts)) : null,
-                    icon('chevronDown', { size: 16 }),
-                  ),
-                  isOpen
-                    ? el(
-                        'div',
-                        { className: 'outbox-body' },
-                        el('pre', { className: 'outbox-text mono' }, textBody || t('security.outboxEmptyBody')),
-                      )
-                    : null,
-                );
-              }),
-            ),
+      outboxHost,
     );
+    return { node, refreshList };
   }
 
   // =========================================================================
@@ -4223,7 +4789,11 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
 
   function render() {
     if (unmounted) return;
+    const focusSnap = captureFocusState(root);
+    clearShareCountdowns();
+    clearLiveAnnounceTimers();
     clearAllCountdowns();
+    viewHooks = {};
     clear(root);
 
     let panel;
@@ -4253,7 +4823,13 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
         ),
       ),
     );
-    root.appendChild(renderComplianceFooter({ health: state.health, variant: 'workspace' }));
+    const footerHost = el(
+      'div',
+      { id: 'dashboard-footer-host' },
+      renderComplianceFooter({ health: state.health, variant: 'workspace' }),
+    );
+    root.appendChild(footerHost);
+    restoreFocusState(root, focusSnap);
   }
 
   unsubscribers.push(
@@ -4262,7 +4838,24 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
       render();
     }),
   );
-  unsubscribers.push(onComplianceChange(() => render()));
+  unsubscribers.push(
+    onComplianceChange(() => {
+      if (unmounted) return;
+      if (state.tab === 'privacy') {
+        render();
+        return;
+      }
+      const footerHost = document.getElementById('dashboard-footer-host');
+      if (footerHost) {
+        const focusSnap = captureFocusState(footerHost);
+        clear(footerHost);
+        footerHost.appendChild(renderComplianceFooter({ health: state.health, variant: 'workspace' }));
+        restoreFocusState(footerHost, focusSnap);
+      } else {
+        render();
+      }
+    }),
+  );
 
   await refreshCoreData();
 }
