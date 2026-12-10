@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 umask 077
+export LC_ALL=C
 
 # ==============================================================================
 # Distribuk — Production Hardened Fly.io Deployment Script
@@ -47,7 +48,7 @@ Options:
   --app NAME                       Fly.io app name (DNS-safe, default: distribuk)
   --region CODE                    Fly.io 3-letter region (default: ams)
   --org ORG                        Fly.io organization slug (default: personal)
-  --volume-gb N                    Encrypted /data volume size in GB, 1..=500 (default: 1)
+  --volume-gb N                    Encrypted /data volume size in GB, 1..=500 (default: 1; creates or grows in-place, never shrinks)
   --blob-backend local_fs|s3       Blob storage backend (default: local_fs)
   --s3-provider MODE               S3 provider: none|tigris|aws_s3|r2_custom|cloudflare_r2|custom_s3
   --s3-bucket NAME                 External S3 bucket name (or DISTRIBUK_S3_BUCKET)
@@ -215,11 +216,11 @@ if [[ " ${KNOWN_FLY_REGIONS} " != *" ${REGION} "* ]]; then
     log_warn "Region '${REGION}' is not in the built-in Fly.io region list; continuing in case Fly added it recently."
 fi
 
-if [[ ! "$ORG" =~ ^[a-zA-Z0-9._-]+$ ]]; then
+if [[ ! "$ORG" =~ ^[a-zA-Z0-9][a-zA-Z0-9._-]*$ ]]; then
     die "Invalid --org slug '${ORG}'."
 fi
 
-if [[ ! "$VOLUME_GB" =~ ^[1-9][0-9]*$ ]] || (( VOLUME_GB < 1 || VOLUME_GB > 500 )); then
+if [[ ! "$VOLUME_GB" =~ ^[1-9][0-9]{0,2}$ ]] || (( VOLUME_GB < 1 || VOLUME_GB > 500 )); then
     die "Invalid --volume-gb '${VOLUME_GB}'. Expected an integer in 1..=500 (e.g. 1, 5, 10)."
 fi
 
@@ -261,14 +262,24 @@ case "$S3_PROVIDER" in
     *) die "Invalid --s3-provider '${S3_PROVIDER}'. Expected: none | tigris | aws_s3 | r2_custom | cloudflare_r2 | custom_s3" ;;
 esac
 
-if [[ -n "$S3_ENDPOINT_URL" && ! "$S3_ENDPOINT_URL" =~ ^https://[^[:space:]]+$ ]]; then
-    die "Invalid --s3-endpoint-url '${S3_ENDPOINT_URL}'. Custom S3 endpoint URL must start with https:// and contain no whitespace."
+if [[ -n "$S3_ENDPOINT_URL" ]]; then
+    if [[ ! "$S3_ENDPOINT_URL" =~ ^https://[^[:space:]]+$ ]] || [[ "$S3_ENDPOINT_URL" =~ [[:cntrl:]] ]] || [[ "$S3_ENDPOINT_URL" == *[@\[\]\{\}]* ]]; then
+        die "Invalid --s3-endpoint-url '${S3_ENDPOINT_URL}'. Custom S3 endpoint URL must start with https:// and contain no whitespace, control characters, curl globbing characters, or embedded credentials."
+    fi
 fi
 
 if [[ "$BLOB_BACKEND" == "s3" && "$S3_PROVIDER" == "aws_s3" && -z "$S3_REGION" ]]; then
     S3_REGION="us-east-1"
 elif [[ "$BLOB_BACKEND" == "s3" && "$S3_PROVIDER" == "r2_custom" && -z "$S3_REGION" ]]; then
     S3_REGION="auto"
+fi
+
+if [[ -n "$S3_REGION" && ! "$S3_REGION" =~ ^[a-zA-Z0-9._-]+$ ]]; then
+    die "Invalid --s3-region '${S3_REGION}'."
+fi
+
+if [[ -n "$S3_PREFIX" && "$S3_PREFIX" =~ [[:cntrl:]] ]]; then
+    die "Invalid --s3-prefix: control characters/newlines are not allowed."
 fi
 
 case "$S3_FORCE_PATH_STYLE" in
@@ -281,17 +292,18 @@ case "$EMAIL_PROVIDER" in
     *) die "Invalid --email-provider '${EMAIL_PROVIDER}'. Expected: noop | smtp | resend | sendgrid | mailgun" ;;
 esac
 
-if [[ " ${VALID_JURISDICTIONS} " != *" ${COMPLIANCE_JURISDICTION} "* ]]; then
-    die "Invalid --compliance-jurisdiction '${COMPLIANCE_JURISDICTION}'. Expected one of: ${VALID_JURISDICTIONS}"
-fi
+case "$COMPLIANCE_JURISDICTION" in
+    eu_eea|uk|us_ca|br|jp|ch|ca|global_strict) ;;
+    *) die "Invalid --compliance-jurisdiction '${COMPLIANCE_JURISDICTION}'. Expected one of: ${VALID_JURISDICTIONS}" ;;
+esac
 
 if [[ -z "$PUBLIC_BASE_URL" ]]; then
     PUBLIC_BASE_URL="https://${APP_NAME}.fly.dev"
 fi
 PUBLIC_BASE_URL="${PUBLIC_BASE_URL%/}"
 
-if [[ ! "$PUBLIC_BASE_URL" =~ ^https?:// ]]; then
-    die "Invalid --public-base-url '${PUBLIC_BASE_URL}'. Must start with https:// or http://."
+if [[ ! "$PUBLIC_BASE_URL" =~ ^https?://[^[:space:]]+$ ]] || [[ "$PUBLIC_BASE_URL" =~ [[:cntrl:]] ]] || [[ "$PUBLIC_BASE_URL" == *[@\[\]\{\}]* ]]; then
+    die "Invalid --public-base-url '${PUBLIC_BASE_URL}'. Must start with https:// or http:// and contain no whitespace, control characters, curl globbing characters, or embedded credentials."
 fi
 
 if [[ ! -f "$CONFIG_PATH" ]]; then
@@ -400,7 +412,7 @@ fi
 log_info "Validating ${CONFIG_PATH} with $(basename "$FLY_BIN")..."
 if [[ "$DRY_RUN" == "true" ]]; then
     validate_out=""
-    if validate_out="$("$FLY_BIN" config validate --config "$CONFIG_PATH" --app="$APP_NAME" 2>&1)"; then
+    if validate_out="$("$FLY_BIN" config validate --config="$CONFIG_PATH" --app="$APP_NAME" 2>&1)"; then
         printf '%s\n' "$validate_out"
     elif [[ "$validate_out" == *"no access token available"* ]]; then
         log_warn "No Fly.io access token configured; skipping '$(basename "$FLY_BIN") config validate' during --dry-run (set FLY_API_TOKEN or run 'fly auth login' to validate fly.toml)."
@@ -409,7 +421,7 @@ if [[ "$DRY_RUN" == "true" ]]; then
         die "Fly configuration validation failed for ${CONFIG_PATH}."
     fi
 else
-    "$FLY_BIN" config validate --config "$CONFIG_PATH" --app="$APP_NAME"
+    "$FLY_BIN" config validate --config="$CONFIG_PATH" --app="$APP_NAME"
 fi
 
 # ------------------------------------------------------------------------------
@@ -427,7 +439,8 @@ cat <<EOF
   Google OAuth Callback:   ${PUBLIC_BASE_URL}/auth/callback
   Fly Config:              ${CONFIG_PATH}
   Machine Topology:        1 Machine (--ha=false, prevents /data split-brain)
-  Encrypted Volume:        ${VOLUME_NAME} -> /data (${VOLUME_GB} GB)
+  Encrypted Volume:        ${VOLUME_NAME} -> /data (target >= ${VOLUME_GB} GB)
+  Volume Resize Policy:    Create if missing; extend in-place if larger; never shrink/wipe
   Blob Backend:            ${BLOB_BACKEND} (S3 provider: ${S3_PROVIDER})
   Email Provider:          ${EMAIL_PROVIDER}
   Compliance Jurisdiction: ${COMPLIANCE_JURISDICTION}
@@ -492,6 +505,9 @@ esac
 printf '================================================================================\n\n'
 
 if [[ "$DRY_RUN" == "true" ]]; then
+    if ! command -v jq >/dev/null 2>&1 && ! command -v python3 >/dev/null 2>&1; then
+        log_warn "Neither 'jq' nor 'python3' found on PATH; one is required during a live deploy to parse Fly.io JSON responses safely."
+    fi
     if [[ ${#MISSING_REQUIRED[@]} -gt 0 ]]; then
         log_warn "Dry run detected missing required variables for a live deploy:"
         for item in "${MISSING_REQUIRED[@]}"; do
@@ -502,6 +518,10 @@ if [[ "$DRY_RUN" == "true" ]]; then
     fi
     log_info "Dry run complete. No changes were made to Fly.io."
     exit 0
+fi
+
+if ! command -v jq >/dev/null 2>&1 && ! command -v python3 >/dev/null 2>&1; then
+    die "Either 'jq' or 'python3' is required to parse Fly.io JSON responses safely."
 fi
 
 # Fail fast in real deploy mode if required secrets are missing
@@ -527,11 +547,11 @@ if "$FLY_BIN" auth whoami >/dev/null 2>&1; then
 elif "$FLY_BIN" status --app "$APP_NAME" >/dev/null 2>&1; then
     log_info "Authenticated via scoped Fly.io token (app '${APP_NAME}' accessible)."
     AUTH_OK="true"
-elif "$FLY_BIN" apps list --org "$ORG" --quiet >/dev/null 2>&1; then
+elif "$FLY_BIN" apps list --org="$ORG" --quiet >/dev/null 2>&1; then
     log_info "Authenticated via scoped Fly.io org token (org '${ORG}' accessible)."
     AUTH_OK="true"
 else
-    AUTH_ERR="$("$FLY_BIN" apps list --org "$ORG" --quiet 2>&1 || true)"
+    AUTH_ERR="$("$FLY_BIN" apps list --org="$ORG" --quiet 2>&1 || true)"
 fi
 
 if [[ "$AUTH_OK" != "true" ]]; then
@@ -548,24 +568,380 @@ if "$FLY_BIN" status --app "$APP_NAME" >/dev/null 2>&1; then
     log_info "Fly app '${APP_NAME}' already exists."
 else
     log_info "Creating Fly app '${APP_NAME}' in org '${ORG}'..."
-    "$FLY_BIN" apps create "$APP_NAME" --org "$ORG"
+    "$FLY_BIN" apps create "$APP_NAME" --org="$ORG"
 fi
 
 # ------------------------------------------------------------------------------
-# Step 2: Ensure Single Encrypted Persistent Volume Exists (${VOLUME_NAME})
+# Safe JSON Parsing Helpers (`jq` primary, `python3` fallback; zero injection)
 # ------------------------------------------------------------------------------
-log_info "Checking encrypted Fly Volume '${VOLUME_NAME}' in region '${REGION}'..."
-VOLUMES_JSON="$("$FLY_BIN" volumes list --app "$APP_NAME" --json 2>/dev/null || printf '[]')"
+# Emits one pipe-delimited line per volume matching target_name:
+#   id|size_gb|region|state|attached_machine_id|encrypted|host_status
+# Supports both modern snake_case and legacy PascalCase/CamelCase flyctl JSON
+# with strict type parity across jq (1.6+) and python3 (3.8+).
+# Rejects non-array JSON, malformed payloads, non-standard JSON constants,
+# and any C0/NUL/DEL control characters or `|` delimiter characters.
+parse_matching_volumes() {
+    local target_name="$1"
+    if command -v jq >/dev/null 2>&1; then
+        jq -rs --arg name "$target_name" '
+            def pick_val($keys):
+                . as $obj
+                | reduce $keys[] as $k (null;
+                    if . != null then .
+                    elif ($obj | has($k)) and ($obj[$k] != null) then $obj[$k]
+                    else null
+                    end);
+            def pick_str($keys; $skip_empty):
+                . as $obj
+                | reduce $keys[] as $k (null;
+                    if . != null then .
+                    elif ($obj | has($k)) and ($obj[$k] != null) then
+                        if ($obj[$k] | type) != "string" then error("Expected string for volume field " + $k)
+                        elif ($skip_empty and $obj[$k] == "") then null
+                        else $obj[$k]
+                        end
+                    else null
+                    end) // "";
+            if length != 1 then error("Expected single JSON document from fly volumes list") else .[0] end
+            | if . == null then []
+              elif type == "array" then .
+              else error("Expected JSON array from fly volumes list")
+              end
+            | .[]
+            | if type != "object" then error("Expected JSON object element in fly volumes list") else . end
+            | pick_str(["name", "Name"]; false) as $vol_name
+            | select($vol_name == $name)
+            | pick_val(["size_gb", "SizeGb", "SizeGB"]) as $raw_size
+            | pick_val(["encrypted", "Encrypted"]) as $raw_enc
+            | (if $raw_size == null then ""
+               elif ($raw_size | type) == "number" and (($raw_size | tostring) | test("^[1-9][0-9]{0,4}$")) then ($raw_size | tostring)
+               else "invalid"
+               end) as $size_s
+            | (if $raw_enc == null then ""
+               elif $raw_enc == true then "true"
+               elif $raw_enc == false then "false"
+               else error("Expected boolean for volume encrypted field")
+               end) as $enc_s
+            | [
+                pick_str(["id", "ID"]; false),
+                $size_s,
+                (pick_str(["region", "Region"]; false) | ascii_downcase),
+                (pick_str(["state", "State"]; false) | ascii_downcase),
+                pick_str(["attached_machine_id", "AttachedMachineID", "AttachedMachineId", "attached_alloc_id", "AttachedAllocID"]; true),
+                $enc_s,
+                (pick_str(["host_status", "HostStatus"]; false) | ascii_downcase)
+              ]
+            | if any(.[]; (explode | any(. < 32 or . == 124 or . == 127))) then
+                  error("Unsafe delimiter or control character in volume field")
+              else .
+              end
+            | join("|")
+        '
+    elif command -v python3 >/dev/null 2>&1; then
+        python3 -c '
+import json, sys
 
-if printf '%s' "$VOLUMES_JSON" | grep -q "\"name\"[[:space:]]*:[[:space:]]*\"${VOLUME_NAME}\""; then
-    log_info "Encrypted volume '${VOLUME_NAME}' already exists for app '${APP_NAME}'."
-else
-    log_info "Creating encrypted volume '${VOLUME_NAME}' (${VOLUME_GB} GB) in region '${REGION}'..."
+target = sys.argv[1]
+
+def fail(msg):
+    sys.stderr.write(msg + "\n")
+    sys.exit(1)
+
+def reject_const(val):
+    raise ValueError(f"Invalid JSON constant: {val}")
+
+try:
+    raw = sys.stdin.buffer.read().decode("utf-8")
+except Exception as exc:
+    fail(f"Failed to read UTF-8 JSON from fly volumes list: {exc}")
+
+if not raw.strip():
+    fail("Empty JSON response from fly volumes list")
+
+try:
+    data = json.loads(raw, parse_constant=reject_const)
+except Exception as exc:
+    fail(f"Invalid JSON from fly volumes list: {exc}")
+
+if data is None:
+    data = []
+if not isinstance(data, list):
+    fail("Expected JSON array from fly volumes list")
+
+def pick_val(obj, keys):
+    for key in keys:
+        if key in obj and obj[key] is not None:
+            return obj[key]
+    return None
+
+def pick_str(obj, keys, skip_empty=False):
+    for key in keys:
+        if key in obj and obj[key] is not None:
+            val = obj[key]
+            if not isinstance(val, str):
+                fail(f"Expected string for volume field {key}")
+            if skip_empty and val == "":
+                continue
+            return val
+    return ""
+
+def ascii_lower(s):
+    return "".join(chr(ord(c) + 32) if "A" <= c <= "Z" else c for c in s)
+
+for item in data:
+    if not isinstance(item, dict):
+        fail("Expected JSON object element in fly volumes list")
+    if pick_str(item, ("name", "Name")) != target:
+        continue
+
+    raw_size = pick_val(item, ("size_gb", "SizeGb", "SizeGB"))
+    if raw_size is None:
+        size_s = ""
+    elif type(raw_size) is int and 1 <= raw_size <= 99999:
+        size_s = str(raw_size)
+    else:
+        size_s = "invalid"
+
+    raw_enc = pick_val(item, ("encrypted", "Encrypted"))
+    if raw_enc is None:
+        enc_s = ""
+    elif type(raw_enc) is bool:
+        enc_s = "true" if raw_enc else "false"
+    else:
+        fail("Expected boolean for volume encrypted field")
+
+    fields = [
+        pick_str(item, ("id", "ID")),
+        size_s,
+        ascii_lower(pick_str(item, ("region", "Region"))),
+        ascii_lower(pick_str(item, ("state", "State"))),
+        pick_str(item, ("attached_machine_id", "AttachedMachineID", "AttachedMachineId", "attached_alloc_id", "AttachedAllocID"), skip_empty=True),
+        enc_s,
+        ascii_lower(pick_str(item, ("host_status", "HostStatus"))),
+    ]
+    for field in fields:
+        if any(ord(ch) < 32 or ch == "|" or ord(ch) == 127 for ch in field):
+            fail("Unsafe delimiter or control character in volume field")
+    sys.stdout.write("|".join(fields) + "\n")
+' "$target_name"
+    else
+        die "Either 'jq' or 'python3' is required to parse Fly.io JSON responses safely."
+    fi
+}
+
+# Checks whether a JSON secrets array from `fly secrets list --json` contains
+# all requested secret names. Prints an explicit verdict ("present" / "missing")
+# internally so runtime/decode errors (which exit 1) can NEVER be mistaken for
+# "confirmed missing". Returns: 0=all present, 1=confirmed missing, 2=parse/runtime error.
+secrets_json_has_all() {
+    local verdict=""
+    if command -v jq >/dev/null 2>&1; then
+        local required_json
+        if ! required_json="$(printf '%s\n' "$@" | jq -Rn '[inputs]')"; then
+            return 2
+        fi
+        if ! verdict="$(jq -rs --argjson required "$required_json" '
+            if length != 1 then error("Expected single JSON document from fly secrets list") else .[0] end
+            | if . == null then []
+              elif type == "array" then .
+              else error("Expected JSON array from fly secrets list")
+              end
+            | map(
+                if type != "object" then error("Expected JSON object in fly secrets list")
+                elif (has("name") and .name != null) then
+                    if (.name | type) == "string" then .name else error("Expected string secret name") end
+                elif (has("Name") and .Name != null) then
+                    if (.Name | type) == "string" then .Name else error("Expected string secret Name") end
+                else ""
+                end
+              ) as $names
+            | if all($required[]; . as $req | ($names | index($req)) != null) then "present" else "missing" end
+        ')"; then
+            return 2
+        fi
+    elif command -v python3 >/dev/null 2>&1; then
+        if ! verdict="$(python3 -c '
+import json, sys
+
+required = set(sys.argv[1:])
+
+def fail(msg):
+    sys.stderr.write(msg + "\n")
+    sys.exit(2)
+
+def reject_const(val):
+    raise ValueError(f"Invalid JSON constant: {val}")
+
+try:
+    raw = sys.stdin.buffer.read().decode("utf-8")
+except Exception as exc:
+    fail(f"Failed to read UTF-8 JSON from fly secrets list: {exc}")
+
+if not raw.strip():
+    fail("Empty JSON response from fly secrets list")
+
+try:
+    data = json.loads(raw, parse_constant=reject_const)
+except Exception as exc:
+    fail(f"Invalid JSON from fly secrets list: {exc}")
+
+if data is None:
+    data = []
+if not isinstance(data, list):
+    fail("Expected JSON array from fly secrets list")
+
+names = set()
+for item in data:
+    if not isinstance(item, dict):
+        fail("Expected JSON object element in fly secrets list")
+    name = None
+    if "name" in item and item["name"] is not None:
+        name = item["name"]
+    elif "Name" in item and item["Name"] is not None:
+        name = item["Name"]
+    if name is not None:
+        if not isinstance(name, str):
+            fail("Expected string secret name in fly secrets list")
+        names.add(name)
+
+sys.stdout.write("present\n" if required.issubset(names) else "missing\n")
+' "$@")"; then
+            return 2
+        fi
+    else
+        return 2
+    fi
+
+    case "$verdict" in
+        present) return 0 ;;
+        missing) return 1 ;;
+        *) return 2 ;;
+    esac
+}
+
+# ------------------------------------------------------------------------------
+# Step 2: Ensure Single Encrypted Persistent Volume Exists & Safe In-Place Resize
+# ------------------------------------------------------------------------------
+log_info "Checking encrypted Fly Volume '${VOLUME_NAME}' for app '${APP_NAME}' (target region '${REGION}', target >= ${VOLUME_GB} GB)..."
+VOLUMES_JSON=""
+if ! VOLUMES_JSON="$("$FLY_BIN" volumes list --app "$APP_NAME" --json)"; then
+    die "Failed to query Fly Volumes for app '${APP_NAME}'. Aborting before any volume mutation to prevent accidental duplicate volume creation or split-brain."
+fi
+
+PARSED_VOLUMES=""
+if ! PARSED_VOLUMES="$(parse_matching_volumes "$VOLUME_NAME" <<< "$VOLUMES_JSON")"; then
+    die "Failed to parse JSON output from 'fly volumes list --app ${APP_NAME} --json'. Aborting before any volume mutation to prevent split-brain."
+fi
+
+ACTIVE_VOLUMES=()
+active_count=0
+if [[ -n "$PARSED_VOLUMES" ]]; then
+    while IFS= read -r vol_line; do
+        if [[ -z "$vol_line" ]]; then
+            continue
+        fi
+        IFS='|' read -r vol_id vol_size vol_region vol_state vol_machine vol_encrypted vol_host_status <<< "$vol_line"
+
+        if [[ ! "$vol_id" =~ ^vol_[a-zA-Z0-9_-]+$ ]]; then
+            die "Unexpected volume ID '${vol_id}' returned by Fly API for '${VOLUME_NAME}'. Aborting for safety."
+        fi
+        if [[ ! "$vol_state" =~ ^[a-z0-9_-]+$ ]]; then
+            die "Unexpected volume state '${vol_state}' for volume '${vol_id}'. Aborting for safety."
+        fi
+
+        case "$vol_state" in
+            destroyed)
+                continue
+                ;;
+            pending_destroy|destroying)
+                log_info "Ignoring volume '${vol_id}' in state '${vol_state}'."
+                continue
+                ;;
+        esac
+
+        if [[ -n "$vol_host_status" && ! "$vol_host_status" =~ ^[a-z0-9_-]+$ ]]; then
+            die "Unexpected host_status '${vol_host_status}' for volume '${vol_id}'. Aborting for safety."
+        fi
+        if [[ -n "$vol_region" && ! "$vol_region" =~ ^[a-z0-9-]+$ ]]; then
+            die "Unexpected volume region '${vol_region}' for active volume '${vol_id}'. Aborting for safety."
+        fi
+        if [[ -n "$vol_machine" && ! "$vol_machine" =~ ^[a-zA-Z0-9_-]+$ ]]; then
+            die "Unexpected attached machine ID '${vol_machine}' for volume '${vol_id}'. Aborting for safety."
+        fi
+
+        ACTIVE_VOLUMES+=("${vol_id}|${vol_size}|${vol_region}|${vol_state}|${vol_machine}|${vol_encrypted}|${vol_host_status}")
+        active_count=$((active_count + 1))
+    done <<< "$PARSED_VOLUMES"
+fi
+
+if [[ "$active_count" -eq 0 ]]; then
+    log_info "No active volume '${VOLUME_NAME}' found; creating encrypted volume (${VOLUME_GB} GB) in region '${REGION}'..."
     "$FLY_BIN" volumes create "$VOLUME_NAME" \
         --app "$APP_NAME" \
         --region "$REGION" \
         --size "$VOLUME_GB" \
         --yes
+elif [[ "$active_count" -gt 1 ]]; then
+    log_err "Found ${active_count} active '${VOLUME_NAME}' volumes for app '${APP_NAME}', violating Distribuk's single-Machine (--ha=false) invariant:"
+    for entry in "${ACTIVE_VOLUMES[@]}"; do
+        IFS='|' read -r e_id e_size e_region e_state e_machine e_enc e_host <<< "$entry"
+        if [[ -n "$e_machine" ]]; then
+            e_attach="ATTACHED: ${e_machine}"
+        else
+            e_attach="UNATTACHED"
+        fi
+        e_host_suffix=""
+        if [[ -n "$e_host" ]]; then
+            e_host_suffix=", host_status=${e_host}"
+        fi
+        log_err "  - ${e_id} (region=${e_region:-unknown}, size=${e_size:-unknown}GB, state=${e_state}, ${e_attach}${e_host_suffix})"
+    done
+    die "Aborting to prevent split-brain. Inspect 'fly machines list --app ${APP_NAME}' and 'fly volumes list --app ${APP_NAME}', verify which volume holds /data/keys/master.key.json, back up the master key offline, and destroy unused orphaned volume(s) before redeploying."
+else
+    IFS='|' read -r vol_id vol_size vol_region vol_state vol_machine vol_encrypted vol_host_status <<< "${ACTIVE_VOLUMES[0]}"
+
+    if [[ -n "$vol_host_status" && "$vol_host_status" != "ok" ]]; then
+        die "Active volume '${VOLUME_NAME}' (${vol_id}, region='${vol_region:-unknown}', size=${vol_size:-unknown}GB) reports host_status='${vol_host_status}' (expected 'ok'). Aborting to prevent creating a duplicate volume or split-brain. Inspect 'fly volumes list --app ${APP_NAME}' and restore from snapshot if the host is permanently lost (see docs/DEPLOY_FLY.md)."
+    fi
+
+    if [[ "$vol_state" != "created" ]]; then
+        die "Active volume '${VOLUME_NAME}' (${vol_id}, region='${vol_region:-unknown}', size=${vol_size:-unknown}GB) is in transitional state '${vol_state}' (expected 'created'). Wait for the ongoing operation to complete and re-run deploy."
+    fi
+
+    if [[ ! "$vol_region" =~ ^[a-z0-9-]+$ ]]; then
+        die "Unexpected volume region '${vol_region}' for active volume '${vol_id}'. Aborting for safety."
+    fi
+
+    if [[ ! "$vol_size" =~ ^[1-9][0-9]{0,4}$ ]]; then
+        die "Unexpected volume size '${vol_size}' for active volume '${vol_id}'. Aborting for safety."
+    fi
+
+    if [[ "$vol_region" != "$REGION" ]]; then
+        die "Region mismatch: active volume '${VOLUME_NAME}' (${vol_id}, ${vol_size}GB, attached=${vol_machine:-none}) lives in region '${vol_region}', but deploy requested --region '${REGION}'. Fly Volumes cannot move across regions, and deploying to '${REGION}' would risk creating an empty second volume (split-brain). Re-run with '--region ${vol_region}' or migrate via volume snapshot (see docs/DEPLOY_FLY.md)."
+    fi
+
+    if [[ "$vol_encrypted" == "false" ]]; then
+        log_warn "Existing volume '${VOLUME_NAME}' (${vol_id}) reports encrypted=false. Fly cannot enable volume encryption in-place; consider migrating to a fresh encrypted volume."
+    fi
+
+    if [[ -z "$vol_machine" ]]; then
+        log_info "Reusing existing unattached volume '${VOLUME_NAME}' (${vol_id}, region='${vol_region}', ${vol_size} GB); 'fly deploy --ha=false' will attach it."
+    fi
+
+    if (( VOLUME_GB > vol_size )); then
+        log_info "Extending existing volume '${VOLUME_NAME}' (${vol_id}, region='${vol_region}') in-place from ${vol_size} GB to ${VOLUME_GB} GB (zero data loss)..."
+        if ! "$FLY_BIN" volumes extend "$vol_id" \
+            --app "$APP_NAME" \
+            --size "$VOLUME_GB" \
+            --yes; then
+            die "Failed to extend volume '${vol_id}' from ${vol_size} GB to ${VOLUME_GB} GB (volume was NOT resized). If the physical host is out of disk capacity, back up /data/keys/master.key.json, stop the Machine, create a snapshot ('fly volumes snapshots create ${vol_id} --app ${APP_NAME}'), wait until 'fly volumes snapshots list ${vol_id} --app ${APP_NAME}' shows 'created', and migrate onto a larger volume on another host (see docs/DEPLOY_FLY.md)."
+        fi
+        log_info "Volume '${vol_id}' extended in-place to ${VOLUME_GB} GB. Verify after deploy with: fly ssh console --app ${APP_NAME} -C \"df -h /data\" (if an older Machine init still shows ${vol_size} GB, stop and start the Machine cleanly)."
+    elif (( VOLUME_GB == vol_size )); then
+        log_info "Encrypted volume '${VOLUME_NAME}' (${vol_id}, region='${vol_region}') already exists at ${vol_size} GB; no resize needed."
+    else
+        log_warn "Encrypted volume '${VOLUME_NAME}' (${vol_id}, region='${vol_region}') is already ${vol_size} GB, which is larger than requested --volume-gb ${VOLUME_GB} GB. Fly Volumes cannot be shrunk; keeping existing ${vol_size} GB volume untouched (zero data loss)."
+    fi
 fi
 
 # ------------------------------------------------------------------------------
@@ -573,18 +949,28 @@ fi
 # ------------------------------------------------------------------------------
 if [[ "$BLOB_BACKEND" == "s3" && "$S3_PROVIDER" == "tigris" ]]; then
     log_info "Checking Fly.io Tigris object storage attachment for '${APP_NAME}'..."
-    SECRETS_LIST="$("$FLY_BIN" secrets list --app "$APP_NAME" --json 2>/dev/null || printf '[]')"
-    if printf '%s' "$SECRETS_LIST" | grep -q '"name"[[:space:]]*:[[:space:]]*"BUCKET_NAME"' && \
-       printf '%s' "$SECRETS_LIST" | grep -q '"name"[[:space:]]*:[[:space:]]*"AWS_ENDPOINT_URL_S3"'; then
+    SECRETS_LIST=""
+    if ! SECRETS_LIST="$("$FLY_BIN" secrets list --app "$APP_NAME" --json)"; then
+        die "Failed to query Fly Secrets for app '${APP_NAME}'. Aborting to avoid provisioning a duplicate Tigris bucket."
+    fi
+    tigris_check_rc=0
+    secrets_json_has_all "BUCKET_NAME" "AWS_ENDPOINT_URL_S3" <<< "$SECRETS_LIST" || tigris_check_rc=$?
+    if [[ "$tigris_check_rc" -eq 0 ]]; then
         log_info "Fly.io Tigris storage is already attached to '${APP_NAME}'."
-    else
+    elif [[ "$tigris_check_rc" -eq 1 ]]; then
         log_info "Provisioning Fly.io Tigris S3 bucket for '${APP_NAME}' (credentials redacted from logs)..."
         # Note: `fly storage create` prints credentials to stdout; suppress stdout
-        # so AWS_SECRET_ACCESS_KEY is never exposed in terminal or CI logs.
-        if ! "$FLY_BIN" storage create --app "$APP_NAME" --yes >/dev/null; then
+        # and capture stderr so credentials are never exposed in terminal or CI logs.
+        storage_err=""
+        if ! storage_err="$("$FLY_BIN" storage create --app "$APP_NAME" --yes 2>&1 >/dev/null)"; then
+            if [[ -n "$storage_err" ]]; then
+                log_err "$(sed -E 's/([A-Za-z0-9_]*(SECRET|TOKEN|PASSWORD|KEY)[A-Za-z0-9_]*[[:space:]]*=[[:space:]]*).*/\1[REDACTED]/g' <<< "$storage_err")"
+            fi
             die "Failed to provision Fly.io Tigris storage for '${APP_NAME}'."
         fi
         log_info "Fly.io Tigris bucket created and secrets attached to '${APP_NAME}'."
+    else
+        die "Failed to parse JSON output from 'fly secrets list --app ${APP_NAME} --json'. Aborting to avoid provisioning a duplicate Tigris bucket."
     fi
 fi
 
@@ -703,7 +1089,7 @@ log_info "Deploying '${APP_NAME}' (single Machine --ha=false, remote BuildKit bu
     --ha=false \
     --yes \
     --app "$APP_NAME" \
-    --config "$CONFIG_PATH" \
+    --config="$CONFIG_PATH" \
     --primary-region "$REGION" \
     "${DEPLOY_ENV_ARGS[@]}"
 
@@ -721,10 +1107,10 @@ fi
 HEALTH_OK="false"
 HEALTH_BODY=""
 for attempt in $(seq 1 12); do
-    if HEALTH_BODY="$(curl --silent --show-error --fail --max-time 10 "$HEALTH_URL" 2>/dev/null)"; then
-        if printf '%s' "$HEALTH_BODY" | grep -q '"status"[[:space:]]*:[[:space:]]*"ok"' && \
-           printf '%s' "$HEALTH_BODY" | grep -q '"pq_kem"[[:space:]]*:[[:space:]]*"ML-KEM-1024+X25519"' && \
-           printf '%s' "$HEALTH_BODY" | grep -q '"pq_sig"[[:space:]]*:[[:space:]]*"ML-DSA-65"'; then
+    if HEALTH_BODY="$(curl --silent --show-error --fail --globoff --proto '=http,https' --max-time 10 -- "$HEALTH_URL" 2>/dev/null)"; then
+        if grep -q '"status"[[:space:]]*:[[:space:]]*"ok"' <<< "$HEALTH_BODY" && \
+           grep -q '"pq_kem"[[:space:]]*:[[:space:]]*"ML-KEM-1024+X25519"' <<< "$HEALTH_BODY" && \
+           grep -q '"pq_sig"[[:space:]]*:[[:space:]]*"ML-DSA-65"' <<< "$HEALTH_BODY"; then
             HEALTH_OK="true"
             break
         fi

@@ -120,8 +120,10 @@ test.describe('In-App Deploy to Fly.io Removal & CLI/Fly.io Hosting Preservation
       'fly.toml',
       'Dockerfile',
       'scripts/fly-deploy.sh',
+      'scripts/test-fly-deploy.sh',
       'scripts/docker-entrypoint.sh',
       '.github/workflows/fly-deploy.yml',
+      '.github/workflows/fly-deploy-tests.yml',
       'docs/assets/deploy-to-fly.svg',
     ]) {
       expect(fs.existsSync(path.join(REPO_ROOT, relPath)), `expected ${relPath} to exist`).toBe(true);
@@ -134,9 +136,28 @@ test.describe('In-App Deploy to Fly.io Removal & CLI/Fly.io Hosting Preservation
     expect(workflowYaml).toContain('./scripts/fly-deploy.sh');
     expect(workflowYaml).toContain('fly.toml');
 
-    // 2. Shell syntax checks on scripts/fly-deploy.sh & scripts/docker-entrypoint.sh
+    // 2. Shell syntax checks on scripts/fly-deploy.sh, scripts/test-fly-deploy.sh & scripts/docker-entrypoint.sh
     execFileSync('bash', ['-n', 'scripts/fly-deploy.sh'], { cwd: REPO_ROOT, stdio: 'pipe' });
+    execFileSync('bash', ['-n', 'scripts/test-fly-deploy.sh'], { cwd: REPO_ROOT, stdio: 'pipe' });
     execFileSync('sh', ['-n', 'scripts/docker-entrypoint.sh'], { cwd: REPO_ROOT, stdio: 'pipe' });
+
+    // 2b. Fast mock-CLI unit/integration suite for volume create/extend/shrink-guard/fail-fast logic
+    const unitOut = execFileSync('bash', ['scripts/test-fly-deploy.sh'], {
+      cwd: REPO_ROOT,
+      encoding: 'utf8',
+      timeout: 30_000,
+    });
+    expect(unitOut).toMatch(/fly-deploy\.sh tests:\s+[1-9]\d* passed, 0 failed/);
+
+    // 2c. Workflow & documentation cover zero-data-loss volume resize semantics
+    expect(workflowYaml).toContain('grows in-place');
+    expect(workflowYaml).toContain('--volume-gb "$INPUT_VOLUME_GB"');
+    const deployDoc = fs.readFileSync(path.join(REPO_ROOT, 'docs/DEPLOY_FLY.md'), 'utf8');
+    expect(deployDoc).toContain('initial_size');
+    expect(deployDoc).toContain('fly volumes extend');
+    expect(deployDoc).toContain('df -h /data');
+    expect(deployDoc).toContain('auto_extend_size_threshold');
+    expect(deployDoc).toContain('master.key.json');
 
     // 3. Dry-run checks for Local FS, Tigris S3, External AWS S3, and R2 Custom S3
     const dryRunEnv = {
@@ -160,18 +181,50 @@ test.describe('In-App Deploy to Fly.io Removal & CLI/Fly.io Hosting Preservation
         env: dryRunEnv,
         timeout: 25_000,
       });
+      expect(out).toContain('Volume Resize Policy:');
       expect(out).toContain('Dry run complete. No changes were made to Fly.io.');
     }
 
-    // 4. Validate root fly.toml with resolved fly / flyctl CLI if available on system or PATH
+    // 4. Validate root fly.toml (and uncommented auto_extend_size_* example) with flyctl if available
     const flyBin = resolveFlyBin();
     if (flyBin) {
-      const out = execFileSync(flyBin, ['config', 'validate', '--config', 'fly.toml'], {
+      const validateEnv = {
+        ...process.env,
+        FLY_API_TOKEN: process.env.FLY_API_TOKEN || 'dummy-local-validation',
+        CI: 'true',
+      };
+      const out = execFileSync(flyBin, ['config', 'validate', '--strict', '--config', 'fly.toml'], {
         cwd: REPO_ROOT,
         encoding: 'utf8',
+        env: validateEnv,
+        stdio: ['ignore', 'pipe', 'pipe'],
         timeout: 20_000,
       });
       expect(out).toContain('Configuration is valid');
+
+      const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'distribuk-fly-auto-extend-'));
+      try {
+        const tmpAutoExtendToml = path.join(tmpDir, 'fly.toml');
+        const rawToml = fs.readFileSync(path.join(REPO_ROOT, 'fly.toml'), 'utf8');
+        const uncommented = rawToml.replace(
+          /^([ \t]*)#[ \t]*(auto_extend_size_(?:threshold|increment|limit)[ \t]*=)/gm,
+          '$1$2'
+        );
+        expect(uncommented).toContain('\n  auto_extend_size_threshold =');
+        expect(uncommented).toContain('\n  auto_extend_size_increment =');
+        expect(uncommented).toContain('\n  auto_extend_size_limit =');
+        fs.writeFileSync(tmpAutoExtendToml, uncommented, 'utf8');
+        const autoOut = execFileSync(flyBin, ['config', 'validate', '--strict', '--config', tmpAutoExtendToml], {
+          cwd: REPO_ROOT,
+          encoding: 'utf8',
+          env: validateEnv,
+          stdio: ['ignore', 'pipe', 'pipe'],
+          timeout: 20_000,
+        });
+        expect(autoOut).toContain('Configuration is valid');
+      } finally {
+        fs.rmSync(tmpDir, { recursive: true, force: true });
+      }
     }
   });
 });

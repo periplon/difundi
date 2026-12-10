@@ -20,10 +20,11 @@ Distribuk ships with a production-hardened **Fly.io v2 Apps** deployment stack:
 3. Open **Actions → Deploy to Fly.io** (or click the **Deploy to Fly.io** button above) and click **Run workflow**.
 4. Choose your app name, Fly region, encrypted volume size, blob backend (`local_fs` or `s3` + `tigris` / `aws_s3` / `r2_custom`), email provider, and compliance jurisdiction.
    - Tip: Run once with **`dry_run = true`** first to validate `fly.toml` and inspect your sanitized deployment plan before creating any Fly.io resources!
+   - Redeploys & disk growth: Setting a larger `volume_size_gb` on redeploy extends your existing `/data` volume **in-place with zero data loss**. Leaving `volume_size_gb` at its default (`1`) or entering a smaller number safely keeps your existing larger volume untouched (Fly Volumes never shrink or wipe on redeploy). Make sure `fly_region` matches your existing volume's region.
 
 ### Option 2: Local CLI (`./scripts/fly-deploy.sh`)
 
-Install [`flyctl`](https://fly.io/docs/flyctl/install/) and authenticate (`fly auth login` or export `FLY_API_TOKEN`), then run:
+Install [`flyctl`](https://fly.io/docs/flyctl/install/) (plus `jq` or `python3` for live deploys) and authenticate (`fly auth login` or export `FLY_API_TOKEN`), then run:
 
 ```bash
 # 1. Always dry-run first (validates fly.toml, prints sanitized plan, zero Fly changes)
@@ -258,29 +259,135 @@ fly machines list --app my-distribuk-app
 
 *(Expiration and download caps are still strictly enforced on every request even if the machine wakes from stopped state.)*
 
+### Resizing Your Encrypted `/data` Volume (Zero Data Loss)
+
+> **Back Up Your Master Key First**: Before performing any volume resize, snapshot restore, or infrastructure change, ensure you have a current offline encrypted backup of `/data/keys/master.key.json` (see [Backing Up Your Master Key](#backing-up-your-master-key-keysmasterkeyjson--volume-snapshots) below).
+
+#### Why Editing `initial_size` in `fly.toml` Does NOT Resize Existing Volumes
+
+In `fly.toml`, `[mounts].initial_size` is only consulted by Fly.io when provisioning a **brand-new** volume (for example, during a raw `fly deploy` when no volume exists yet). Changing `initial_size` in `fly.toml` and redeploying will **not** grow an existing `distribuk_data` volume (and will not wipe your data either).
+
+#### Method 1 — Automatic In-Place Resize on Redeploy (Recommended)
+
+Simply redeploy with a larger `--volume-gb <N>` (CLI) or `volume_size_gb` (GitHub Actions **Deploy to Fly.io**):
+
+```bash
+./scripts/fly-deploy.sh \
+  --app my-distribuk-app \
+  --region ams \
+  --volume-gb 10
+```
+
+`scripts/fly-deploy.sh` inspects your existing Fly Volumes before deploying and applies these zero-data-loss rules:
+
+| Existing `distribuk_data` Volume | Requested `--volume-gb N` | Behavior |
+| --- | --- | --- |
+| None (fresh deploy) | Any `1..=500` | Creates a new encrypted `distribuk_data` volume of `N` GB in `--region` |
+| Active volume (`current < N`) | Larger (`N > current`) | Runs `fly volumes extend <vol-id> --app <app> --size N --yes` **in-place** (zero data loss), then deploys |
+| Active volume (`current == N`) | Equal (`N == current`) | No volume change; deploys normally |
+| Active volume (`current > N`) | Smaller (e.g. default `1` on a `10` GB disk) | **Never shrinks, never wipes, never fails** — logs a warning and keeps the existing larger volume untouched |
+| Region mismatch, >1 active volumes, transitional state (`hydrating`/`restoring`), `host_status != "ok"`, or Fly API/JSON error | Any | **Fails fast before any mutation** to prevent accidental split-brain or duplicate volume creation |
+
+#### Method 2 — Manual In-Place Resize (`fly volumes extend`)
+
+You can also grow the volume directly at any time without redeploying:
+
+```bash
+# 1. Inspect existing volume ID, region, and current size
+fly volumes list --app my-distribuk-app
+
+# 2. Extend in-place (zero data loss; target size in GB must exceed current size)
+fly volumes extend <volume-id> --size 10 --app my-distribuk-app --yes
+
+# 3. Verify the mounted filesystem sees the expanded disk
+fly ssh console --app my-distribuk-app -C "df -h /data"
+```
+
+- **Restartless on modern Machines**: Fly resizes the block device and ext4 filesystem online. If `fly volumes extend` reports that a restart is required (or `df -h /data` still shows the old size), stop and start the Machine cleanly (waiting for stop to finish before starting):
+  ```bash
+  fly machines list --app my-distribuk-app
+  fly machine stop <machine-id> --app my-distribuk-app --wait-timeout 60s
+  fly machine start <machine-id> --app my-distribuk-app --wait
+  ```
+- **Volumes cannot be shrunk**: Fly Volumes are grow-only. To move to a smaller volume, you must copy data to a new volume rather than shrinking in-place.
+- **If the physical host is out of disk capacity** (`fly volumes extend` fails because the pinned host has no free NVMe space), migrate safely to a larger volume on another host without split-brain:
+  1. Back up `/data/keys/master.key.json` offline (see below).
+  2. Stop the existing Machine cleanly to quiesce `/data` writes:
+     ```bash
+     fly machines list --app my-distribuk-app
+     fly machine stop <old-machine-id> --app my-distribuk-app --wait-timeout 60s
+     ```
+  3. Trigger an on-demand snapshot and **poll until its status is `created`** (snapshots run asynchronously):
+     ```bash
+     fly volumes snapshots create <old-vol-id> --app my-distribuk-app
+     fly volumes snapshots list <old-vol-id> --app my-distribuk-app
+     ```
+  4. Provision the larger volume from `<snapshot-id>` (default `--require-unique-zone=true` places it on a different host/zone):
+     ```bash
+     fly volumes create distribuk_data \
+       --app my-distribuk-app \
+       --region <region> \
+       --snapshot-id <snapshot-id> \
+       --size <new-size-gb> \
+       --yes
+     ```
+  5. Clone the stopped Machine onto the new volume (keeping the old Machine stopped so only 1 Machine serves traffic):
+     ```bash
+     fly machine clone <old-machine-id> --attach-volume <new-vol-id> --app my-distribuk-app
+     ```
+  6. Verify `/data`, disk capacity, `/api/health`, and Audit Log **Verify Chain** on the new Machine:
+     ```bash
+     fly ssh console --machine <new-machine-id> --app my-distribuk-app -C "sh -c 'df -h /data && ls -la /data/keys/master.key.json'"
+     ```
+  7. Destroy the old stopped Machine first, then destroy the old unattached volume so exactly **1** Machine and **1** `distribuk_data` volume remain:
+     ```bash
+     fly machine destroy <old-machine-id> --app my-distribuk-app
+     fly volumes destroy <old-vol-id> --app my-distribuk-app
+     ```
+
+#### Method 3 — Optional Automatic Volume Growth (`auto_extend_size_*` in `fly.toml`)
+
+If you prefer Fly.io to expand `/data` automatically before it fills up, uncomment all three `auto_extend_size_*` keys under `[mounts]` in `fly.toml` and redeploy via `./scripts/fly-deploy.sh` or GitHub Actions **Deploy to Fly.io** *(avoid bare `fly deploy`, which defaults to `--ha=true` and drops `-e` runtime overrides; if running `flyctl` directly, pass `fly deploy --ha=false --app <your-app>` along with any `-e` overrides)*:
+
+```toml
+[mounts]
+  source = "distribuk_data"
+  destination = "/data"
+  initial_size = "1gb"
+  auto_extend_size_threshold = 80    # int 50..=99 (% usage trigger)
+  auto_extend_size_increment = "1GB" # "1GB".."100GB" added per extension
+  auto_extend_size_limit = "10GB"    # "1GB".."500GB" hard billing cap (volumes never shrink)
+```
+
+> **Note**: Fly.io requires **all three** `auto_extend_size_*` keys to be defined together (`fly config validate --strict` rejects partial configs). Auto-extension is intentionally opt-in because extended volumes cannot be shrunk later, so `auto_extend_size_limit` serves as your billing cap. If you also manually grow the disk with `--volume-gb` or `fly volumes extend`, increase `auto_extend_size_limit` so it remains `>=` your current volume size (otherwise auto-extension will stop triggering).
+
 ### Backing Up Your Master Key (`keys/master.key.json`) & Volume Snapshots
 
 On first boot, Distribuk generates its ML-KEM-1024 + X25519 + ML-DSA-65 master keypair at `/data/keys/master.key.json` (`0600`). **Without this key file, encrypted files on `/data` and S3 blobs cannot be decrypted.**
 
-1. **Automated Daily Volume Snapshots** (enabled by default by Fly.io for 5 days):
+1. **Automated Daily Volume Snapshots** (enabled by default by Fly.io for 5 days; adjust retention or trigger on-demand snapshots before major changes):
    ```bash
    fly volumes list --app my-distribuk-app
-   fly volumes snapshots list <volume-id>
+   fly volumes snapshots list <volume-id> --app my-distribuk-app
+   # Optional: increase daily snapshot retention (e.g. 14 days) or take an on-demand snapshot
+   fly volumes update <volume-id> --snapshot-retention 14 --app my-distribuk-app
+   fly volumes snapshots create <volume-id> --app my-distribuk-app
    ```
-2. **Offline Encrypted Master Key Backup**:
+2. **Offline Encrypted Master Key Backup** *(requires a running Machine; fails rather than overwriting an existing local file)*:
    ```bash
    # Download master key over WireGuard-encrypted Fly SSH SFTP into a 0600 local file
    umask 077
    fly ssh sftp get /data/keys/master.key.json ./master.key.json.backup --app my-distribuk-app
    ```
-   Encrypt `./master.key.json.backup` with your offline password manager / hardware key (e.g. `age` or `gpg`) and securely delete the plaintext local copy immediately.
-3. **Restoring from a Volume Snapshot**:
+   Encrypt `./master.key.json.backup` with your offline password manager / hardware key (e.g. `age` or `gpg`) and securely delete the plaintext local copy immediately. *(Fly volume snapshots live inside your Fly org and do not replace an offline encrypted backup of `master.key.json`.)*
+3. **Restoring from a Volume Snapshot** (`--size` must be `>=` the source volume's size; follow the host-migration cutover steps above so only **1** Machine and **1** `distribuk_data` volume remain active for `--ha=false`):
    ```bash
    fly volumes create distribuk_data \
      --app my-distribuk-app \
      --region ams \
      --snapshot-id <snapshot-id> \
-     --size 5
+     --size 5 \
+     --yes
    ```
 
 ---
@@ -290,12 +397,14 @@ On first boot, Distribuk generates its ML-KEM-1024 + X25519 + ML-DSA-65 master k
 ### 1. Local Pre-Deploy Validation (Zero Fly Account Needed)
 
 ```bash
-# Validate fly.toml schema with flyctl
-fly config validate --config fly.toml
+# Validate fly.toml schema locally with flyctl (zero Fly account needed)
+FLY_API_TOKEN=offline fly config validate --strict --config fly.toml
 
-# Syntax-check deploy scripts
+# Syntax-check deploy scripts and run fast mock-CLI unit tests (zero Fly account needed)
 sh -n scripts/docker-entrypoint.sh
 bash -n scripts/fly-deploy.sh
+bash -n scripts/test-fly-deploy.sh
+./scripts/test-fly-deploy.sh
 
 # Dry-run Local FS mode
 ./scripts/fly-deploy.sh --dry-run --app distribuk-test --region ams

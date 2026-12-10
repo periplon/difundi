@@ -50,11 +50,24 @@ primary_region = "ams"
   # and the ML-DSA-65 signed audit log — keep `--ha=false` (1 Machine).
 
 # Persistent encrypted Fly Volume for zero-DB PQ-encrypted files + fs2 locks.
-# IMPORTANT: Always deploy with `--ha=false` (1 Machine) to prevent split-brain.
+# IMPORTANT:
+# - Always deploy with `--ha=false` (1 Machine) to prevent split-brain.
+# - `initial_size` ONLY applies when Fly creates a brand-new volume (e.g. raw
+#   `fly deploy` without `scripts/fly-deploy.sh`). Changing `initial_size` later
+#   does NOT resize an existing `distribuk_data` volume.
+# - To grow an existing volume in-place (zero data loss), redeploy with a larger
+#   `--volume-gb` / GitHub Actions `volume_size_gb` (which runs `fly volumes extend`
+#   automatically), or run `fly volumes extend <vol-id> --size <N> --app <app> --yes`.
+#   See docs/DEPLOY_FLY.md#resizing-your-encrypted-data-volume-zero-data-loss
 [mounts]
   source = "distribuk_data"
   destination = "/data"
   initial_size = "1gb"
+  # Optional automatic volume growth (opt-in; Fly requires all 3 keys together).
+  # If you also grow manually with --volume-gb, keep auto_extend_size_limit >= volume size:
+  # auto_extend_size_threshold = 80    # int 50..=99 (% full trigger)
+  # auto_extend_size_increment = "1GB" # "1GB".."100GB" added per extension
+  # auto_extend_size_limit = "10GB"    # "1GB".."500GB" hard billing cap (volumes never shrink)
 
 [http_service]
   internal_port = 8080
