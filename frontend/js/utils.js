@@ -327,6 +327,7 @@ export function icon(name, { size = 18, className = '', label = '', directional 
   } else {
     svg.setAttribute('aria-hidden', 'true');
   }
+  svg.setAttribute('focusable', 'false');
 
   const shapes = ICON_PATHS[name] || ICON_PATHS.shield;
   for (const [shapeTag, attrs] of shapes) {
@@ -348,6 +349,7 @@ export function googleMarkIcon(size = 20) {
   svg.setAttribute('width', String(size));
   svg.setAttribute('height', String(size));
   svg.setAttribute('aria-hidden', 'true');
+  svg.setAttribute('focusable', 'false');
 
   const paths = [
     ['#4285F4', 'M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z'],
@@ -691,7 +693,37 @@ export function getShareUrl(share) {
   return window.location.origin;
 }
 
-const LOCALIZED_AUDIT_EVENT_KEYS = new Set(['otp_requested', 'otp_verified', 'otp_failed']);
+const LOCALIZED_AUDIT_EVENT_KEYS = new Set([
+  'user_logged_in',
+  'user_logged_out',
+  'asset_uploaded',
+  'asset_downloaded',
+  'asset_deleted',
+  'group_created',
+  'group_updated',
+  'group_deleted',
+  'share_created',
+  'share_revoked',
+  'share_expired',
+  'share_accessed',
+  'unauthorized_access_attempt',
+  'passphrase_failed',
+  'otp_requested',
+  'otp_verified',
+  'otp_failed',
+  'quota_override_updated',
+  'audit_log_verified',
+  'audit_log_exported',
+  'consent_recorded',
+  'consent_withdrawn',
+  'personal_data_exported',
+  'personal_data_erased',
+  'profile_rectified',
+  'terms_accepted',
+  'abuse_report_submitted',
+]);
+
+const LOCALIZED_AUDIT_OUTCOME_KEYS = new Set(['success', 'denied', 'failure', 'error']);
 
 export function formatEventTypeLabel(eventType) {
   if (!eventType) return t('common.unknown');
@@ -707,6 +739,15 @@ export function formatEventTypeLabel(eventType) {
     .replace(/_/g, ' ')
     .trim()
     .replace(/\b\w/g, (c) => c.toUpperCase());
+}
+
+export function formatAuditOutcomeLabel(outcome) {
+  if (!outcome) return t('audit.outcome.success');
+  const key = String(outcome).trim().toLowerCase();
+  if (LOCALIZED_AUDIT_OUTCOME_KEYS.has(key)) {
+    return t(`audit.outcome.${key}`);
+  }
+  return formatEventTypeLabel(outcome);
 }
 
 export async function copyToClipboard(text, successMsg = null) {
@@ -1079,5 +1120,64 @@ export function clearAllCountdowns() {
   if (countdownInterval) {
     window.clearInterval(countdownInterval);
     countdownInterval = null;
+  }
+}
+
+// =========================================================================
+// Focus & Selection Preservation Across Full Re-Renders (Locale/Compliance)
+// =========================================================================
+
+/**
+ * Captures the active element's `id` and text selection range if focus is currently
+ * inside `container`. Used before legitimate full-tree re-renders (e.g. locale switch)
+ * so keyboard and input focus is not dropped to `document.body`.
+ */
+export function captureFocusState(container) {
+  const active = document.activeElement;
+  if (!active || !container || !container.contains(active) || !active.id) {
+    return null;
+  }
+  const snap = {
+    id: active.id,
+    selectionStart: null,
+    selectionEnd: null,
+    selectionDirection: null,
+  };
+  if (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA') {
+    try {
+      if (typeof active.selectionStart === 'number') {
+        snap.selectionStart = active.selectionStart;
+        snap.selectionEnd = active.selectionEnd;
+        snap.selectionDirection = active.selectionDirection || 'none';
+      }
+    } catch {
+      // Input types such as email/number/date may disallow selectionStart access
+    }
+  }
+  return snap;
+}
+
+/**
+ * Restores focus (and text selection range if applicable) to the matching element ID
+ * inside `container` without scrolling the viewport.
+ */
+export function restoreFocusState(container, snap) {
+  if (!snap || !snap.id || !container) return;
+  const target = document.getElementById(snap.id);
+  if (!target || !container.contains(target) || target.disabled) return;
+  try {
+    target.focus({ preventScroll: true });
+    if (
+      snap.selectionStart !== null &&
+      typeof target.setSelectionRange === 'function' &&
+      (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')
+    ) {
+      const len = String(target.value || '').length;
+      const start = Math.min(snap.selectionStart, len);
+      const end = Math.min(snap.selectionEnd ?? start, len);
+      target.setSelectionRange(start, end, snap.selectionDirection || 'none');
+    }
+  } catch {
+    // Ignore selection errors on unsupported input types
   }
 }

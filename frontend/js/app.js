@@ -32,6 +32,8 @@ import {
   googleMarkIcon,
   formatBytes,
   clearAllCountdowns,
+  captureFocusState,
+  restoreFocusState,
 } from './utils.js';
 
 let activeLandingUnsubscribers = [];
@@ -75,6 +77,7 @@ function renderLanding(root, { publicConfig, health, authErrorKey = null, erased
   clearLandingSubscriptions();
 
   const paint = () => {
+    const focusSnap = captureFocusState(root);
     clearAllCountdowns();
     clear(root);
 
@@ -221,6 +224,7 @@ function renderLanding(root, { publicConfig, health, authErrorKey = null, erased
       el('main', { id: 'main-content', tabindex: '-1', className: 'landing-main' }, hero, featureGrid),
     );
     root.appendChild(footer);
+    restoreFocusState(root, focusSnap);
   };
 
   paint();

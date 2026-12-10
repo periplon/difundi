@@ -690,30 +690,37 @@ export function openLegalModal(initialDoc = 'privacy', { highlightCcpa = false }
     'aria-label': t('legal.tabsAria'),
   });
 
+  const tabButtons = new Map();
+  for (const slug of LEGAL_DOC_SLUGS) {
+    const isSelected = slug === activeDoc;
+    const btn = el(
+      'button',
+      {
+        type: 'button',
+        role: 'tab',
+        id: `legal-tab-${slug}`,
+        'aria-selected': String(isSelected),
+        'aria-controls': `legal-panel-${slug}`,
+        tabindex: isSelected ? '0' : '-1',
+        dataset: { tabId: slug },
+        className: `legal-tab-btn ${isSelected ? 'active' : ''}`,
+        onClick: () => selectDoc(slug),
+      },
+      t(`legal.tab.${slug}`),
+    );
+    tabButtons.set(slug, btn);
+    tabsHost.appendChild(btn);
+  }
+
   function renderTabs({ focusActive = false } = {}) {
-    clear(tabsHost);
-    for (const slug of LEGAL_DOC_SLUGS) {
+    for (const [slug, btn] of tabButtons.entries()) {
       const isSelected = slug === activeDoc;
-      tabsHost.appendChild(
-        el(
-          'button',
-          {
-            type: 'button',
-            role: 'tab',
-            id: `legal-tab-${slug}`,
-            'aria-selected': String(isSelected),
-            'aria-controls': `legal-panel-${slug}`,
-            tabindex: isSelected ? '0' : '-1',
-            dataset: { tabId: slug },
-            className: `legal-tab-btn ${isSelected ? 'active' : ''}`,
-            onClick: () => selectDoc(slug),
-          },
-          t(`legal.tab.${slug}`),
-        ),
-      );
+      btn.setAttribute('aria-selected', String(isSelected));
+      btn.setAttribute('tabindex', isSelected ? '0' : '-1');
+      btn.classList.toggle('active', isSelected);
     }
     if (focusActive) {
-      const btn = tabsHost.querySelector(`#legal-tab-${activeDoc}`);
+      const btn = tabButtons.get(activeDoc);
       if (btn) btn.focus();
     }
   }
@@ -722,7 +729,10 @@ export function openLegalModal(initialDoc = 'privacy', { highlightCcpa = false }
     onActivate: (slug, opts) => selectDoc(slug, opts),
   });
 
+  let docSeq = 0;
+
   async function selectDoc(slug, { focusTab = false } = {}) {
+    const reqSeq = ++docSeq;
     activeDoc = slug;
     renderTabs({ focusActive: focusTab });
     clear(host);
@@ -740,8 +750,10 @@ export function openLegalModal(initialDoc = 'privacy', { highlightCcpa = false }
         lang: getLocale(),
         jurisdiction: getActiveJurisdiction(),
       });
+      if (reqSeq !== docSeq || !host.isConnected) return;
       renderLegalContent(docData);
     } catch (err) {
+      if (reqSeq !== docSeq || !host.isConnected) return;
       clear(host);
       host.appendChild(
         el(

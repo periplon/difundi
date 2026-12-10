@@ -386,8 +386,14 @@ function mountFooter() {
 function mountTopbarControls() {
   const langSlot = document.getElementById('legal-lang-slot');
   if (langSlot) {
-    clear(langSlot);
-    langSlot.appendChild(renderLanguageSwitcher({ id: 'legal-lang-select' }));
+    const existingSelect = langSlot.querySelector('#legal-lang-select');
+    if (existingSelect) {
+      existingSelect.setAttribute('aria-label', t('common.language'));
+      existingSelect.value = getLocale();
+    } else {
+      clear(langSlot);
+      langSlot.appendChild(renderLanguageSwitcher({ id: 'legal-lang-select' }));
+    }
   }
 
   const a11ySlot = document.getElementById('legal-a11y-slot');
@@ -439,7 +445,7 @@ async function refreshLegalPage(docKind) {
   renderLocalizedDocumentBody(docKind, docData);
   mountFooter();
 
-  if (focusedId) {
+  if (focusedId && (!document.activeElement || document.activeElement === document.body)) {
     const restored = document.getElementById(focusedId);
     if (restored && typeof restored.focus === 'function' && document.activeElement !== restored) {
       restored.focus({ preventScroll: true });

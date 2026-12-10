@@ -29,6 +29,8 @@ import {
   registerCountdown,
   clearAllCountdowns,
   announce,
+  captureFocusState,
+  restoreFocusState,
 } from './utils.js';
 
 export async function renderSharePortal(root, token) {
@@ -36,6 +38,7 @@ export async function renderSharePortal(root, token) {
 
   // Passphrase lives strictly in memory for the current page session — never in URL or storage.
   let inMemoryPassphrase = null;
+  let passphraseDraft = '';
   let meData = { authenticated: false, user: null };
   let healthData = null;
   let shareInfo = null;
@@ -51,6 +54,14 @@ export async function renderSharePortal(root, token) {
   let otpTtlMinutes = 10;
   let otpError = null; // { key: string, params?: object, raw?: string } | null
   let otpSubmitting = false;
+  let lastAutoRefreshAt = 0;
+
+  function triggerThrottledAutoRefresh() {
+    const now = Date.now();
+    if (now - lastAutoRefreshAt < 5000) return;
+    lastAutoRefreshAt = now;
+    refreshShareInfo();
+  }
 
   /**
    * Normalizes ASCII, Eastern Arabic-Indic (٠-٩), and Extended Arabic-Indic/Persian (۰-۹)
@@ -201,6 +212,7 @@ export async function renderSharePortal(root, token) {
   }
 
   function renderLoading() {
+    const focusSnap = captureFocusState(root);
     clear(root);
     root.appendChild(renderHeader());
     root.appendChild(
@@ -217,6 +229,7 @@ export async function renderSharePortal(root, token) {
       ),
     );
     root.appendChild(renderFooter());
+    restoreFocusState(root, focusSnap);
   }
 
   function renderTerminalCard({ iconName, tone, badgeText, heading, description, detailLines = [], actions = [] }) {
@@ -340,12 +353,16 @@ export async function renderSharePortal(root, token) {
     const countdownValue = el('span', { className: 'mono tabular countdown-big bidi-ltr' }, t('portal.scheduledCalculating'));
 
     if (availIso) {
+      let triggered = false;
       const updateTick = (nowMs) => {
         const res = formatCountdown(availIso, nowMs);
         if (!res) return;
         if (res.expired) {
           countdownValue.textContent = t('portal.scheduledAvailableNow');
-          refreshShareInfo();
+          if (!triggered) {
+            triggered = true;
+            triggerThrottledAutoRefresh();
+          }
         } else {
           countdownValue.textContent = res.text;
         }
@@ -889,6 +906,10 @@ export async function renderSharePortal(root, token) {
       placeholder: t('portal.passphrasePlaceholder'),
       autocomplete: 'off',
       required: true,
+      value: passphraseDraft,
+      onInput: (e) => {
+        passphraseDraft = e.target.value;
+      },
     });
 
     const toggleBtn = el(
@@ -937,6 +958,7 @@ export async function renderSharePortal(root, token) {
           try {
             const unlocked = await api.verifySharePassphrase(token, candidate);
             inMemoryPassphrase = candidate;
+            passphraseDraft = '';
             inlineError = null;
             shareInfo = unlocked;
             showToast(t('portal.passphraseUnlockedToast'), 'success');
@@ -1054,12 +1076,16 @@ export async function renderSharePortal(root, token) {
 
     if (info.expires_at) {
       const cdSpan = el('span', { className: 'mono tabular' }, '…');
+      let expiredTriggered = false;
       const updateTick = (nowMs) => {
         const res = formatCountdown(info.expires_at, nowMs);
         if (!res) return;
         if (res.expired) {
           cdSpan.textContent = t('lifecycle.expired');
-          refreshShareInfo();
+          if (!expiredTriggered) {
+            expiredTriggered = true;
+            triggerThrottledAutoRefresh();
+          }
         } else {
           cdSpan.textContent = t('shares.expiresIn', { time: res.text });
         }
@@ -1245,6 +1271,7 @@ export async function renderSharePortal(root, token) {
       renderLoading();
       return;
     }
+    const focusSnap = captureFocusState(root);
     clearAllCountdowns();
     clear(root);
 
@@ -1316,6 +1343,7 @@ export async function renderSharePortal(root, token) {
       el('main', { id: 'main-content', tabindex: '-1', className: 'portal-main' }, contentNode),
     );
     root.appendChild(renderFooter());
+    restoreFocusState(root, focusSnap);
   }
 
   onLocaleChange(() => render());
