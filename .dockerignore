@@ -1,0 +1,40 @@
+# Version control & CI
+.git
+.github
+.gitignore
+
+# Build artifacts & local toolchains
+target/
+.tools/
+verus/
+
+# Runtime encrypted stores, keys & local configs (NEVER bake secrets into image!)
+data/
+difundi.toml
+difundi.local.toml
+difundi.toml.example
+.env
+.env.*
+*.enc
+*.blob.enc
+*.key
+*.key.json
+*.lock
+!Cargo.lock
+
+# Tests, formal proofs, documentation & deployment scripts
+e2e/
+formal/
+proofs/
+docs/
+scripts/*
+!scripts/docker-entrypoint.sh
+fly.toml
+*.md
+
+# Logs, OS & temporary files
+*.log
+tmp/
+.tmp/
+.DS_Store
+Thumbs.db

@@ -21,14 +21,15 @@ pub use ports::{
 };
 pub use services::{
     AssetService, AuditService, AuthService, AuthServiceConfig, ComplianceService,
-    ComplianceServiceConfig, DownloadService, ShareService, UserQuotaService,
+    ComplianceServiceConfig, DeployService, DownloadService, ShareService, UserQuotaService,
 };
 pub use use_cases::{
     AbuseReportReceiptView, AssetUseCases, AuditUseCases, AuthCallbackResult, AuthUseCases,
     ComplianceConfigView, ComplianceUseCases, ConsentReceiptView, ConsentStateView,
-    CreateGroupCommand, CreateShareCommand, DownloadAssetCommand, DownloadGroupZipCommand,
-    DownloadUseCases, DownloadedFile, ErasureReceiptView, ExecuteErasureCommand, GroupWithAssets,
-    InspectShareCommand, LegalDocumentSection, LegalDocumentView, PublicShareInfo,
+    CreateGroupCommand, CreateShareCommand, DeployUseCases, DownloadAssetCommand,
+    DownloadGroupZipCommand, DownloadUseCases, DownloadedFile, ErasureReceiptView,
+    ExecuteErasureCommand, FlyDeployDefaultsDto, FlyDeployPlanResult, GenerateFlyPlanCommand,
+    GroupWithAssets, InspectShareCommand, LegalDocumentSection, LegalDocumentView, PublicShareInfo,
     RecordConsentCommand, RectifyProfileCommand, RuntimeDisclosures, ShareUseCases,
     SharedAssetSummary, SubmitAbuseReportCommand, UpdateGroupCommand, UploadAssetCommand,
     UserQuotaUseCases, VerifyPassphraseCommand, WithdrawConsentView,

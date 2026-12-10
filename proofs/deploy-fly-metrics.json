@@ -1,0 +1,153 @@
+{
+  "generatedAt": "2026-12-10T07:29:49.988Z",
+  "flyCliBinary": "/opt/homebrew/bin/fly",
+  "flyConfigValidations": [
+    {
+      "label": "repo-root-fly-toml",
+      "valid": true,
+      "exitCode": 0,
+      "output": "Validating /Users/joanmarc/dailywork/jmca/difundi/fly.toml\n\u001b[32m✓\u001b[0m Configuration is valid"
+    },
+    {
+      "label": "local-fs",
+      "valid": true,
+      "exitCode": 0,
+      "output": "Validating /Users/joanmarc/dailywork/jmca/difundi/e2e/.tmp-runs/fly-tomls-1796887789983/local-fs.fly.toml\n\u001b[32m✓\u001b[0m Configuration is valid"
+    },
+    {
+      "label": "tigris-s3",
+      "valid": true,
+      "exitCode": 0,
+      "output": "Validating /Users/joanmarc/dailywork/jmca/difundi/e2e/.tmp-runs/fly-tomls-1796887789983/tigris-s3.fly.toml\n\u001b[32m✓\u001b[0m Configuration is valid"
+    },
+    {
+      "label": "aws-s3",
+      "valid": true,
+      "exitCode": 0,
+      "output": "Validating /Users/joanmarc/dailywork/jmca/difundi/e2e/.tmp-runs/fly-tomls-1796887789983/aws-s3.fly.toml\n\u001b[32m✓\u001b[0m Configuration is valid"
+    }
+  ],
+  "deployScriptDryRuns": [
+    {
+      "label": "tigris-s3-dry-run",
+      "command": "./scripts/fly-deploy.sh --app difundi-vault --region ams --volume-gb 10 --blob-backend s3 --email-provider resend --compliance-jurisdiction eu_eea --s3-provider tigris --s3-region auto --s3-prefix 'difundi/' --config fly.toml --dry-run",
+      "ok": true,
+      "exitCode": 0,
+      "outputSnippet": "[INFO]  Validating fly.toml with flyctl...\nValidating fly.toml\n\u001b[32m✓\u001b[0m Configuration is valid\n\n\n================================================================================\n  Difundi Fly.io Deployment Plan (DRY RUN)\n================================================================================\n  App Name:                difundi-vault\n  Organization:            personal\n  Primary Region:  "
+    },
+    {
+      "label": "aws-s3-dry-run",
+      "command": "./scripts/fly-deploy.sh --app difundi-vault --region ams --volume-gb 10 --blob-backend s3 --email-provider resend --compliance-jurisdiction eu_eea --s3-provider aws_s3 --s3-bucket difundi-prod-blobs --s3-region eu-central-1 --s3-prefix 'vault/' --config fly.toml --dry-run",
+      "ok": true,
+      "exitCode": 0,
+      "outputSnippet": "[INFO]  Validating fly.toml with flyctl...\nValidating fly.toml\n\u001b[32m✓\u001b[0m Configuration is valid\n\n\n================================================================================\n  Difundi Fly.io Deployment Plan (DRY RUN)\n================================================================================\n  App Name:                difundi-vault\n  Organization:            personal\n  Primary Region:  "
+    }
+  ],
+  "injectionRejectionVerified": true,
+  "dashboardSecurityTriggerVerified": true,
+  "audits": [
+    {
+      "view": "deploy-modal-en-1280",
+      "axe": {
+        "passes": 26,
+        "violationCount": 0,
+        "violations": []
+      },
+      "ux": {
+        "viewport": {
+          "width": 1280,
+          "height": 800
+        },
+        "lang": "en",
+        "dir": "ltr",
+        "overflow": {
+          "scrollWidth": 1280,
+          "clientWidth": 1280,
+          "hasHorizontalOverflow": false
+        },
+        "tapTargets": {
+          "totalChecked": 27,
+          "below44Count": 0,
+          "below44": []
+        },
+        "missingI18nKeys": []
+      }
+    },
+    {
+      "view": "deploy-modal-ar-rtl-1280",
+      "axe": {
+        "passes": 26,
+        "violationCount": 0,
+        "violations": []
+      },
+      "ux": {
+        "viewport": {
+          "width": 1280,
+          "height": 800
+        },
+        "lang": "ar",
+        "dir": "rtl",
+        "overflow": {
+          "scrollWidth": 1280,
+          "clientWidth": 1280,
+          "hasHorizontalOverflow": false
+        },
+        "tapTargets": {
+          "totalChecked": 24,
+          "below44Count": 0,
+          "below44": []
+        },
+        "missingI18nKeys": []
+      }
+    },
+    {
+      "view": "deploy-modal-en-390",
+      "axe": {
+        "passes": 26,
+        "violationCount": 0,
+        "violations": []
+      },
+      "ux": {
+        "viewport": {
+          "width": 390,
+          "height": 844
+        },
+        "lang": "en",
+        "dir": "ltr",
+        "overflow": {
+          "scrollWidth": 390,
+          "clientWidth": 390,
+          "hasHorizontalOverflow": false
+        },
+        "tapTargets": {
+          "totalChecked": 27,
+          "below44Count": 0,
+          "below44": []
+        },
+        "missingI18nKeys": []
+      }
+    }
+  ],
+  "missingI18nKeys": [],
+  "errors": {
+    "consoleErrors": [],
+    "pageErrors": [],
+    "serverErrors": []
+  },
+  "summary": {
+    "flyConfigsValidated": 4,
+    "allFlyConfigsValid": true,
+    "deployScriptDryRunsPassed": 2,
+    "allDeployScriptDryRunsOk": true,
+    "injectionRejectionVerified": true,
+    "dashboardSecurityTriggerVerified": true,
+    "viewsAudited": 3,
+    "totalAxeViolations": 0,
+    "missingI18nKeyCount": 0,
+    "overflowViews": [],
+    "totalSmallTapTargets": 0,
+    "consoleErrorCount": 0,
+    "pageErrorCount": 0,
+    "serverErrorCount": 0
+  }
+}

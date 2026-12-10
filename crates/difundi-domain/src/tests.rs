@@ -731,3 +731,400 @@ fn retention_policy_caps_rejects_and_prevents_overflow() {
         })
     );
 }
+
+#[test]
+fn fly_app_name_and_custom_domain_reject_injection_attempts() {
+    use crate::{
+        DeployBlobBackend, DeployEmailProvider, FlyAppName, FlyDeployPlan, FlyDeployRequest,
+        FlyRegion,
+    };
+
+    assert_eq!(FlyAppName::parse("difundi-vault").unwrap().as_str(), "difundi-vault");
+    assert_eq!(FlyAppName::parse("a1b").unwrap().as_str(), "a1b");
+
+    for bad in [
+        "ab",
+        "-leading",
+        "trailing-",
+        "UpperCase",
+        "double--hyphen",
+        "app\"evil",
+        "app\n[evil]",
+        "app;rm -rf /",
+        "app$(whoami)",
+        "app`id`",
+        "app with spaces",
+        &"a".repeat(64),
+    ] {
+        assert!(
+            FlyAppName::parse(bad).is_err(),
+            "expected invalid FlyAppName for {bad:?}"
+        );
+    }
+
+    // Region suggested jurisdiction mapping
+    assert_eq!(FlyRegion::Fra.suggested_jurisdiction(), crate::ComplianceJurisdiction::EuEea);
+    assert_eq!(FlyRegion::Ams.suggested_jurisdiction(), crate::ComplianceJurisdiction::EuEea);
+    assert_eq!(FlyRegion::Lhr.suggested_jurisdiction(), crate::ComplianceJurisdiction::Uk);
+    assert_eq!(FlyRegion::Sjc.suggested_jurisdiction(), crate::ComplianceJurisdiction::UsCa);
+    assert_eq!(FlyRegion::Gru.suggested_jurisdiction(), crate::ComplianceJurisdiction::Br);
+    assert_eq!(FlyRegion::Nrt.suggested_jurisdiction(), crate::ComplianceJurisdiction::Jp);
+    assert_eq!(FlyRegion::Yyz.suggested_jurisdiction(), crate::ComplianceJurisdiction::Ca);
+    assert_eq!(FlyRegion::Iad.suggested_jurisdiction(), crate::ComplianceJurisdiction::GlobalStrict);
+
+    // Custom domain injection attempts MUST be rejected
+    for bad_domain in [
+        "https://evil.com",
+        "evil.com/path",
+        "evil.com:8080",
+        "evil.com\"\n[env]",
+        "localhost",
+        "-bad.example.com",
+        "bad.123",
+    ] {
+        let req = FlyDeployRequest {
+            app_name: "difundi-prod".into(),
+            primary_region: FlyRegion::Fra,
+            volume_size_gb: 5,
+            vm_memory_mb: 512,
+            auto_stop_machines: "off".into(),
+            blob_backend: DeployBlobBackend::LocalFs,
+            s3_provider: None,
+            s3_bucket: None,
+            s3_region: None,
+            s3_endpoint_url: None,
+            s3_prefix: None,
+            s3_force_path_style: false,
+            email_provider: DeployEmailProvider::Noop,
+            compliance_jurisdiction: None,
+            max_single_asset_bytes: 100 * 1024 * 1024,
+            max_group_bytes: 500 * 1024 * 1024,
+            default_user_quota_bytes: 2 * 1024 * 1024 * 1024,
+            admin_emails: vec![],
+            custom_domain: Some(bad_domain.into()),
+        };
+        assert!(
+            FlyDeployPlan::from_request(req).is_err(),
+            "expected invalid custom_domain for {bad_domain:?}"
+        );
+    }
+}
+
+#[test]
+fn fly_deploy_plan_enforces_memory_floor_s3_providers_and_renders_valid_toml() {
+    use crate::{
+        ComplianceJurisdiction, DeployBlobBackend, DeployEmailProvider, DeployS3Provider,
+        FlyDeployPlan, FlyDeployRequest, FlyRegion,
+    };
+
+    // 1. 256 MB VM rejected when max_group_bytes > 64 MiB
+    let low_mem_req = FlyDeployRequest {
+        app_name: "difundi-small".into(),
+        primary_region: FlyRegion::Iad,
+        volume_size_gb: 5,
+        vm_memory_mb: 256,
+        auto_stop_machines: "off".into(),
+        blob_backend: DeployBlobBackend::LocalFs,
+        s3_provider: None,
+        s3_bucket: None,
+        s3_region: None,
+        s3_endpoint_url: None,
+        s3_prefix: None,
+        s3_force_path_style: false,
+        email_provider: DeployEmailProvider::Noop,
+        compliance_jurisdiction: None,
+        max_single_asset_bytes: 32 * 1024 * 1024,
+        max_group_bytes: 65 * 1024 * 1024,
+        default_user_quota_bytes: 512 * 1024 * 1024,
+        admin_emails: vec![],
+        custom_domain: None,
+    };
+    assert!(FlyDeployPlan::from_request(low_mem_req).is_err());
+
+    // 256 MB VM accepted when max_group_bytes <= 64 MiB
+    let small_group_req = FlyDeployRequest {
+        app_name: "difundi-tiny".into(),
+        primary_region: FlyRegion::Iad,
+        volume_size_gb: 1,
+        vm_memory_mb: 256,
+        auto_stop_machines: "stop".into(),
+        blob_backend: DeployBlobBackend::LocalFs,
+        s3_provider: None,
+        s3_bucket: None,
+        s3_region: None,
+        s3_endpoint_url: None,
+        s3_prefix: None,
+        s3_force_path_style: false,
+        email_provider: DeployEmailProvider::Noop,
+        compliance_jurisdiction: None,
+        max_single_asset_bytes: 16 * 1024 * 1024,
+        max_group_bytes: 64 * 1024 * 1024,
+        default_user_quota_bytes: 256 * 1024 * 1024,
+        admin_emails: vec![],
+        custom_domain: None,
+    };
+    let tiny_plan = FlyDeployPlan::from_request(small_group_req).unwrap();
+    assert_eq!(tiny_plan.machine_count, 1);
+    assert!(!tiny_plan.ha);
+    assert!(tiny_plan.force_https);
+    assert!(tiny_plan.secure_cookies);
+    assert!(!tiny_plan.dev_email_api_enabled);
+    assert_eq!(tiny_plan.public_base_url, "https://difundi-tiny.fly.dev");
+    assert_eq!(tiny_plan.oauth_redirect_uri, "https://difundi-tiny.fly.dev/auth/callback");
+
+    // 2. Fly.io Tigris S3 auto-sets region="auto" and emits `fly storage create --app ...`
+    let tigris_plan = FlyDeployPlan::from_request(FlyDeployRequest {
+        app_name: "difundi-tigris".into(),
+        primary_region: FlyRegion::Fra,
+        volume_size_gb: 5,
+        vm_memory_mb: 1024,
+        auto_stop_machines: "off".into(),
+        blob_backend: DeployBlobBackend::S3,
+        s3_provider: Some(DeployS3Provider::Tigris),
+        s3_bucket: None,
+        s3_region: None,
+        s3_endpoint_url: None,
+        s3_prefix: Some("vault/blobs/".into()),
+        s3_force_path_style: false,
+        email_provider: DeployEmailProvider::Resend,
+        compliance_jurisdiction: None,
+        max_single_asset_bytes: 100 * 1024 * 1024,
+        max_group_bytes: 500 * 1024 * 1024,
+        default_user_quota_bytes: 2 * 1024 * 1024 * 1024,
+        admin_emails: vec!["admin@example.com".into()],
+        custom_domain: Some("share.example.com".into()),
+    })
+    .unwrap();
+    assert_eq!(tigris_plan.compliance_jurisdiction, ComplianceJurisdiction::EuEea);
+    assert_eq!(tigris_plan.public_base_url, "https://share.example.com");
+    assert_eq!(tigris_plan.oauth_redirect_uri, "https://share.example.com/auth/callback");
+    let tigris_s3 = tigris_plan.s3.as_ref().unwrap();
+    assert_eq!(tigris_s3.region, "auto");
+    assert!(tigris_s3.auto_provisioned_by_tigris);
+    assert!(tigris_plan.required_secrets.iter().any(|s| s.name == "BUCKET_NAME"));
+    assert!(tigris_plan.required_secrets.iter().any(|s| s.name == "AWS_ENDPOINT_URL_S3"));
+    assert!(tigris_plan.required_secrets.iter().any(|s| s.name == "DIFUNDI_RESEND_API_KEY"));
+
+    let tigris_cmds = tigris_plan.render_cli_commands();
+    assert_eq!(
+        tigris_cmds.fly_storage_cmd.as_deref(),
+        Some("fly storage create --app difundi-tigris")
+    );
+    assert!(tigris_cmds.fly_deploy_cmd.contains("--ha=false"));
+    assert!(!tigris_cmds.fly_secrets_cmd.contains("BUCKET_NAME"));
+
+    let toml_out = tigris_plan.render_fly_toml();
+    assert!(toml_out.contains("app = \"difundi-tigris\""));
+    assert!(toml_out.contains("primary_region = \"fra\""));
+    assert!(toml_out.contains("DIFUNDI_BLOB_BACKEND = \"s3\""));
+    assert!(toml_out.contains("DIFUNDI_S3_REGION = \"auto\""));
+    assert!(toml_out.contains("DIFUNDI_S3_PREFIX = \"vault/blobs/\""));
+    assert!(toml_out.contains("DIFUNDI_SECURE_COOKIES = \"true\""));
+    assert!(toml_out.contains("DIFUNDI_ENABLE_DEV_EMAIL_API = \"false\""));
+    assert!(toml_out.contains("force_https = true"));
+    assert!(toml_out.contains("path = \"/api/health\""));
+    assert!(toml_out.contains("memory = \"1024mb\""));
+
+    // 3. Cloudflare R2 requires https:// endpoint_url and bucket
+    let r2_missing_endpoint = FlyDeployPlan::from_request(FlyDeployRequest {
+        app_name: "difundi-r2".into(),
+        primary_region: FlyRegion::Lhr,
+        volume_size_gb: 5,
+        vm_memory_mb: 512,
+        auto_stop_machines: "off".into(),
+        blob_backend: DeployBlobBackend::S3,
+        s3_provider: Some(DeployS3Provider::CloudflareR2),
+        s3_bucket: Some("difundi-r2-blobs".into()),
+        s3_region: None,
+        s3_endpoint_url: None,
+        s3_prefix: None,
+        s3_force_path_style: false,
+        email_provider: DeployEmailProvider::Mailgun,
+        compliance_jurisdiction: None,
+        max_single_asset_bytes: 100 * 1024 * 1024,
+        max_group_bytes: 500 * 1024 * 1024,
+        default_user_quota_bytes: 2 * 1024 * 1024 * 1024,
+        admin_emails: vec![],
+        custom_domain: None,
+    });
+    assert!(r2_missing_endpoint.is_err());
+
+    let r2_http_endpoint = FlyDeployPlan::from_request(FlyDeployRequest {
+        app_name: "difundi-r2".into(),
+        primary_region: FlyRegion::Lhr,
+        volume_size_gb: 5,
+        vm_memory_mb: 512,
+        auto_stop_machines: "off".into(),
+        blob_backend: DeployBlobBackend::S3,
+        s3_provider: Some(DeployS3Provider::CloudflareR2),
+        s3_bucket: Some("difundi-r2-blobs".into()),
+        s3_region: Some("auto".into()),
+        s3_endpoint_url: Some("http://insecure.r2.cloudflarestorage.com".into()),
+        s3_prefix: None,
+        s3_force_path_style: true,
+        email_provider: DeployEmailProvider::Mailgun,
+        compliance_jurisdiction: None,
+        max_single_asset_bytes: 100 * 1024 * 1024,
+        max_group_bytes: 500 * 1024 * 1024,
+        default_user_quota_bytes: 2 * 1024 * 1024 * 1024,
+        admin_emails: vec![],
+        custom_domain: None,
+    });
+    assert!(r2_http_endpoint.is_err());
+
+    let r2_ok = FlyDeployPlan::from_request(FlyDeployRequest {
+        app_name: "difundi-r2".into(),
+        primary_region: FlyRegion::Lhr,
+        volume_size_gb: 5,
+        vm_memory_mb: 512,
+        auto_stop_machines: "off".into(),
+        blob_backend: DeployBlobBackend::S3,
+        s3_provider: Some(DeployS3Provider::CloudflareR2),
+        s3_bucket: Some("difundi-r2-blobs".into()),
+        s3_region: Some("auto".into()),
+        s3_endpoint_url: Some("https://acct123.r2.cloudflarestorage.com".into()),
+        s3_prefix: Some("prod/".into()),
+        s3_force_path_style: true,
+        email_provider: DeployEmailProvider::Mailgun,
+        compliance_jurisdiction: None,
+        max_single_asset_bytes: 100 * 1024 * 1024,
+        max_group_bytes: 500 * 1024 * 1024,
+        default_user_quota_bytes: 2 * 1024 * 1024 * 1024,
+        admin_emails: vec![],
+        custom_domain: None,
+    })
+    .unwrap();
+    assert!(r2_ok.required_secrets.iter().any(|s| s.name == "DIFUNDI_S3_BUCKET"));
+    assert!(r2_ok.required_secrets.iter().any(|s| s.name == "DIFUNDI_S3_ACCESS_KEY_ID"));
+    assert!(r2_ok.required_secrets.iter().any(|s| s.name == "DIFUNDI_S3_SECRET_ACCESS_KEY"));
+    assert!(r2_ok.required_secrets.iter().any(|s| s.name == "DIFUNDI_S3_SESSION_TOKEN" && !s.required));
+    assert!(r2_ok.required_secrets.iter().any(|s| s.name == "DIFUNDI_MAILGUN_DOMAIN"));
+    let r2_toml = r2_ok.render_fly_toml();
+    assert!(r2_toml.contains("DIFUNDI_S3_ENDPOINT_URL = \"https://acct123.r2.cloudflarestorage.com\""));
+    assert!(r2_toml.contains("DIFUNDI_S3_FORCE_PATH_STYLE = \"true\""));
+    assert!(r2_toml.contains("DIFUNDI_TRUSTED_PROXIES = \"172.16.0.0/12,10.0.0.0/8,fdaa::/16\""));
+    assert!(r2_ok.render_cli_commands().fly_storage_cmd.is_none());
+}
+
+#[test]
+fn fly_deploy_script_cli_commands_match_scripts_fly_deploy_sh_flags_exactly() {
+    use crate::{
+        DeployBlobBackend, DeployEmailProvider, DeployS3Provider, FlyDeployPlan, FlyDeployRequest,
+        FlyRegion,
+    };
+
+    // 1. local_fs
+    let local_plan = FlyDeployPlan::from_request(FlyDeployRequest {
+        app_name: "difundi-local".into(),
+        primary_region: FlyRegion::Ams,
+        volume_size_gb: 5,
+        vm_memory_mb: 512,
+        auto_stop_machines: "off".into(),
+        blob_backend: DeployBlobBackend::LocalFs,
+        s3_provider: None,
+        s3_bucket: None,
+        s3_region: None,
+        s3_endpoint_url: None,
+        s3_prefix: None,
+        s3_force_path_style: false,
+        email_provider: DeployEmailProvider::Noop,
+        compliance_jurisdiction: None,
+        max_single_asset_bytes: 100 * 1024 * 1024,
+        max_group_bytes: 500 * 1024 * 1024,
+        default_user_quota_bytes: 2 * 1024 * 1024 * 1024,
+        admin_emails: vec![],
+        custom_domain: None,
+    })
+    .unwrap();
+    let local_cmd = local_plan.render_cli_commands().deploy_script_cmd;
+    assert_eq!(
+        local_cmd,
+        "./scripts/fly-deploy.sh --app difundi-local --region ams --volume-gb 5 --blob-backend local_fs --email-provider noop --compliance-jurisdiction eu_eea --config fly.toml"
+    );
+    assert!(!local_cmd.contains("--memory"));
+    assert!(!local_cmd.contains("--jurisdiction "));
+
+    // 2. tigris with custom domain
+    let tigris_plan = FlyDeployPlan::from_request(FlyDeployRequest {
+        app_name: "difundi-tigris".into(),
+        primary_region: FlyRegion::Fra,
+        volume_size_gb: 10,
+        vm_memory_mb: 1024,
+        auto_stop_machines: "off".into(),
+        blob_backend: DeployBlobBackend::S3,
+        s3_provider: Some(DeployS3Provider::Tigris),
+        s3_bucket: None,
+        s3_region: None,
+        s3_endpoint_url: None,
+        s3_prefix: Some("vault/".into()),
+        s3_force_path_style: false,
+        email_provider: DeployEmailProvider::Resend,
+        compliance_jurisdiction: None,
+        max_single_asset_bytes: 100 * 1024 * 1024,
+        max_group_bytes: 500 * 1024 * 1024,
+        default_user_quota_bytes: 2 * 1024 * 1024 * 1024,
+        admin_emails: vec![],
+        custom_domain: Some("share.example.com".into()),
+    })
+    .unwrap();
+    assert_eq!(
+        tigris_plan.render_cli_commands().deploy_script_cmd,
+        "./scripts/fly-deploy.sh --app difundi-tigris --region fra --volume-gb 10 --blob-backend s3 --email-provider resend --compliance-jurisdiction eu_eea --s3-provider tigris --s3-region auto --s3-prefix 'vault/' --public-base-url https://share.example.com --config fly.toml"
+    );
+
+    // 3. aws_s3
+    let aws_plan = FlyDeployPlan::from_request(FlyDeployRequest {
+        app_name: "difundi-aws".into(),
+        primary_region: FlyRegion::Iad,
+        volume_size_gb: 2,
+        vm_memory_mb: 512,
+        auto_stop_machines: "off".into(),
+        blob_backend: DeployBlobBackend::S3,
+        s3_provider: Some(DeployS3Provider::AwsS3),
+        s3_bucket: Some("my-difundi-blobs".into()),
+        s3_region: Some("us-east-1".into()),
+        s3_endpoint_url: None,
+        s3_prefix: Some("difundi/".into()),
+        s3_force_path_style: false,
+        email_provider: DeployEmailProvider::Smtp,
+        compliance_jurisdiction: None,
+        max_single_asset_bytes: 100 * 1024 * 1024,
+        max_group_bytes: 500 * 1024 * 1024,
+        default_user_quota_bytes: 2 * 1024 * 1024 * 1024,
+        admin_emails: vec![],
+        custom_domain: None,
+    })
+    .unwrap();
+    assert_eq!(
+        aws_plan.render_cli_commands().deploy_script_cmd,
+        "./scripts/fly-deploy.sh --app difundi-aws --region iad --volume-gb 2 --blob-backend s3 --email-provider smtp --compliance-jurisdiction global_strict --s3-provider aws_s3 --s3-bucket my-difundi-blobs --s3-region us-east-1 --s3-prefix 'difundi/' --config fly.toml"
+    );
+
+    // 4. cloudflare_r2 -> maps to `--s3-provider r2_custom`, `--s3-endpoint-url`, `--s3-force-path-style true`
+    let r2_plan = FlyDeployPlan::from_request(FlyDeployRequest {
+        app_name: "difundi-r2".into(),
+        primary_region: FlyRegion::Lhr,
+        volume_size_gb: 5,
+        vm_memory_mb: 512,
+        auto_stop_machines: "off".into(),
+        blob_backend: DeployBlobBackend::S3,
+        s3_provider: Some(DeployS3Provider::CloudflareR2),
+        s3_bucket: Some("difundi-r2-blobs".into()),
+        s3_region: Some("auto".into()),
+        s3_endpoint_url: Some("https://acct123.r2.cloudflarestorage.com".into()),
+        s3_prefix: Some("prod/".into()),
+        s3_force_path_style: true,
+        email_provider: DeployEmailProvider::Mailgun,
+        compliance_jurisdiction: None,
+        max_single_asset_bytes: 100 * 1024 * 1024,
+        max_group_bytes: 500 * 1024 * 1024,
+        default_user_quota_bytes: 2 * 1024 * 1024 * 1024,
+        admin_emails: vec![],
+        custom_domain: None,
+    })
+    .unwrap();
+    assert_eq!(
+        r2_plan.render_cli_commands().deploy_script_cmd,
+        "./scripts/fly-deploy.sh --app difundi-r2 --region lhr --volume-gb 5 --blob-backend s3 --email-provider mailgun --compliance-jurisdiction uk --s3-provider r2_custom --s3-bucket difundi-r2-blobs --s3-region auto --s3-endpoint-url 'https://acct123.r2.cloudflarestorage.com' --s3-prefix 'prod/' --s3-force-path-style true --config fly.toml"
+    );
+}

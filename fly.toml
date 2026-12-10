@@ -1,0 +1,79 @@
+# Fly.io v2 Apps configuration for Difundi
+# Override app name via `--app <your-app-name>` or update `app` below.
+# Validate locally anytime with: `fly config validate --config fly.toml`
+# Full deployment guide: docs/DEPLOY_FLY.md
+
+app = "difundi"
+primary_region = "ams"
+
+[build]
+  dockerfile = "Dockerfile"
+
+[env]
+  DIFUNDI_BIND_ADDR = "0.0.0.0:8080"
+  DIFUNDI_DATA_DIR = "/data"
+  DIFUNDI_FRONTEND_DIR = "/app/frontend"
+  DIFUNDI_SECURE_COOKIES = "true"
+  DIFUNDI_BLOB_BACKEND = "local_fs"
+  DIFUNDI_EMAIL_PROVIDER = "noop"
+  # Trust Fly Proxy private IPv4/IPv6 ranges so X-Forwarded-For rate-limiting
+  # and audit IP logging resolve the real client IP without allowing spoofing.
+  DIFUNDI_TRUSTED_PROXIES = "172.16.0.0/12,10.0.0.0/8,fdaa::/16"
+  DIFUNDI_COMPLIANCE_DEFAULT_JURISDICTION = "global_strict"
+  DIFUNDI_COMPLIANCE_MAX_RETENTION_DAYS = "365"
+
+  # ----------------------------------------------------------------------------
+  # Optional S3 Blob Storage (client-side PQ-encrypted DFND blobs)
+  # ----------------------------------------------------------------------------
+  # Option A — Fly.io Tigris (native S3-compatible global object storage):
+  #   1. Run `fly storage create --app <your-app>` (injects BUCKET_NAME,
+  #      AWS_ENDPOINT_URL_S3, AWS_REGION, AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY
+  #      into Fly secrets automatically; difundi-server auto-detects them).
+  #   2. Set `DIFUNDI_BLOB_BACKEND = "s3"` (via [env] or `fly deploy -e`).
+  #
+  # Option B — External AWS S3 / Cloudflare R2 / MinIO / S3-compatible:
+  #   1. Set `DIFUNDI_BLOB_BACKEND = "s3"` and uncomment the non-secret options:
+  #      DIFUNDI_S3_REGION = "eu-central-1"          # or "auto" for Cloudflare R2
+  #      DIFUNDI_S3_ENDPOINT_URL = ""                # e.g. "https://<account-id>.r2.cloudflarestorage.com"
+  #      DIFUNDI_S3_PREFIX = "difundi/"
+  #      DIFUNDI_S3_FORCE_PATH_STYLE = "false"       # "true" for MinIO/self-hosted S3
+  #   2. Set credentials via Fly secrets (NEVER put secrets in fly.toml!):
+  #      fly secrets set DIFUNDI_S3_BUCKET=... DIFUNDI_S3_ACCESS_KEY_ID=... DIFUNDI_S3_SECRET_ACCESS_KEY=...
+  #
+  # Note: Even with S3 blobs, /data holds PQ-encrypted metadata, master keys,
+  # and the ML-DSA-65 signed audit log — keep `--ha=false` (1 Machine).
+
+# Persistent encrypted Fly Volume for zero-DB PQ-encrypted files + fs2 locks.
+# IMPORTANT: Always deploy with `--ha=false` (1 Machine) to prevent split-brain.
+[mounts]
+  source = "difundi_data"
+  destination = "/data"
+  initial_size = "1gb"
+
+[http_service]
+  internal_port = 8080
+  force_https = true
+  # Keep 1 Machine running continuously so the background expiry reaper runs
+  # on schedule. To scale to zero on idle instead, set `auto_stop_machines = "stop"`
+  # and `min_machines_running = 0`.
+  auto_stop_machines = "off"
+  auto_start_machines = true
+  min_machines_running = 1
+
+  [http_service.concurrency]
+    type = "requests"
+    hard_limit = 250
+    soft_limit = 200
+
+  [[http_service.checks]]
+    interval = "15s"
+    timeout = "5s"
+    grace_period = "15s"
+    method = "GET"
+    path = "/api/health"
+    protocol = "http"
+
+[[vm]]
+  memory = "512mb"
+  cpu_kind = "shared"
+  cpus = 1

@@ -9,8 +9,10 @@ use difundi_auth::{
 };
 use difundi_domain::{
     ComplianceJurisdiction, DEFAULT_MAX_GROUP_BYTES, DEFAULT_MAX_SINGLE_ASSET_BYTES,
-    DEFAULT_USER_QUOTA_BYTES, DataControllerInfo, Locale, QuotaConfig,
+    DEFAULT_USER_QUOTA_BYTES, DataControllerInfo, FlyAppName, Locale, QuotaConfig,
 };
+
+const DEFAULT_PUBLIC_BASE_URL: &str = "http://localhost:8080";
 use difundi_web::RateLimitConfig;
 use serde::Deserialize;
 
@@ -37,18 +39,20 @@ pub struct ServerConfig {
     pub reaper_interval_secs: u64,
     pub trusted_proxies: Vec<String>,
     pub enable_dev_email_api: bool,
+    pub fly_region: Option<String>,
 }
 
 impl Default for ServerConfig {
     fn default() -> Self {
         Self {
             bind_addr: "127.0.0.1:8080".into(),
-            public_base_url: "http://localhost:8080".into(),
+            public_base_url: DEFAULT_PUBLIC_BASE_URL.into(),
             frontend_dir: PathBuf::from("frontend"),
             secure_cookies: None,
             reaper_interval_secs: 60,
             trusted_proxies: Vec::new(),
             enable_dev_email_api: false,
+            fly_region: None,
         }
     }
 }
@@ -503,179 +507,340 @@ impl DifundiConfig {
     }
 
     pub fn apply_env_overrides(&mut self) -> Result<(), String> {
+        self.apply_env_overrides_with(|key| env::var(key).ok())
+    }
+
+    /// Applies environment variable overrides using an injected lookup function so unit tests
+    /// can verify env precedence cleanly without mutating global process state.
+    pub fn apply_env_overrides_with<F>(&mut self, lookup: F) -> Result<(), String>
+    where
+        F: Fn(&str) -> Option<String>,
+    {
         // [server]
-        env_string("DIFUNDI_BIND_ADDR", &mut self.server.bind_addr);
-        env_string("DIFUNDI_PUBLIC_BASE_URL", &mut self.server.public_base_url);
-        if let Some(v) = env_non_empty("DIFUNDI_FRONTEND_DIR") {
+        if let Some(bind) = lookup_non_empty(&lookup, "DIFUNDI_BIND_ADDR") {
+            self.server.bind_addr = bind;
+        } else if let Some(raw_port) = lookup_non_empty(&lookup, "PORT") {
+            let port = raw_port
+                .trim()
+                .parse::<u16>()
+                .map_err(|e| format!("invalid u16 for PORT: {e}"))?;
+            self.server.bind_addr = format!("0.0.0.0:{port}");
+        }
+
+        let explicit_public_url = lookup_non_empty(&lookup, "DIFUNDI_PUBLIC_BASE_URL");
+        if let Some(url) = explicit_public_url {
+            self.server.public_base_url = url;
+        } else if self.server.public_base_url == DEFAULT_PUBLIC_BASE_URL
+            && let Some(raw_app) = lookup_non_empty(&lookup, "FLY_APP_NAME")
+        {
+            let app_name = FlyAppName::parse(raw_app.trim())
+                .map_err(|e| format!("invalid FLY_APP_NAME '{raw_app}': {e}"))?;
+            self.server.public_base_url = format!("https://{}.fly.dev", app_name.as_str());
+            if self.server.secure_cookies.is_none() {
+                self.server.secure_cookies = Some(true);
+            }
+        }
+
+        if let Some(raw_region) = lookup_non_empty(&lookup, "FLY_REGION") {
+            let trimmed = raw_region.trim();
+            if trimmed.len() <= 32
+                && trimmed
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+            {
+                self.server.fly_region = Some(trimmed.to_ascii_lowercase());
+            }
+        }
+
+        if let Some(v) = lookup_non_empty(&lookup, "DIFUNDI_FRONTEND_DIR") {
             self.server.frontend_dir = PathBuf::from(v);
         }
-        if let Some(b) = env_bool("DIFUNDI_SECURE_COOKIES")? {
+        if let Some(b) = lookup_bool(&lookup, "DIFUNDI_SECURE_COOKIES")? {
             self.server.secure_cookies = Some(b);
         }
-        env_u64("DIFUNDI_REAPER_INTERVAL_SECS", &mut self.server.reaper_interval_secs)?;
-        if let Some(raw) = env_non_empty("DIFUNDI_TRUSTED_PROXIES") {
+        lookup_u64(
+            &lookup,
+            "DIFUNDI_REAPER_INTERVAL_SECS",
+            &mut self.server.reaper_interval_secs,
+        )?;
+        if let Some(raw) = lookup_non_empty(&lookup, "DIFUNDI_TRUSTED_PROXIES") {
             self.server.trusted_proxies = raw
                 .split(',')
                 .map(|s| s.trim().to_owned())
                 .filter(|s| !s.is_empty())
                 .collect();
         }
-        if let Some(b) = env_bool("DIFUNDI_ENABLE_DEV_EMAIL_API")? {
+        if let Some(b) = lookup_bool(&lookup, "DIFUNDI_ENABLE_DEV_EMAIL_API")? {
             self.server.enable_dev_email_api = b;
         }
 
         // [storage]
-        if let Some(v) = env_non_empty("DIFUNDI_DATA_DIR") {
+        if let Some(v) = lookup_non_empty(&lookup, "DIFUNDI_DATA_DIR") {
             self.storage.data_dir = PathBuf::from(v);
         }
-        env_string("DIFUNDI_BLOB_BACKEND", &mut self.storage.blob_backend);
+        lookup_string(&lookup, "DIFUNDI_BLOB_BACKEND", &mut self.storage.blob_backend);
 
-        // [storage.s3]
-        env_string("DIFUNDI_S3_BUCKET", &mut self.storage.s3.bucket);
-        env_string("DIFUNDI_S3_REGION", &mut self.storage.s3.region);
-        env_string("DIFUNDI_S3_ENDPOINT_URL", &mut self.storage.s3.endpoint_url);
-        env_string("DIFUNDI_S3_PREFIX", &mut self.storage.s3.prefix);
-        if let Some(b) = env_bool("DIFUNDI_S3_FORCE_PATH_STYLE")? {
+        // [storage.s3] — DIFUNDI_S3_* always takes precedence over Fly.io Tigris / standard AWS fallbacks.
+        lookup_string_with_fallback(
+            &lookup,
+            "DIFUNDI_S3_BUCKET",
+            "BUCKET_NAME",
+            &mut self.storage.s3.bucket,
+        );
+        lookup_string_with_fallback(
+            &lookup,
+            "DIFUNDI_S3_REGION",
+            "AWS_REGION",
+            &mut self.storage.s3.region,
+        );
+        lookup_string_with_fallback(
+            &lookup,
+            "DIFUNDI_S3_ENDPOINT_URL",
+            "AWS_ENDPOINT_URL_S3",
+            &mut self.storage.s3.endpoint_url,
+        );
+        lookup_string(&lookup, "DIFUNDI_S3_PREFIX", &mut self.storage.s3.prefix);
+        if let Some(b) = lookup_bool(&lookup, "DIFUNDI_S3_FORCE_PATH_STYLE")? {
             self.storage.s3.force_path_style = b;
         }
-        env_string("DIFUNDI_S3_ACCESS_KEY_ID", &mut self.storage.s3.access_key_id);
-        env_string(
+        lookup_string_with_fallback(
+            &lookup,
+            "DIFUNDI_S3_ACCESS_KEY_ID",
+            "AWS_ACCESS_KEY_ID",
+            &mut self.storage.s3.access_key_id,
+        );
+        lookup_string_with_fallback(
+            &lookup,
             "DIFUNDI_S3_SECRET_ACCESS_KEY",
+            "AWS_SECRET_ACCESS_KEY",
             &mut self.storage.s3.secret_access_key,
         );
-        env_string("DIFUNDI_S3_SESSION_TOKEN", &mut self.storage.s3.session_token);
+        lookup_string_with_fallback(
+            &lookup,
+            "DIFUNDI_S3_SESSION_TOKEN",
+            "AWS_SESSION_TOKEN",
+            &mut self.storage.s3.session_token,
+        );
 
         // [auth]
-        env_u64("DIFUNDI_SESSION_TTL_SECS", &mut self.auth.session_ttl_secs)?;
-        if let Some(raw) = env_non_empty("DIFUNDI_ADMIN_EMAILS") {
+        lookup_u64(
+            &lookup,
+            "DIFUNDI_SESSION_TTL_SECS",
+            &mut self.auth.session_ttl_secs,
+        )?;
+        if let Some(raw) = lookup_non_empty(&lookup, "DIFUNDI_ADMIN_EMAILS") {
             self.auth.admin_emails = raw
                 .split(',')
                 .map(|s| s.trim().to_owned())
                 .filter(|s| !s.is_empty())
                 .collect();
         }
-        env_string("DIFUNDI_GOOGLE_CLIENT_ID", &mut self.auth.google.client_id);
-        env_string(
+        lookup_string(
+            &lookup,
+            "DIFUNDI_GOOGLE_CLIENT_ID",
+            &mut self.auth.google.client_id,
+        );
+        lookup_string(
+            &lookup,
             "DIFUNDI_GOOGLE_CLIENT_SECRET",
             &mut self.auth.google.client_secret,
         );
-        env_string("DIFUNDI_OAUTH_AUTH_URL", &mut self.auth.google.auth_url);
-        env_string("DIFUNDI_OAUTH_TOKEN_URL", &mut self.auth.google.token_url);
-        env_string(
+        lookup_string(
+            &lookup,
+            "DIFUNDI_OAUTH_AUTH_URL",
+            &mut self.auth.google.auth_url,
+        );
+        lookup_string(
+            &lookup,
+            "DIFUNDI_OAUTH_TOKEN_URL",
+            &mut self.auth.google.token_url,
+        );
+        lookup_string(
+            &lookup,
             "DIFUNDI_OAUTH_USERINFO_URL",
             &mut self.auth.google.userinfo_url,
         );
 
         // [quotas]
-        env_u64(
+        lookup_u64(
+            &lookup,
             "DIFUNDI_MAX_SINGLE_ASSET_BYTES",
             &mut self.quotas.max_single_asset_bytes,
         )?;
-        env_u64("DIFUNDI_MAX_GROUP_BYTES", &mut self.quotas.max_group_bytes)?;
-        env_u64(
+        lookup_u64(
+            &lookup,
+            "DIFUNDI_MAX_GROUP_BYTES",
+            &mut self.quotas.max_group_bytes,
+        )?;
+        lookup_u64(
+            &lookup,
             "DIFUNDI_DEFAULT_USER_QUOTA_BYTES",
             &mut self.quotas.default_user_quota_bytes,
         )?;
 
         // [email]
-        env_string("DIFUNDI_EMAIL_PROVIDER", &mut self.email.provider);
-        env_string("DIFUNDI_EMAIL_FROM", &mut self.email.from_address);
-        env_string("DIFUNDI_SMTP_HOST", &mut self.email.smtp.host);
-        env_u16("DIFUNDI_SMTP_PORT", &mut self.email.smtp.port)?;
-        env_string("DIFUNDI_SMTP_USERNAME", &mut self.email.smtp.username);
-        env_string("DIFUNDI_SMTP_PASSWORD", &mut self.email.smtp.password);
-        env_string("DIFUNDI_SMTP_TLS_MODE", &mut self.email.smtp.tls_mode);
-        env_string("DIFUNDI_RESEND_API_KEY", &mut self.email.resend.api_key);
-        env_string("DIFUNDI_RESEND_API_BASE", &mut self.email.resend.api_base);
-        env_string("DIFUNDI_SENDGRID_API_KEY", &mut self.email.sendgrid.api_key);
-        env_string(
+        lookup_string(&lookup, "DIFUNDI_EMAIL_PROVIDER", &mut self.email.provider);
+        lookup_string(
+            &lookup,
+            "DIFUNDI_EMAIL_FROM",
+            &mut self.email.from_address,
+        );
+        lookup_string(&lookup, "DIFUNDI_SMTP_HOST", &mut self.email.smtp.host);
+        lookup_u16(&lookup, "DIFUNDI_SMTP_PORT", &mut self.email.smtp.port)?;
+        lookup_string(
+            &lookup,
+            "DIFUNDI_SMTP_USERNAME",
+            &mut self.email.smtp.username,
+        );
+        lookup_string(
+            &lookup,
+            "DIFUNDI_SMTP_PASSWORD",
+            &mut self.email.smtp.password,
+        );
+        lookup_string(
+            &lookup,
+            "DIFUNDI_SMTP_TLS_MODE",
+            &mut self.email.smtp.tls_mode,
+        );
+        lookup_string(
+            &lookup,
+            "DIFUNDI_RESEND_API_KEY",
+            &mut self.email.resend.api_key,
+        );
+        lookup_string(
+            &lookup,
+            "DIFUNDI_RESEND_API_BASE",
+            &mut self.email.resend.api_base,
+        );
+        lookup_string(
+            &lookup,
+            "DIFUNDI_SENDGRID_API_KEY",
+            &mut self.email.sendgrid.api_key,
+        );
+        lookup_string(
+            &lookup,
             "DIFUNDI_SENDGRID_API_BASE",
             &mut self.email.sendgrid.api_base,
         );
-        env_string("DIFUNDI_MAILGUN_API_KEY", &mut self.email.mailgun.api_key);
-        env_string("DIFUNDI_MAILGUN_DOMAIN", &mut self.email.mailgun.domain);
-        env_string(
+        lookup_string(
+            &lookup,
+            "DIFUNDI_MAILGUN_API_KEY",
+            &mut self.email.mailgun.api_key,
+        );
+        lookup_string(
+            &lookup,
+            "DIFUNDI_MAILGUN_DOMAIN",
+            &mut self.email.mailgun.domain,
+        );
+        lookup_string(
+            &lookup,
             "DIFUNDI_MAILGUN_API_BASE",
             &mut self.email.mailgun.api_base,
         );
 
         // [rate_limits]
-        env_u32(
+        lookup_u32(
+            &lookup,
             "DIFUNDI_RATE_LIMIT_API_PER_MIN",
             &mut self.rate_limits.api_per_minute,
         )?;
-        env_u32(
+        lookup_u32(
+            &lookup,
             "DIFUNDI_RATE_LIMIT_AUTH_PER_MIN",
             &mut self.rate_limits.auth_per_minute,
         )?;
-        env_u32(
+        lookup_u32(
+            &lookup,
             "DIFUNDI_RATE_LIMIT_DOWNLOAD_PER_MIN",
             &mut self.rate_limits.download_per_minute,
         )?;
-        env_u32(
+        lookup_u32(
+            &lookup,
             "DIFUNDI_RATE_LIMIT_PASSPHRASE_FAIL_15M",
             &mut self.rate_limits.passphrase_failures_per_15m,
         )?;
-        env_u32(
+        lookup_u32(
+            &lookup,
             "DIFUNDI_RATE_LIMIT_ABUSE_PER_15M",
             &mut self.rate_limits.abuse_reports_per_15m,
         )?;
 
         // [compliance]
-        env_string(
+        lookup_string(
+            &lookup,
             "DIFUNDI_COMPLIANCE_DEFAULT_JURISDICTION",
             &mut self.compliance.default_jurisdiction,
         );
-        env_string(
+        lookup_string(
+            &lookup,
             "DIFUNDI_COMPLIANCE_DEFAULT_LOCALE",
             &mut self.compliance.default_locale,
         );
-        env_u32(
+        lookup_u32(
+            &lookup,
             "DIFUNDI_COMPLIANCE_POLICY_VERSION",
             &mut self.compliance.policy_version,
         )?;
-        env_u32(
+        lookup_u32(
+            &lookup,
             "DIFUNDI_COMPLIANCE_TERMS_VERSION",
             &mut self.compliance.terms_version,
         )?;
-        env_u32(
+        lookup_u32(
+            &lookup,
             "DIFUNDI_COMPLIANCE_COOKIE_POLICY_VERSION",
             &mut self.compliance.cookie_policy_version,
         )?;
-        env_string(
+        lookup_string(
+            &lookup,
             "DIFUNDI_COMPLIANCE_EFFECTIVE_DATE",
             &mut self.compliance.effective_date,
         );
-        env_u64(
+        lookup_u64(
+            &lookup,
             "DIFUNDI_COMPLIANCE_MAX_RETENTION_DAYS",
             &mut self.compliance.max_retention_days,
         )?;
-        if let Some(b) = env_bool("DIFUNDI_COMPLIANCE_AUTO_CLAMP_RETENTION")? {
+        if let Some(b) = lookup_bool(&lookup, "DIFUNDI_COMPLIANCE_AUTO_CLAMP_RETENTION")? {
             self.compliance.auto_clamp_retention = b;
         }
-        env_string(
+        lookup_string(
+            &lookup,
             "DIFUNDI_COMPLIANCE_CONTROLLER_NAME",
             &mut self.compliance.controller_name,
         );
-        env_string(
+        lookup_string(
+            &lookup,
             "DIFUNDI_COMPLIANCE_CONTROLLER_ADDRESS",
             &mut self.compliance.controller_address,
         );
-        env_string(
+        lookup_string(
+            &lookup,
             "DIFUNDI_COMPLIANCE_CONTROLLER_REG_ID",
             &mut self.compliance.imprint_registration_id,
         );
-        env_string(
+        lookup_string(
+            &lookup,
             "DIFUNDI_COMPLIANCE_IMPRINT_REGISTRATION_ID",
             &mut self.compliance.imprint_registration_id,
         );
-        env_string("DIFUNDI_COMPLIANCE_DPO_NAME", &mut self.compliance.dpo_name);
-        env_string("DIFUNDI_COMPLIANCE_DPO_EMAIL", &mut self.compliance.dpo_email);
-        env_string(
+        lookup_string(
+            &lookup,
+            "DIFUNDI_COMPLIANCE_DPO_NAME",
+            &mut self.compliance.dpo_name,
+        );
+        lookup_string(
+            &lookup,
+            "DIFUNDI_COMPLIANCE_DPO_EMAIL",
+            &mut self.compliance.dpo_email,
+        );
+        lookup_string(
+            &lookup,
             "DIFUNDI_COMPLIANCE_SUPERVISORY_AUTHORITY",
             &mut self.compliance.supervisory_authority,
         );
-        env_string(
+        lookup_string(
+            &lookup,
             "DIFUNDI_COMPLIANCE_DATA_RESIDENCY_REGION",
             &mut self.compliance.data_residency_region,
         );
@@ -684,18 +849,31 @@ impl DifundiConfig {
     }
 }
 
-fn env_non_empty(key: &str) -> Option<String> {
-    env::var(key).ok().filter(|v| !v.trim().is_empty())
+fn lookup_non_empty<F: Fn(&str) -> Option<String>>(lookup: &F, key: &str) -> Option<String> {
+    lookup(key).filter(|v| !v.trim().is_empty())
 }
 
-fn env_string(key: &str, target: &mut String) {
-    if let Some(v) = env_non_empty(key) {
+fn lookup_string<F: Fn(&str) -> Option<String>>(lookup: &F, key: &str, target: &mut String) {
+    if let Some(v) = lookup_non_empty(lookup, key) {
         *target = v;
     }
 }
 
-fn env_bool(key: &str) -> Result<Option<bool>, String> {
-    let Some(v) = env_non_empty(key) else {
+fn lookup_string_with_fallback<F: Fn(&str) -> Option<String>>(
+    lookup: &F,
+    primary: &str,
+    fallback: &str,
+    target: &mut String,
+) {
+    if let Some(v) = lookup_non_empty(lookup, primary) {
+        *target = v;
+    } else if let Some(v) = lookup_non_empty(lookup, fallback) {
+        *target = v;
+    }
+}
+
+fn lookup_bool<F: Fn(&str) -> Option<String>>(lookup: &F, key: &str) -> Result<Option<bool>, String> {
+    let Some(v) = lookup_non_empty(lookup, key) else {
         return Ok(None);
     };
     match v.trim().to_ascii_lowercase().as_str() {
@@ -705,8 +883,12 @@ fn env_bool(key: &str) -> Result<Option<bool>, String> {
     }
 }
 
-fn env_u64(key: &str, target: &mut u64) -> Result<(), String> {
-    if let Some(v) = env_non_empty(key) {
+fn lookup_u64<F: Fn(&str) -> Option<String>>(
+    lookup: &F,
+    key: &str,
+    target: &mut u64,
+) -> Result<(), String> {
+    if let Some(v) = lookup_non_empty(lookup, key) {
         *target = v
             .trim()
             .parse::<u64>()
@@ -715,8 +897,12 @@ fn env_u64(key: &str, target: &mut u64) -> Result<(), String> {
     Ok(())
 }
 
-fn env_u32(key: &str, target: &mut u32) -> Result<(), String> {
-    if let Some(v) = env_non_empty(key) {
+fn lookup_u32<F: Fn(&str) -> Option<String>>(
+    lookup: &F,
+    key: &str,
+    target: &mut u32,
+) -> Result<(), String> {
+    if let Some(v) = lookup_non_empty(lookup, key) {
         *target = v
             .trim()
             .parse::<u32>()
@@ -725,12 +911,160 @@ fn env_u32(key: &str, target: &mut u32) -> Result<(), String> {
     Ok(())
 }
 
-fn env_u16(key: &str, target: &mut u16) -> Result<(), String> {
-    if let Some(v) = env_non_empty(key) {
+fn lookup_u16<F: Fn(&str) -> Option<String>>(
+    lookup: &F,
+    key: &str,
+    target: &mut u16,
+) -> Result<(), String> {
+    if let Some(v) = lookup_non_empty(lookup, key) {
         *target = v
             .trim()
             .parse::<u16>()
             .map_err(|e| format!("invalid u16 for {key}: {e}"))?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashMap;
+    use std::sync::Arc;
+
+    use difundi_auth::SystemClock;
+    use difundi_storage::{S3BlobStorage, S3Config};
+
+    use super::*;
+
+    fn apply_map(cfg: &mut DifundiConfig, entries: &[(&str, &str)]) -> Result<(), String> {
+        let map: HashMap<String, String> = entries
+            .iter()
+            .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+            .collect();
+        cfg.apply_env_overrides_with(|k| map.get(k).cloned())
+    }
+
+    #[test]
+    fn port_and_fly_app_name_and_fly_region_auto_configure_server() {
+        let mut cfg = DifundiConfig::default();
+        apply_map(
+            &mut cfg,
+            &[
+                ("PORT", "9090"),
+                ("FLY_APP_NAME", "difundi-eu-vault"),
+                ("FLY_REGION", "FRA"),
+            ],
+        )
+        .unwrap();
+
+        assert_eq!(cfg.server.bind_addr, "0.0.0.0:9090");
+        assert_eq!(cfg.server.public_base_url, "https://difundi-eu-vault.fly.dev");
+        assert_eq!(cfg.server.secure_cookies, Some(true));
+        assert!(cfg.server.effective_secure_cookies());
+        assert_eq!(cfg.server.fly_region.as_deref(), Some("fra"));
+
+        // Explicit DIFUNDI_BIND_ADDR and DIFUNDI_PUBLIC_BASE_URL take precedence
+        let mut explicit = DifundiConfig::default();
+        apply_map(
+            &mut explicit,
+            &[
+                ("PORT", "9090"),
+                ("DIFUNDI_BIND_ADDR", "127.0.0.1:4444"),
+                ("FLY_APP_NAME", "difundi-eu-vault"),
+                ("DIFUNDI_PUBLIC_BASE_URL", "https://share.custom.example"),
+            ],
+        )
+        .unwrap();
+        assert_eq!(explicit.server.bind_addr, "127.0.0.1:4444");
+        assert_eq!(explicit.server.public_base_url, "https://share.custom.example");
+
+        // Invalid FLY_APP_NAME is rejected cleanly
+        let mut bad = DifundiConfig::default();
+        assert!(apply_map(&mut bad, &[("FLY_APP_NAME", "bad--app")]).is_err());
+    }
+
+    #[test]
+    fn tigris_and_aws_env_fallbacks_configure_s3_and_difundi_s3_takes_precedence() {
+        // 1. Fly.io Tigris env vars configure S3BlobStorage cleanly out of the box
+        let mut tigris_cfg = DifundiConfig::default();
+        apply_map(
+            &mut tigris_cfg,
+            &[
+                ("DIFUNDI_BLOB_BACKEND", "s3"),
+                ("BUCKET_NAME", "difundi-tigris-bucket"),
+                ("AWS_REGION", "auto"),
+                ("AWS_ENDPOINT_URL_S3", "https://fly.storage.tigris.dev"),
+                ("AWS_ACCESS_KEY_ID", "tid_example_key"),
+                ("AWS_SECRET_ACCESS_KEY", "tsec_example_secret"),
+                ("AWS_SESSION_TOKEN", "tsess_optional"),
+            ],
+        )
+        .unwrap();
+
+        assert_eq!(tigris_cfg.storage.blob_backend, "s3");
+        assert_eq!(tigris_cfg.storage.s3.bucket, "difundi-tigris-bucket");
+        assert_eq!(tigris_cfg.storage.s3.region, "auto");
+        assert_eq!(
+            tigris_cfg.storage.s3.endpoint_url,
+            "https://fly.storage.tigris.dev"
+        );
+        assert_eq!(tigris_cfg.storage.s3.access_key_id, "tid_example_key");
+        assert_eq!(
+            tigris_cfg.storage.s3.secret_access_key,
+            "tsec_example_secret"
+        );
+        assert_eq!(tigris_cfg.storage.s3.session_token, "tsess_optional");
+
+        // Verify S3BlobStorage constructs cleanly from the Tigris fallback config
+        let s3 = S3BlobStorage::new(
+            S3Config {
+                bucket: tigris_cfg.storage.s3.bucket.clone(),
+                region: tigris_cfg.storage.s3.region.clone(),
+                endpoint_url: Some(tigris_cfg.storage.s3.endpoint_url.clone()),
+                prefix: Some(tigris_cfg.storage.s3.prefix.clone()),
+                force_path_style: tigris_cfg.storage.s3.force_path_style,
+                access_key_id: tigris_cfg.storage.s3.access_key_id.clone(),
+                secret_access_key: tigris_cfg.storage.s3.secret_access_key.clone(),
+                session_token: Some(tigris_cfg.storage.s3.session_token.clone()),
+            },
+            Arc::new(SystemClock),
+        );
+        assert!(s3.is_ok(), "Tigris fallback config must initialize S3BlobStorage");
+
+        // 2. Explicit DIFUNDI_S3_* ALWAYS takes precedence over Tigris / AWS fallbacks
+        let mut override_cfg = DifundiConfig::default();
+        apply_map(
+            &mut override_cfg,
+            &[
+                ("BUCKET_NAME", "tigris-bucket"),
+                ("DIFUNDI_S3_BUCKET", "explicit-difundi-bucket"),
+                ("AWS_REGION", "auto"),
+                ("DIFUNDI_S3_REGION", "eu-central-1"),
+                ("AWS_ENDPOINT_URL_S3", "https://fly.storage.tigris.dev"),
+                ("DIFUNDI_S3_ENDPOINT_URL", "https://s3.eu-central-1.amazonaws.com"),
+                ("AWS_ACCESS_KEY_ID", "aws-fallback-key"),
+                ("DIFUNDI_S3_ACCESS_KEY_ID", "difundi-explicit-key"),
+                ("AWS_SECRET_ACCESS_KEY", "aws-fallback-secret"),
+                ("DIFUNDI_S3_SECRET_ACCESS_KEY", "difundi-explicit-secret"),
+                ("AWS_SESSION_TOKEN", "aws-fallback-token"),
+                ("DIFUNDI_S3_SESSION_TOKEN", "difundi-explicit-token"),
+            ],
+        )
+        .unwrap();
+
+        assert_eq!(override_cfg.storage.s3.bucket, "explicit-difundi-bucket");
+        assert_eq!(override_cfg.storage.s3.region, "eu-central-1");
+        assert_eq!(
+            override_cfg.storage.s3.endpoint_url,
+            "https://s3.eu-central-1.amazonaws.com"
+        );
+        assert_eq!(override_cfg.storage.s3.access_key_id, "difundi-explicit-key");
+        assert_eq!(
+            override_cfg.storage.s3.secret_access_key,
+            "difundi-explicit-secret"
+        );
+        assert_eq!(
+            override_cfg.storage.s3.session_token,
+            "difundi-explicit-token"
+        );
+    }
 }

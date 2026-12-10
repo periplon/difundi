@@ -24,6 +24,7 @@ import {
 } from './compliance.js';
 import { renderDashboard } from './dashboard.js';
 import { renderSharePortal } from './portal.js';
+import { createDeployFlyButton } from './deploy.js';
 import {
   el,
   clear,
@@ -157,10 +158,20 @@ function renderLanding(root, { publicConfig, health, authError = null, erasedNot
             )
           : null,
         el(
-          'a',
-          { href: '/auth/google?return_to=/', className: 'btn btn-google btn-lg btn-block' },
-          googleMarkIcon(20),
-          el('span', null, t('landing.continueGoogle')),
+          'div',
+          { className: 'landing-cta-group' },
+          el(
+            'a',
+            { href: '/auth/google?return_to=/', className: 'btn btn-google btn-lg btn-block' },
+            googleMarkIcon(20),
+            el('span', null, t('landing.continueGoogle')),
+          ),
+          createDeployFlyButton({
+            id: 'btn-deploy-fly-landing',
+            variant: 'secondary',
+            size: 'lg',
+            fullWidth: true,
+          }),
         ),
         el(
           'ul',
