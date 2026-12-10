@@ -43,6 +43,16 @@ pub async fn public_config(State(state): State<AppState>) -> Json<PublicConfigRe
     })
 }
 
+/// Fallback for unmatched `/api/*` routes — returns structured JSON `404 NOT_FOUND`
+/// instead of falling through to the SPA `index.html` fallback.
+pub async fn api_not_found() -> ApiError {
+    ApiError::new(
+        StatusCode::NOT_FOUND,
+        "NOT_FOUND",
+        "The requested API endpoint does not exist.",
+    )
+}
+
 /// `GET /` — serves `frontend/index.html`.
 pub async fn serve_index(State(state): State<AppState>) -> Result<Response, ApiError> {
     serve_html_file(&state, "index.html", false).await

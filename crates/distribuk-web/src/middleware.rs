@@ -106,7 +106,7 @@ pub async fn rate_limit(
         state
             .rate_limiter
             .check_and_record(&format!("dl:{ip}"), cfg.download_per_minute, 60)
-    } else if path.starts_with("/api/") {
+    } else if is_api_path(path) {
         state
             .rate_limiter
             .check_and_record(&format!("api:{ip}"), cfg.api_per_minute, 60)
@@ -134,7 +134,7 @@ pub async fn csrf_protection(
         Method::POST | Method::PUT | Method::PATCH | Method::DELETE
     );
     let path = req.uri().path();
-    let requires_csrf = is_mutating && (path.starts_with("/api/") || path == "/auth/logout");
+    let requires_csrf = is_mutating && (is_api_path(path) || path == "/auth/logout");
 
     if requires_csrf {
         let header_ok = req
@@ -169,6 +169,10 @@ pub async fn csrf_protection(
     }
 
     next.run(req).await
+}
+
+fn is_api_path(path: &str) -> bool {
+    path == "/api" || path.starts_with("/api/")
 }
 
 fn is_share_portal_api_path(path: &str) -> bool {

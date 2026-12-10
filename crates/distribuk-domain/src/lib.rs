@@ -6,7 +6,6 @@
 
 pub mod audit;
 pub mod compliance;
-pub mod deploy;
 pub mod email;
 pub mod entities;
 pub mod error;
@@ -26,14 +25,6 @@ pub use compliance::{
     ConsentRecord, CookieCatalogEntry, DataControllerInfo, EffectiveConsent, ExportedProfile,
     ExportedQuota, ExportedShare, JurisdictionRules, LegalDocumentKind, PersonalDataExportArchive,
     RetentionPolicy, effective_processing,
-};
-pub use deploy::{
-    DeployBlobBackend, DeployEmailProvider, DeployS3Provider, DeployS3ProviderInfo,
-    FLY_ALLOWED_MEMORY_MB, FLY_DEFAULT_MOUNT_PATH, FLY_DEFAULT_VOLUME_NAME, FLY_INTERNAL_PORT,
-    FLY_MAX_VOLUME_SIZE_GB, FLY_MEMORY_FLOOR_GROUP_THRESHOLD_BYTES, FLY_MIN_VOLUME_SIZE_GB,
-    FLY_TRUSTED_PROXIES, FlyAppName, FlyAutoStopMode, FlyCliCommands, FlyDeployPlan,
-    FlyDeployRequest, FlyRegion, FlyRegionInfo, FlyS3Plan, FlySecretRequirement,
-    all_fly_secret_references,
 };
 pub use email::{CapturedEmailRecord, EmailCategory, EmailMessage};
 pub use entities::{

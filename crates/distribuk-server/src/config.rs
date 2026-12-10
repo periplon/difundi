@@ -9,7 +9,7 @@ use distribuk_auth::{
 };
 use distribuk_domain::{
     ComplianceJurisdiction, DEFAULT_MAX_GROUP_BYTES, DEFAULT_MAX_SINGLE_ASSET_BYTES,
-    DEFAULT_USER_QUOTA_BYTES, DataControllerInfo, FlyAppName, Locale, QuotaConfig,
+    DEFAULT_USER_QUOTA_BYTES, DataControllerInfo, Locale, QuotaConfig,
 };
 
 const DEFAULT_PUBLIC_BASE_URL: &str = "http://localhost:8080";
@@ -534,9 +534,9 @@ impl DistribukConfig {
         } else if self.server.public_base_url == DEFAULT_PUBLIC_BASE_URL
             && let Some(raw_app) = lookup_non_empty(&lookup, "FLY_APP_NAME")
         {
-            let app_name = FlyAppName::parse(raw_app.trim())
+            let app_name = validate_fly_app_name(raw_app.trim())
                 .map_err(|e| format!("invalid FLY_APP_NAME '{raw_app}': {e}"))?;
-            self.server.public_base_url = format!("https://{}.fly.dev", app_name.as_str());
+            self.server.public_base_url = format!("https://{app_name}.fly.dev");
             if self.server.secure_cookies.is_none() {
                 self.server.secure_cookies = Some(true);
             }
@@ -926,6 +926,31 @@ fn lookup_u16<F: Fn(&str) -> Option<String>>(
     Ok(())
 }
 
+fn validate_fly_app_name(raw: &str) -> Result<&str, String> {
+    let bytes = raw.as_bytes();
+    if raw.len() < 3 || raw.len() > 63 {
+        return Err("Fly.io app name must be between 3 and 63 ASCII characters".into());
+    }
+    if !bytes[0].is_ascii_lowercase() && !bytes[0].is_ascii_digit() {
+        return Err("Fly.io app name must start with a lowercase letter or digit".into());
+    }
+    if !bytes[bytes.len() - 1].is_ascii_lowercase() && !bytes[bytes.len() - 1].is_ascii_digit() {
+        return Err("Fly.io app name must end with a lowercase letter or digit".into());
+    }
+    if !bytes
+        .iter()
+        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || *b == b'-')
+    {
+        return Err(
+            "Fly.io app name may contain only lowercase ASCII letters, digits, and hyphens".into(),
+        );
+    }
+    if raw.contains("--") {
+        return Err("Fly.io app name must not contain consecutive hyphens ('--')".into());
+    }
+    Ok(raw)
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::HashMap;
@@ -978,9 +1003,35 @@ mod tests {
         assert_eq!(explicit.server.bind_addr, "127.0.0.1:4444");
         assert_eq!(explicit.server.public_base_url, "https://share.custom.example");
 
-        // Invalid FLY_APP_NAME is rejected cleanly
-        let mut bad = DistribukConfig::default();
-        assert!(apply_map(&mut bad, &[("FLY_APP_NAME", "bad--app")]).is_err());
+        // Valid boundary FLY_APP_NAME lengths (3 and 63) + whitespace trimming
+        assert_eq!(validate_fly_app_name("a1b").unwrap(), "a1b");
+        let max_len_name = "a".repeat(63);
+        assert_eq!(validate_fly_app_name(&max_len_name).unwrap(), max_len_name);
+        let mut trimmed_cfg = DistribukConfig::default();
+        apply_map(&mut trimmed_cfg, &[("FLY_APP_NAME", "  distribuk-eu  ")]).unwrap();
+        assert_eq!(trimmed_cfg.server.public_base_url, "https://distribuk-eu.fly.dev");
+
+        // Invalid FLY_APP_NAME values (including empty, non-ASCII, injection, >63 chars) are rejected cleanly
+        assert!(validate_fly_app_name("").is_err());
+        let too_long = "a".repeat(64);
+        for bad_name in [
+            "ab",
+            "-leading",
+            "trailing-",
+            "bad--app",
+            "UpperCase",
+            "aéa",
+            "日本語",
+            "evil\"\n[env]",
+            too_long.as_str(),
+        ] {
+            assert!(validate_fly_app_name(bad_name).is_err());
+            let mut bad = DistribukConfig::default();
+            assert!(
+                apply_map(&mut bad, &[("FLY_APP_NAME", bad_name)]).is_err(),
+                "expected invalid FLY_APP_NAME '{bad_name}' to fail"
+            );
+        }
     }
 
     #[test]

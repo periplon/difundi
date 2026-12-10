@@ -2,8 +2,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use distribuk_application::{
-    AssetUseCases, AuditUseCases, AuthUseCases, ClockPort, ComplianceUseCases, DeployUseCases,
-    DownloadUseCases, EmailCaptureReadPort, ShareUseCases, UserQuotaUseCases,
+    AssetUseCases, AuditUseCases, AuthUseCases, ClockPort, ComplianceUseCases, DownloadUseCases,
+    EmailCaptureReadPort, ShareUseCases, UserQuotaUseCases,
 };
 use distribuk_domain::{ComplianceJurisdiction, Locale, QuotaConfig};
 
@@ -39,7 +39,6 @@ pub struct AppState {
     pub audit: Arc<dyn AuditUseCases>,
     pub quotas: Arc<dyn UserQuotaUseCases>,
     pub compliance: Arc<dyn ComplianceUseCases>,
-    pub deploy: Arc<dyn DeployUseCases>,
     pub clock: Arc<dyn ClockPort>,
     pub email_capture: Option<Arc<dyn EmailCaptureReadPort>>,
     pub config: Arc<WebConfig>,
@@ -57,7 +56,6 @@ impl AppState {
         audit: Arc<dyn AuditUseCases>,
         quotas: Arc<dyn UserQuotaUseCases>,
         compliance: Arc<dyn ComplianceUseCases>,
-        deploy: Arc<dyn DeployUseCases>,
         clock: Arc<dyn ClockPort>,
         email_capture: Option<Arc<dyn EmailCaptureReadPort>>,
         config: WebConfig,
@@ -82,7 +80,6 @@ impl AppState {
             audit,
             quotas,
             compliance,
-            deploy,
             clock,
             email_capture,
             config: Arc::new(config),

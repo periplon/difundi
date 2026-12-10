@@ -286,13 +286,6 @@ const ICON_PATHS = {
     ['line', { x1: '5', y1: '12', x2: '19', y2: '12' }],
     ['polyline', { points: '12 5 19 12 12 19' }],
   ],
-  terminal: [
-    ['polyline', { points: '4 17 10 11 4 5' }],
-    ['line', { x1: '12', y1: '19', x2: '20', y2: '19' }],
-  ],
-  cloud: [
-    ['path', { d: 'M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z' }],
-  ],
   printer: [
     ['polyline', { points: '6 9 6 2 18 2 18 9' }],
     ['path', { d: 'M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2' }],

@@ -15,7 +15,7 @@ use distribuk_application::audit_helpers::{
 use distribuk_application::{
     AppResult, ApplicationError, AssetService, AuditLogPort, AuditService, AuthService,
     AuthServiceConfig, BlobStoragePort, ClockPort, ComplianceService, ComplianceServiceConfig,
-    CryptoPort, DeployService, DownloadService, EmailCaptureReadPort, EmailPort, IdGeneratorPort,
+    CryptoPort, DownloadService, EmailCaptureReadPort, EmailPort, IdGeneratorPort,
     LockGuard, MetadataStorePort, OAuthProviderPort, OAuthUserInfo, PqSignature, ShareService,
     ShareUpdater, UserQuotaService,
 };
@@ -580,8 +580,6 @@ fn build_test_app_with_options(
         },
     ));
 
-    let deploy = Arc::new(DeployService::new());
-
     let state = AppState::new(
         auth,
         assets,
@@ -590,7 +588,6 @@ fn build_test_app_with_options(
         audit,
         quotas,
         compliance,
-        deploy,
         clock,
         email_capture,
         WebConfig {
@@ -1216,7 +1213,7 @@ fn fly_client_ip_honored_behind_trusted_fly_proxy_and_ignored_when_untrusted() {
 }
 
 #[tokio::test]
-async fn fly_deploy_endpoints_and_health_fly_region() {
+async fn health_endpoint_reports_fly_region_and_deploy_api_removed() {
     let app = build_test_app_with_options(
         RateLimitConfig::default(),
         false,
@@ -1234,41 +1231,41 @@ async fn fly_deploy_endpoints_and_health_fly_region() {
     let health = body_json(health_resp).await;
     assert_eq!(health["fly_region"], "fra");
 
-    // 2. GET /api/deploy/fly/defaults returns regions, s3_providers, workflow URL, secrets matrix
-    let defaults_resp = app
-        .clone()
-        .oneshot(
-            Request::get("/api/deploy/fly/defaults")
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(defaults_resp.status(), StatusCode::OK);
-    let defaults = body_json(defaults_resp).await;
-    assert_eq!(defaults["regions"].as_array().unwrap().len(), 18);
-    assert_eq!(defaults["s3_providers"].as_array().unwrap().len(), 4);
-    assert_eq!(
-        defaults["github_actions_workflow_url"],
-        "https://github.com/periplon/distribuk/actions/workflows/fly-deploy.yml"
-    );
+    // 2. Removed in-app Fly.io deploy endpoints and unmatched /api paths return structured JSON 404
+    // with full defense-in-depth security headers (never falling through to index.html)
+    for api_path in ["/api", "/api/", "/api/deploy/fly/defaults"] {
+        let resp = app
+            .clone()
+            .oneshot(Request::get(api_path).body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::NOT_FOUND, "path: {api_path}");
+        assert_eq!(resp.headers().get(header::X_FRAME_OPTIONS).unwrap(), "DENY");
+        assert_eq!(
+            resp.headers().get(header::X_CONTENT_TYPE_OPTIONS).unwrap(),
+            "nosniff"
+        );
+        assert!(resp.headers().get(header::CONTENT_SECURITY_POLICY).is_some());
+        assert_eq!(body_json(resp).await["error"]["code"], "NOT_FOUND");
+    }
 
-    // 3. POST /api/deploy/fly/plan without X-Distribuk-CSRF: 1 is rejected (403)
-    let no_csrf = app
+    // 3. POST /api/deploy/fly/plan without CSRF is rejected uniformly with 403 CSRF_REQUIRED;
+    // with CSRF it returns 404 NOT_FOUND
+    let no_csrf_resp = app
         .clone()
         .oneshot(
             Request::builder()
                 .method(Method::POST)
                 .uri("/api/deploy/fly/plan")
                 .header(header::CONTENT_TYPE, "application/json")
-                .body(Body::from(r#"{"app_name":"distribuk-cloud","primary_region":"fra"}"#))
+                .body(Body::from(r#"{"app_name":"distribuk"}"#))
                 .unwrap(),
         )
         .await
         .unwrap();
-    assert_eq!(no_csrf.status(), StatusCode::FORBIDDEN);
+    assert_eq!(no_csrf_resp.status(), StatusCode::FORBIDDEN);
+    assert_eq!(body_json(no_csrf_resp).await["error"]["code"], "CSRF_REQUIRED");
 
-    // 4. POST /api/deploy/fly/plan with Tigris S3 returns 200 OK with fly.toml & fly storage create
     let plan_resp = app
         .clone()
         .oneshot(
@@ -1277,50 +1274,21 @@ async fn fly_deploy_endpoints_and_health_fly_region() {
                 .uri("/api/deploy/fly/plan")
                 .header("x-distribuk-csrf", "1")
                 .header(header::CONTENT_TYPE, "application/json")
-                .body(Body::from(
-                    json!({
-                        "app_name": "distribuk-cloud",
-                        "primary_region": "fra",
-                        "volume_size_gb": 10,
-                        "vm_memory_mb": 512,
-                        "auto_stop_machines": "off",
-                        "blob_backend": "s3",
-                        "s3_provider": "tigris",
-                        "email_provider": "resend"
-                    })
-                    .to_string(),
-                ))
+                .body(Body::from(r#"{"app_name":"distribuk"}"#))
                 .unwrap(),
         )
         .await
         .unwrap();
-    assert_eq!(plan_resp.status(), StatusCode::OK);
-    let plan = body_json(plan_resp).await;
-    assert_eq!(plan["oauth_redirect_uri"], "https://distribuk-cloud.fly.dev/auth/callback");
-    assert_eq!(
-        plan["cli_commands"]["fly_storage_cmd"],
-        "fly storage create --app distribuk-cloud"
-    );
-    assert!(plan["fly_toml"].as_str().unwrap().contains("DISTRIBUK_BLOB_BACKEND = \"s3\""));
+    assert_eq!(plan_resp.status(), StatusCode::NOT_FOUND);
+    assert_eq!(body_json(plan_resp).await["error"]["code"], "NOT_FOUND");
 
-    // 5. Invalid plan (injection attempt in app_name) returns 400 VALIDATION_ERROR
-    let bad_resp = app
+    // 4. Removed static JS module /js/deploy.js returns 404 Not Found (not index.html)
+    let deploy_js_resp = app
         .clone()
-        .oneshot(
-            Request::builder()
-                .method(Method::POST)
-                .uri("/api/deploy/fly/plan")
-                .header("x-distribuk-csrf", "1")
-                .header(header::CONTENT_TYPE, "application/json")
-                .body(Body::from(
-                    r#"{"app_name":"evil\"\n[env]","primary_region":"fra"}"#,
-                ))
-                .unwrap(),
-        )
+        .oneshot(Request::get("/js/deploy.js").body(Body::empty()).unwrap())
         .await
         .unwrap();
-    assert_eq!(bad_resp.status(), StatusCode::BAD_REQUEST);
-    assert_eq!(body_json(bad_resp).await["error"]["code"], "VALIDATION_ERROR");
+    assert_eq!(deploy_js_resp.status(), StatusCode::NOT_FOUND);
 }
 
 #[tokio::test]
