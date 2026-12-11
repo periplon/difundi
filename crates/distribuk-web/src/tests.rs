@@ -2563,14 +2563,26 @@ async fn asset_preview_csp_dto_magic_byte_header_and_burn_after_read_guardrails(
         app.clone(),
         cookie.clone(),
         csrf.clone(),
-        "xss.html",
+        "report.html",
         "text/html",
-        b"<script>window.__xss=1</script>",
+        b"<!doctype html><h1>Sandboxed</h1><script>window.__xss=1</script>",
     )
     .await;
-    assert_eq!(html_json["preview"]["supported"], false);
-    assert_eq!(html_json["preview"]["kind"], "none");
-    assert_eq!(html_json["preview"]["reason"], "active_content_blocked");
+    assert_eq!(html_json["preview"]["supported"], true);
+    assert_eq!(html_json["preview"]["kind"], "sandboxed_html");
+
+    let xhtml_json = upload_file(
+        app.clone(),
+        cookie.clone(),
+        csrf.clone(),
+        "xss.xhtml",
+        "application/xhtml+xml",
+        b"<html xmlns='http://www.w3.org/1999/xhtml'><script>window.__xss=1</script></html>",
+    )
+    .await;
+    assert_eq!(xhtml_json["preview"]["supported"], false);
+    assert_eq!(xhtml_json["preview"]["kind"], "none");
+    assert_eq!(xhtml_json["preview"]["reason"], "active_content_blocked");
 
     let svg_json = upload_file(
         app.clone(),
@@ -2635,9 +2647,33 @@ async fn asset_preview_csp_dto_magic_byte_header_and_burn_after_read_guardrails(
         .unwrap();
     assert_eq!(foreign_dl.status(), StatusCode::FORBIDDEN);
 
-    // Active HTML, SVG, and opaque binary downloads MUST emit X-Distribuk-Preview-Verified: 0
+    // Valid UTF-8 text/html download emits X-Distribuk-Preview-Verified: 1 while STILL
+    // enforcing Content-Disposition: attachment + X-Content-Type-Options: nosniff + no-store.
+    let html_dl = app
+        .clone()
+        .oneshot(
+            Request::get(format!("/api/assets/{}/download", html_json["id"].as_str().unwrap()))
+                .header(header::COOKIE, &cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(html_dl.status(), StatusCode::OK);
+    assert_eq!(html_dl.headers().get("x-distribuk-preview-verified").unwrap(), "1");
+    assert_eq!(html_dl.headers().get(header::CACHE_CONTROL).unwrap(), "no-store");
+    assert!(html_dl
+        .headers()
+        .get(header::CONTENT_DISPOSITION)
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .starts_with("attachment;"));
+    assert_eq!(html_dl.headers().get(header::X_CONTENT_TYPE_OPTIONS).unwrap(), "nosniff");
+
+    // Active XHTML, SVG, and opaque binary downloads MUST emit X-Distribuk-Preview-Verified: 0
     for blocked_id in [
-        html_json["id"].as_str().unwrap(),
+        xhtml_json["id"].as_str().unwrap(),
         svg_json["id"].as_str().unwrap(),
         bin_json["id"].as_str().unwrap(),
     ] {

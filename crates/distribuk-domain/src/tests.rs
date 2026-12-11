@@ -1081,9 +1081,9 @@ fn text_asset_filename_resolution_defaults_auto_extends_and_sanitizes() {
 #[test]
 fn preview_policy_canonicalization_active_content_denylist_size_bounds_and_magic_bytes() {
     use crate::{
-        PREVIEW_MAX_AUDIO_BYTES, PREVIEW_MAX_IMAGE_BYTES, PREVIEW_MAX_PDF_BYTES,
-        PREVIEW_MAX_TEXT_BYTES, PREVIEW_MAX_VIDEO_BYTES, PreviewBlockReason, PreviewKind,
-        PreviewLimits, PreviewPolicy,
+        HtmlSandboxProfile, PREVIEW_MAX_AUDIO_BYTES, PREVIEW_MAX_HTML_BYTES,
+        PREVIEW_MAX_IMAGE_BYTES, PREVIEW_MAX_PDF_BYTES, PREVIEW_MAX_TEXT_BYTES,
+        PREVIEW_MAX_VIDEO_BYTES, PreviewBlockReason, PreviewKind, PreviewLimits, PreviewPolicy,
     };
 
     // 1. Canonicalization normalizes case, strips parameters, rejects control chars & malformed values
@@ -1100,10 +1100,8 @@ fn preview_policy_canonicalization_active_content_denylist_size_bounds_and_magic
     let too_long_mime = format!("text/{}", "a".repeat(130));
     assert_eq!(PreviewPolicy::canonicalize_mime(&too_long_mime), "application/octet-stream");
 
-    // 2. Active web content MUST ALWAYS be blocked with ActiveContentBlocked (never previewable!)
+    // 2. Non-HTML active web content MUST ALWAYS be blocked with ActiveContentBlocked (never previewable!)
     for active_mime in [
-        "text/html",
-        "TEXT/HTML; charset=utf-8",
         "application/xhtml+xml",
         "image/svg+xml",
         "image/svg",
@@ -1126,6 +1124,29 @@ fn preview_policy_canonicalization_active_content_denylist_size_bounds_and_magic
         assert!(!PreviewPolicy::verify_magic_bytes(active_mime, b"<html><script>alert(1)</script></html>"));
     }
 
+    // 2b. Sandboxed HTML (`text/html`, `text/htm`, `application/html`) resolves to PreviewKind::SandboxedHtml
+    //     with mandatory strict sandbox profile, 2 MiB size ceiling, UTF-8 / NUL-free check, and fail-closed flag.
+    for html_mime in ["text/html", "TEXT/HTML; charset=utf-8", "text/htm", "application/html"] {
+        let cap = PreviewPolicy::evaluate(html_mime, 256);
+        assert!(cap.supported, "sandboxed HTML MIME {html_mime} should be previewable");
+        assert_eq!(cap.kind, PreviewKind::SandboxedHtml);
+        assert_eq!(cap.max_bytes, PREVIEW_MAX_HTML_BYTES);
+        assert_eq!(cap.reason, None);
+        assert!(PreviewPolicy::verify_magic_bytes(html_mime, b"<!doctype html><h1>Safe</h1>"));
+        assert!(!PreviewPolicy::verify_magic_bytes(html_mime, b"<h1>bad\x00nul</h1>"));
+        assert!(!PreviewPolicy::verify_magic_bytes(html_mime, &[0xFF, 0xFE, 0x3C, 0x00]));
+    }
+    assert_eq!(
+        PreviewPolicy::required_sandbox_profile(PreviewKind::SandboxedHtml),
+        Some(HtmlSandboxProfile::STRICT)
+    );
+    assert_eq!(PreviewPolicy::required_sandbox_profile(PreviewKind::Text), None);
+    let no_html_limits = PreviewLimits { allow_sandboxed_html: false, ..PreviewLimits::DEFAULT };
+    let no_html = PreviewPolicy::evaluate_with_limits("text/html", 512, no_html_limits);
+    assert!(!no_html.supported);
+    assert_eq!(no_html.kind, PreviewKind::None);
+    assert_eq!(no_html.reason, Some(PreviewBlockReason::UnsupportedMimeType));
+
     // 3. Unknown / binary / empty MIME types fail closed with UnsupportedMimeType
     for unsupported in ["", "application/octet-stream", "application/zip", "application/x-msdownload", "application/vnd.custom"] {
         let cap = PreviewPolicy::evaluate(unsupported, 512);
@@ -1144,6 +1165,7 @@ fn preview_policy_canonicalization_active_content_denylist_size_bounds_and_magic
         ("audio/wav", PreviewKind::Audio, PREVIEW_MAX_AUDIO_BYTES),
         ("video/mp4", PreviewKind::Video, PREVIEW_MAX_VIDEO_BYTES),
         ("application/pdf", PreviewKind::Pdf, PREVIEW_MAX_PDF_BYTES),
+        ("text/html", PreviewKind::SandboxedHtml, PREVIEW_MAX_HTML_BYTES),
     ];
     for (mime, expected_kind, max_bytes) in kinds_and_caps {
         let empty = PreviewPolicy::evaluate(mime, 0);
