@@ -203,10 +203,15 @@ const HTML_XSS_BUF = Buffer.from(
   '<!doctype html><html><body><script>window.__xss=1</script><img src=x onerror="window.__xss=1"></body></html>',
   'utf8',
 );
+const XHTML_XSS_BUF = Buffer.from(
+  '<?xml version="1.0" encoding="UTF-8"?><html xmlns="http://www.w3.org/1999/xhtml"><body><script>window.__xss=1</script></body></html>',
+  'utf8',
+);
 const SVG_XSS_BUF = Buffer.from(
   '<svg xmlns="http://www.w3.org/2000/svg" onload="window.__xss=1"><script>window.__xss=1</script><rect width="64" height="64"/></svg>',
   'utf8',
 );
+const JS_XSS_BUF = Buffer.from('window.__xss = 1;\n', 'utf8');
 const BIN_BUF = Buffer.from(Array.from({ length: 256 }, (_, i) => (0xde + i) & 0xff));
 const BIN_SHA = sha256Hex(BIN_BUF);
 
@@ -485,10 +490,12 @@ test.describe.serial('In-Browser Asset Preview (Security, CSP, Blob Lifecycle, B
         { name: 'compliance-certificate.pdf', mimeType: 'application/pdf', buffer: PDF_BUF },
         { name: 'spoofed-polyglot.pdf', mimeType: 'application/pdf', buffer: SPOOFED_PDF_BUF },
         { name: 'xss-probe.html', mimeType: 'text/html', buffer: HTML_XSS_BUF },
+        { name: 'xss-vector.xhtml', mimeType: 'application/xhtml+xml', buffer: XHTML_XSS_BUF },
         { name: 'xss-vector.svg', mimeType: 'image/svg+xml', buffer: SVG_XSS_BUF },
+        { name: 'malicious.js', mimeType: 'text/javascript', buffer: JS_XSS_BUF },
         { name: 'firmware-blob.bin', mimeType: 'application/octet-stream', buffer: BIN_BUF },
       ]);
-      await expect(page.locator('#assets-table-host tbody tr')).toHaveCount(8);
+      await expect(page.locator('#assets-table-host tbody tr')).toHaveCount(10, { timeout: 30000 });
 
       // Also create a minified JSON asset via Paste Text composer (parity proof)
       await page.locator('#ingest-tab-paste').click();
@@ -496,7 +503,7 @@ test.describe.serial('In-Browser Asset Preview (Security, CSP, Blob Lifecycle, B
       await page.locator('#paste-format-select').selectOption('json');
       await page.locator('#paste-text-input').fill(JSON_MINIFIED);
       await page.locator('#paste-submit-btn').click();
-      await expect(page.locator('#assets-table-host tbody tr')).toHaveCount(9);
+      await expect(page.locator('#assets-table-host tbody tr')).toHaveCount(11);
       await dismissAllToasts(page);
 
       // Lookup uploaded asset IDs via API
@@ -505,21 +512,24 @@ test.describe.serial('In-Browser Asset Preview (Security, CSP, Blob Lifecycle, B
       const byName = new Map(assets.map((a) => [a.filename, a]));
 
       // 3. Assert Preview button presence/absence strictly matches domain security policy
+      // (text/html is now SandboxedHtml — full live-spy sandbox verification is in spec 12)
       for (const previewableName of [
         'quantum-seal-diagram.png',
         'pq-release-manifest.json',
         'security-briefing.md',
         'vault-chime-test.wav',
         'compliance-certificate.pdf',
+        'xss-probe.html',
       ]) {
         const row = page.locator('#assets-table-host tbody tr', { hasText: previewableName });
         await expect(row.locator('.preview-trigger-btn')).toHaveCount(1);
       }
-      for (const blockedName of ['xss-probe.html', 'xss-vector.svg', 'firmware-blob.bin']) {
+      expect(byName.get('xss-probe.html')?.preview?.kind).toBe('sandboxed_html');
+      for (const blockedName of ['xss-vector.xhtml', 'xss-vector.svg', 'malicious.js', 'firmware-blob.bin']) {
         const row = page.locator('#assets-table-host tbody tr', { hasText: blockedName });
         await expect(row.locator('.preview-trigger-btn')).toHaveCount(0);
       }
-      previewSecurity.activeContentBlocked.push('text/html', 'image/svg+xml');
+      previewSecurity.activeContentBlocked.push('application/xhtml+xml', 'image/svg+xml', 'text/javascript');
       previewSecurity.unsupportedBinarySafe.push('application/octet-stream');
       expect(await page.evaluate(() => window.__xss)).toBeUndefined();
 

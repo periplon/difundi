@@ -3,8 +3,12 @@
  *
  * Security invariants (mirroring `crates/distribuk-domain/src/preview.rs` and `formal/asset_preview.rs`):
  * - Zero `innerHTML` / `outerHTML` / `insertAdjacentHTML` — 100% DOM APIs (`el`, `textContent`).
- * - Active web content (`text/html`, `application/xhtml+xml`, `image/svg+xml`, JavaScript, CSS/XSLT)
+ * - Active web content (`application/xhtml+xml`, `image/svg+xml`, MHTML, JavaScript, CSS/XSLT)
  *   is unconditionally rejected.
+ * - HTML (`text/html`, `text/htm`, `application/html`) is rendered ONLY inside an opaque-origin
+ *   `<iframe sandbox="" srcdoc="...">` wrapped with a zero-network `<meta http-equiv="Content-Security-Policy">`
+ *   preamble (zero `text/html` Blob URLs ever minted on Distribuk's origin), paired with a
+ *   100% `textContent`-based View Source toggle.
  * - Dual magic-byte verification: requires BOTH server `X-Distribuk-Preview-Verified: 1` AND an
  *   independent client-side `Uint8Array` signature check BEFORE constructing any typed `Blob` or
  *   mounting `<img>`, `<audio>`, `<video>`, or `<iframe src="blob:...">`.
@@ -34,6 +38,74 @@ import {
 } from './utils.js';
 
 const MAX_RENDERED_TEXT_CHARS = 500_000;
+
+const SANDBOXED_HTML_CSP =
+  "default-src 'none'; script-src 'none'; style-src 'unsafe-inline'; " +
+  "img-src data:; font-src data:; media-src data:; connect-src 'none'; " +
+  "object-src 'none'; frame-src 'none'; child-src 'none'; worker-src 'none'; " +
+  "base-uri 'none'; form-action 'none';";
+
+// Leaves <head> intentionally open per WHATWG HTML tree-construction rules so the
+// <meta http-equiv="Content-Security-Policy"> directive is committed before byte 0 of
+// untrusted HTML while preserving full documents' <head>/<style>/<body> attributes.
+const SANDBOXED_HTML_PREAMBLE =
+  '<!DOCTYPE html><html><head>' +
+  '<meta charset="utf-8">' +
+  '<meta http-equiv="x-dns-prefetch-control" content="off">' +
+  '<meta name="referrer" content="no-referrer">' +
+  `<meta http-equiv="Content-Security-Policy" content="${SANDBOXED_HTML_CSP}">`;
+
+/**
+ * Strips all HTML `<link ...>` tags (handling single/double-quoted attributes and
+ * `<link/...>` slash delimiters) and replaces each span with a space so adjacent tokens
+ * can never fuse into a new `<link` tag. Closes Chromium's `<link rel="preconnect">`
+ * speculative-connection side-channel that bypasses `<meta>` CSP `default-src 'none'`.
+ */
+function stripHtmlLinkTags(html) {
+  let out = '';
+  let i = 0;
+  const len = html.length;
+  while (i < len) {
+    if (
+      html.charCodeAt(i) === 0x3c /* '<' */
+      && i + 5 <= len
+      && html.slice(i + 1, i + 5).toLowerCase() === 'link'
+      && (i + 5 === len || /[\s/><]/.test(html[i + 5]))
+    ) {
+      let j = i + 5;
+      let quote = 0;
+      while (j < len) {
+        const ch = html.charCodeAt(j);
+        if (quote !== 0) {
+          if (ch === quote) quote = 0;
+        } else if (ch === 0x22 /* '"' */ || ch === 0x27 /* "'" */) {
+          quote = ch;
+        } else if (ch === 0x3e /* '>' */) {
+          j += 1;
+          break;
+        }
+        j += 1;
+      }
+      out += ' ';
+      i = j;
+    } else {
+      out += html[i];
+      i += 1;
+    }
+  }
+  return out;
+}
+
+/**
+ * Wraps untrusted UTF-8 HTML bytes in an inner zero-network CSP preamble for
+ * `<iframe sandbox="" srcdoc="...">`. Strips leading UTF-8 BOMs and neutralizes
+ * `<link>` resource hints (`preconnect`, `dns-prefetch`, `preload`, external stylesheets).
+ */
+export function wrapSandboxedHtml(bytes) {
+  const decoded = new TextDecoder('utf-8', { fatal: false }).decode(bytes);
+  const withoutBom = decoded.replace(/^\uFEFF+/, '');
+  return SANDBOXED_HTML_PREAMBLE + stripHtmlLinkTags(withoutBom);
+}
 
 const SAFE_BLOB_MIMES = new Map([
   // Raster images (SVG strictly excluded)
@@ -77,6 +149,11 @@ const SAFE_BLOB_MIMES = new Map([
   ['video/ogg', { kind: 'video', mime: 'video/ogg', maxBytes: 50 * 1024 * 1024 }],
   // PDF (strictly offset-0 %PDF- magic-byte verified)
   ['application/pdf', { kind: 'pdf', mime: 'application/pdf', maxBytes: 25 * 1024 * 1024 }],
+  // Sandboxed HTML (strictly isolated via opaque <iframe sandbox="" srcdoc="..."> + View Source;
+  // mime stays application/octet-stream so no caller can ever mint a text/html Blob URL)
+  ['text/html', { kind: 'sandboxed_html', mime: 'application/octet-stream', maxBytes: 2 * 1024 * 1024 }],
+  ['text/htm', { kind: 'sandboxed_html', mime: 'application/octet-stream', maxBytes: 2 * 1024 * 1024 }],
+  ['application/html', { kind: 'sandboxed_html', mime: 'application/octet-stream', maxBytes: 2 * 1024 * 1024 }],
 ]);
 
 export function canonicalizeMime(raw) {
@@ -141,6 +218,7 @@ export function iconNameForMime(contentType, previewKind = null) {
   if (kind === 'audio') return 'music';
   if (kind === 'video') return 'film';
   if (kind === 'pdf') return 'scroll';
+  if (kind === 'sandboxed_html') return 'globe';
   if (kind === 'text') return 'code';
   return 'file';
 }
@@ -266,7 +344,7 @@ export function verifyClientMagicBytes(kind, canonicalMime, bytes) {
         || (bytes.length >= 2 && bytes[0] === 0xff && (bytes[1] & 0xf6) === 0xf0)
       );
     default: {
-      if (kind !== 'text') return false;
+      if (kind !== 'text' && kind !== 'sandboxed_html') return false;
       for (let i = 0; i < bytes.length; i += 1) {
         if (bytes[i] === 0x00) return false;
       }
@@ -317,8 +395,9 @@ export function openAssetPreview({
     }
     if (activeFrameEl) {
       try {
-        activeFrameEl.src = 'about:blank';
+        // Remove srcdoc BEFORE navigating to about:blank (HTML spec prioritizes srcdoc over src)
         activeFrameEl.removeAttribute('srcdoc');
+        activeFrameEl.src = 'about:blank';
       } catch {
         // ignore frame teardown quirks
       }
@@ -744,6 +823,242 @@ export function openAssetPreview({
     );
   }
 
+  function renderSandboxedHtmlPreview(bytes) {
+    revokeActiveObjectUrl();
+
+    // Never mint a text/html Blob URL on Distribuk's origin: render exclusively via
+    // opaque-origin <iframe sandbox="" srcdoc="..."> wrapped with zero-network inner CSP.
+    const wrappedSrcdoc = wrapSandboxedHtml(bytes);
+    const noticeId = 'preview-html-sandbox-notice';
+    let currentMode = 'rendered';
+    let sourcePopulated = false;
+    let rawDecoded = null;
+    let isWrapped = true;
+
+    const sandboxBadge = el(
+      'span',
+      { className: 'badge badge-pq preview-sandbox-badge' },
+      icon('shieldCheck', { size: 14 }),
+      el('span', null, t('preview.sandboxBadge')),
+    );
+    const statsSpan = el('span', {
+      className: 'preview-meta-readout mono tabular',
+      hidden: true,
+    });
+    const metaCluster = el('div', { className: 'preview-toolbar-meta' }, sandboxBadge, statsSpan);
+
+    const frameShell = el('div', { className: 'preview-frame-shell preview-html-frame-shell' });
+    const noticeStrip = el(
+      'p',
+      { id: noticeId, className: 'preview-sandbox-notice' },
+      icon('shield', { size: 14 }),
+      el('span', null, t('preview.sandboxNotice')),
+    );
+    const renderedPanel = el(
+      'div',
+      { className: 'preview-html-rendered-panel' },
+      frameShell,
+      noticeStrip,
+    );
+
+    const truncBanner = el('div', {
+      className: 'inline-alert inline-alert-info preview-trunc-banner',
+      hidden: true,
+    });
+    const preEl = el('pre', {
+      className: 'preview-code-pre mono bidi-ltr is-wrapped',
+      dir: 'ltr',
+      tabindex: '0',
+      role: 'region',
+      'aria-label': t('preview.htmlSourceAria'),
+    });
+    const sourcePanel = el(
+      'div',
+      { className: 'preview-html-source-panel', hidden: true },
+      truncBanner,
+      preEl,
+    );
+
+    function mountSandboxedFrame() {
+      unmountSandboxedFrame();
+      const iframeEl = el('iframe', {
+        className: 'preview-html-frame',
+        sandbox: '',
+        title: t('preview.sandboxedDocTitle', { name: resolvedFilename }),
+        referrerpolicy: 'no-referrer',
+        allow:
+          "camera 'none'; microphone 'none'; geolocation 'none'; payment 'none'; autoplay 'none'; fullscreen 'none'",
+        'aria-describedby': noticeId,
+      });
+      // Belt-and-suspenders invariant: refuse to assign srcdoc unless sandbox="" is present & empty
+      iframeEl.setAttribute('sandbox', '');
+      if (iframeEl.getAttribute('sandbox') !== '') {
+        renderErrorState(t('preview.decodeErrorTitle'), t('error.PREVIEW_UNSUPPORTED'));
+        return;
+      }
+      iframeEl.setAttribute('srcdoc', wrappedSrcdoc);
+      activeFrameEl = iframeEl;
+      frameShell.appendChild(iframeEl);
+    }
+
+    function unmountSandboxedFrame() {
+      if (activeFrameEl) {
+        try {
+          activeFrameEl.removeAttribute('srcdoc');
+          activeFrameEl.src = 'about:blank';
+        } catch {
+          // ignore frame teardown quirks
+        }
+        activeFrameEl = null;
+      }
+      clear(frameShell);
+    }
+
+    function ensureSourcePopulated() {
+      if (sourcePopulated) return;
+      sourcePopulated = true;
+      rawDecoded = new TextDecoder('utf-8', { fatal: false }).decode(bytes).replace(/\r\n/g, '\n');
+      const lines = rawDecoded.length === 0 ? 0 : rawDecoded.split('\n').length;
+      statsSpan.textContent = t('preview.textStats', {
+        lines: formatNumber(lines),
+        chars: formatNumber(rawDecoded.length),
+      });
+      if (rawDecoded.length > MAX_RENDERED_TEXT_CHARS) {
+        truncBanner.hidden = false;
+        truncBanner.textContent = t('preview.textTruncatedNote', {
+          shown: formatNumber(MAX_RENDERED_TEXT_CHARS),
+          total: formatNumber(rawDecoded.length),
+        });
+        preEl.textContent = rawDecoded.slice(0, MAX_RENDERED_TEXT_CHARS);
+      } else {
+        truncBanner.hidden = true;
+        truncBanner.textContent = '';
+        preEl.textContent = rawDecoded;
+      }
+    }
+
+    const wrapBtn = el(
+      'button',
+      {
+        id: 'preview-wrap-btn',
+        type: 'button',
+        className: 'btn btn-secondary btn-sm',
+        'aria-pressed': 'true',
+        onClick: () => {
+          isWrapped = !isWrapped;
+          wrapBtn.setAttribute('aria-pressed', String(isWrapped));
+          preEl.classList.toggle('is-wrapped', isWrapped);
+        },
+      },
+      icon('wrapText', { size: 15 }),
+      el('span', null, t('preview.wrapLines')),
+    );
+
+    const copyBtn = el(
+      'button',
+      {
+        id: 'preview-copy-text-btn',
+        type: 'button',
+        className: 'btn btn-secondary btn-sm',
+        onClick: () => {
+          ensureSourcePopulated();
+          copyToClipboard(rawDecoded || '', t('preview.textCopied'));
+        },
+      },
+      icon('copy', { size: 15 }),
+      el('span', null, t('preview.copyText')),
+    );
+
+    const sourceActions = el(
+      'div',
+      { className: 'preview-source-actions', hidden: true },
+      wrapBtn,
+      copyBtn,
+    );
+
+    const renderedBtn = el(
+      'button',
+      {
+        id: 'preview-html-rendered-btn',
+        type: 'button',
+        className: 'btn btn-secondary btn-sm preview-mode-btn',
+        'aria-pressed': 'true',
+        onClick: () => setMode('rendered', true),
+      },
+      icon('eye', { size: 15 }),
+      el('span', null, t('preview.htmlModeRendered')),
+    );
+
+    const sourceBtn = el(
+      'button',
+      {
+        id: 'preview-html-source-btn',
+        type: 'button',
+        className: 'btn btn-secondary btn-sm preview-mode-btn',
+        'aria-pressed': 'false',
+        onClick: () => setMode('source', true),
+      },
+      icon('code', { size: 15 }),
+      el('span', null, t('preview.htmlModeSource')),
+    );
+
+    const modeGroup = el(
+      'div',
+      {
+        className: 'preview-mode-group',
+        role: 'group',
+        'aria-label': t('preview.htmlModeGroupAria'),
+      },
+      renderedBtn,
+      sourceBtn,
+    );
+
+    function setMode(nextMode, announceSwitch) {
+      if (nextMode === currentMode) return;
+      currentMode = nextMode;
+      const isSource = nextMode === 'source';
+      renderedBtn.setAttribute('aria-pressed', String(!isSource));
+      sourceBtn.setAttribute('aria-pressed', String(isSource));
+      renderedPanel.hidden = isSource;
+      sourcePanel.hidden = !isSource;
+      sourceActions.hidden = !isSource;
+      statsSpan.hidden = !isSource;
+
+      if (isSource) {
+        unmountSandboxedFrame();
+        ensureSourcePopulated();
+      } else {
+        mountSandboxedFrame();
+      }
+
+      if (announceSwitch) {
+        announce(
+          t('preview.htmlModeSwitched', {
+            mode: isSource ? t('preview.htmlModeSource') : t('preview.htmlModeRendered'),
+          }),
+        );
+      }
+    }
+
+    const toolbar = el(
+      'div',
+      {
+        className: 'preview-stage-toolbar',
+        role: 'toolbar',
+        'aria-label': t('preview.htmlToolbarAria'),
+      },
+      metaCluster,
+      el('div', { className: 'preview-toolbar-actions' }, modeGroup, sourceActions),
+    );
+
+    clear(stageHost);
+    stageHost.appendChild(toolbar);
+    stageHost.appendChild(renderedPanel);
+    stageHost.appendChild(sourcePanel);
+
+    mountSandboxedFrame();
+  }
+
   async function loadPreviewContent() {
     if (closed) return;
     const seq = ++loadSeq;
@@ -820,6 +1135,8 @@ export function openAssetPreview({
         renderVideoPreview(result.bytes, safeSpec.mime);
       } else if (info.kind === 'pdf') {
         renderPdfPreview(result.bytes);
+      } else if (info.kind === 'sandboxed_html') {
+        renderSandboxedHtmlPreview(result.bytes);
       } else {
         renderErrorState(t('preview.decodeErrorTitle'), t('error.PREVIEW_UNSUPPORTED'));
         return;

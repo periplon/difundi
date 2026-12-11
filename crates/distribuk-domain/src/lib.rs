@@ -46,9 +46,10 @@ pub use otp::{
 };
 pub use policy::{AccessPolicy, ExpirationPolicy, ShareLifecycleState};
 pub use preview::{
-    MimeClass, PREVIEW_MAX_AUDIO_BYTES, PREVIEW_MAX_IMAGE_BYTES, PREVIEW_MAX_PDF_BYTES,
-    PREVIEW_MAX_TEXT_BYTES, PREVIEW_MAX_VIDEO_BYTES, PreviewBlockReason, PreviewCapability,
-    PreviewKind, PreviewLimits, PreviewPolicy,
+    HtmlSandboxProfile, MimeClass, PREVIEW_MAX_AUDIO_BYTES, PREVIEW_MAX_HTML_BYTES,
+    PREVIEW_MAX_IMAGE_BYTES, PREVIEW_MAX_PDF_BYTES, PREVIEW_MAX_TEXT_BYTES,
+    PREVIEW_MAX_VIDEO_BYTES, PreviewBlockReason, PreviewCapability, PreviewKind, PreviewLimits,
+    PreviewPolicy,
 };
 pub use quota::{
     DEFAULT_MAX_GROUP_BYTES, DEFAULT_MAX_SINGLE_ASSET_BYTES, DEFAULT_USER_QUOTA_BYTES, QuotaConfig,

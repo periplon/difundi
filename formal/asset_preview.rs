@@ -6,10 +6,11 @@
 //! and ZERO `external_body` axioms.
 //!
 //! Proven security & safety invariants:
-//!   1. `theorem_active_content_never_browser_rendered`: HTML, XHTML, SVG, JavaScript,
+//!   1. `theorem_active_content_never_browser_rendered`: XHTML, SVG, MHTML, JavaScript,
 //!      plugins, and CSS/XSLT are unconditionally blocked (`ActiveContentBlocked` / `None`).
-//!   2. `theorem_unknown_mime_fail_closed` (+ `theorem_pdf_disabled_fail_closed`): Unknown,
-//!      empty, opaque binary, and disabled-PDF classes always fail closed to `PreviewKind::None`.
+//!   2. `theorem_unknown_mime_fail_closed` (+ `theorem_pdf_disabled_fail_closed` &
+//!      `theorem_html_disabled_fail_closed`): Unknown, empty, opaque binary, disabled-PDF, and
+//!      disabled-HTML classes always fail closed to `PreviewKind::None`.
 //!   3. `theorem_size_limit_enforced`: Zero-byte assets (`EmptyAsset`) and oversized assets
 //!      (`TooLarge`) are strictly rejected; every allowed preview obeys `0 < size <= max_bytes`.
 //!   4. `theorem_owner_authorization_required`: Owner preview requires authentication + exact
@@ -18,8 +19,13 @@
 //!      cached-Blob single-slot save preservation, and anti-oracle denial priority).
 //!   6. `theorem_policy_determinism_and_monotonicity`: Deterministic, monotonic in positive
 //!      size, and monotonic under limit widening (while still blocking active/unknown MIME).
-//!   7. Verified 1:1 `exec`-to-`spec` correspondence (`verified_exec_matches_spec`) and
-//!      end-to-end Burn-After-Read, slot-preservation, and owner-isolation execution flows.
+//!   7. `theorem_sandboxed_html_isolation_mandatory` &
+//!      `theorem_no_preview_permits_scripts_or_same_origin_html`: Sandboxed HTML is permitted ONLY
+//!      under `HtmlSandboxProfile::strict()` (opaque origin, zero scripts, zero same-origin, zero
+//!      forms/popups/top-nav, zero external network, View Source toggle available), and NO allowed
+//!      `PreviewKind` ever permits script execution or same-origin HTML rendering.
+//!   8. Verified 1:1 `exec`-to-`spec` correspondence (`verified_exec_matches_spec`) and
+//!      end-to-end Burn-After-Read, slot-preservation, owner-isolation, and sandboxed-HTML flows.
 
 use vstd::prelude::*;
 
@@ -30,6 +36,7 @@ verus! {
 // =========================================================================
 
 pub const PREVIEW_MAX_TEXT_BYTES: u64 = 2 * 1024 * 1024;
+pub const PREVIEW_MAX_HTML_BYTES: u64 = 2 * 1024 * 1024;
 pub const PREVIEW_MAX_IMAGE_BYTES: u64 = 20 * 1024 * 1024;
 pub const PREVIEW_MAX_AUDIO_BYTES: u64 = 25 * 1024 * 1024;
 pub const PREVIEW_MAX_VIDEO_BYTES: u64 = 50 * 1024 * 1024;
@@ -44,9 +51,12 @@ pub enum MimeClass {
     SafePdf,
     SafeAudio,
     SafeVideo,
+    /// Sandboxed HTML (`text/html`, `text/htm`, `application/html`), allowed ONLY under
+    /// `HtmlSandboxProfile::strict()` (`<iframe sandbox="" srcdoc="...">` + zero-network CSP).
+    SandboxedHtml,
 
     // --- Active / executable web content (ALWAYS blocked -> PreviewKind::None) ---
-    ActiveHtml,
+    ActiveMhtml,
     ActiveXhtml,
     ActiveSvg,
     ActiveJavaScript,
@@ -68,6 +78,21 @@ pub enum PreviewKind {
     Pdf,
     Audio,
     Video,
+    SandboxedHtml,
+}
+
+/// Mandatory browser sandbox isolation profile required for `PreviewKind::SandboxedHtml`.
+/// Mirrors `HtmlSandboxProfile` in `crates/distribuk-domain/src/preview.rs` 1:1.
+#[derive(PartialEq, Eq, Copy, Clone)]
+pub struct HtmlSandboxProfile {
+    pub opaque_origin: bool,
+    pub allow_scripts: bool,
+    pub allow_same_origin: bool,
+    pub allow_forms: bool,
+    pub allow_popups: bool,
+    pub allow_top_navigation: bool,
+    pub block_external_network: bool,
+    pub allow_source_view_toggle: bool,
 }
 
 #[derive(PartialEq, Eq, Copy, Clone)]
@@ -100,7 +125,9 @@ pub struct PreviewLimits {
     pub max_pdf_bytes: u64,
     pub max_audio_bytes: u64,
     pub max_video_bytes: u64,
+    pub max_html_bytes: u64,
     pub allow_pdf: bool,
+    pub allow_sandboxed_html: bool,
 }
 
 #[derive(PartialEq, Eq, Copy, Clone)]
@@ -176,6 +203,7 @@ pub struct ShareState {
 pub struct PreviewFetchReceipt {
     pub kind: PreviewKind,
     pub max_bytes: u64,
+    pub sandbox_profile: Option<HtmlSandboxProfile>,
     pub new_total_downloads: u64,
     pub new_recipient_downloads: u64,
     pub blob_cached_for_save: bool,
@@ -186,6 +214,7 @@ pub struct RecipientPreviewSession {
     pub share_id: u64,
     pub asset_id: u64,
     pub preview_kind: PreviewKind,
+    pub sandbox_profile: Option<HtmlSandboxProfile>,
     pub fetched_from_server: bool,
     pub local_save_count: u64,
 }
@@ -194,9 +223,75 @@ pub struct RecipientPreviewSession {
 // Section 2: Formal Specifications (`pub open spec fn`)
 // =========================================================================
 
+pub open spec fn spec_strict_html_sandbox() -> HtmlSandboxProfile {
+    HtmlSandboxProfile {
+        opaque_origin: true,
+        allow_scripts: false,
+        allow_same_origin: false,
+        allow_forms: false,
+        allow_popups: false,
+        allow_top_navigation: false,
+        block_external_network: true,
+        allow_source_view_toggle: true,
+    }
+}
+
+pub open spec fn spec_sandbox_profile_is_strict(profile: HtmlSandboxProfile) -> bool {
+    profile.opaque_origin
+        && !profile.allow_scripts
+        && !profile.allow_same_origin
+        && !profile.allow_forms
+        && !profile.allow_popups
+        && !profile.allow_top_navigation
+        && profile.block_external_network
+        && profile.allow_source_view_toggle
+}
+
+pub open spec fn spec_required_sandbox_profile(kind: PreviewKind) -> Option<HtmlSandboxProfile> {
+    match kind {
+        PreviewKind::SandboxedHtml => Some(spec_strict_html_sandbox()),
+        PreviewKind::None
+        | PreviewKind::Image
+        | PreviewKind::Text
+        | PreviewKind::Pdf
+        | PreviewKind::Audio
+        | PreviewKind::Video => None,
+    }
+}
+
+pub open spec fn spec_preview_permits_scripts(kind: PreviewKind) -> bool {
+    match kind {
+        PreviewKind::SandboxedHtml => match spec_required_sandbox_profile(kind) {
+            Some(profile) => profile.allow_scripts,
+            None => true,
+        },
+        PreviewKind::None
+        | PreviewKind::Image
+        | PreviewKind::Text
+        | PreviewKind::Pdf
+        | PreviewKind::Audio
+        | PreviewKind::Video => false,
+    }
+}
+
+pub open spec fn spec_preview_permits_same_origin_html(kind: PreviewKind) -> bool {
+    match kind {
+        PreviewKind::SandboxedHtml => match spec_required_sandbox_profile(kind) {
+            Some(profile) => profile.allow_same_origin || !profile.opaque_origin,
+            None => true,
+        },
+        PreviewKind::None
+        | PreviewKind::Image
+        | PreviewKind::Text
+        | PreviewKind::Pdf
+        | PreviewKind::Audio
+        | PreviewKind::Video => false,
+    }
+}
+
 pub open spec fn spec_is_active_content(mime: MimeClass) -> bool {
     match mime {
-        MimeClass::ActiveHtml
+        MimeClass::ActiveMhtml
         | MimeClass::ActiveXhtml
         | MimeClass::ActiveSvg
         | MimeClass::ActiveJavaScript
@@ -223,6 +318,13 @@ pub open spec fn spec_classify_mime(mime: MimeClass, limits: PreviewLimits) -> P
         MimeClass::SafePdf => if limits.allow_pdf { PreviewKind::Pdf } else { PreviewKind::None },
         MimeClass::SafeAudio => PreviewKind::Audio,
         MimeClass::SafeVideo => PreviewKind::Video,
+        MimeClass::SandboxedHtml => {
+            if limits.allow_sandboxed_html {
+                PreviewKind::SandboxedHtml
+            } else {
+                PreviewKind::None
+            }
+        }
         _ => PreviewKind::None,
     }
 }
@@ -235,6 +337,13 @@ pub open spec fn spec_max_bytes_for_kind(kind: PreviewKind, limits: PreviewLimit
         PreviewKind::Pdf => if limits.allow_pdf { limits.max_pdf_bytes } else { 0 },
         PreviewKind::Audio => limits.max_audio_bytes,
         PreviewKind::Video => limits.max_video_bytes,
+        PreviewKind::SandboxedHtml => {
+            if limits.allow_sandboxed_html {
+                limits.max_html_bytes
+            } else {
+                0
+            }
+        }
     }
 }
 
@@ -541,19 +650,57 @@ pub open spec fn spec_limits_le(lo: PreviewLimits, hi: PreviewLimits) -> bool {
         && lo.max_pdf_bytes <= hi.max_pdf_bytes
         && lo.max_audio_bytes <= hi.max_audio_bytes
         && lo.max_video_bytes <= hi.max_video_bytes
+        && lo.max_html_bytes <= hi.max_html_bytes
         && (lo.allow_pdf ==> hi.allow_pdf)
+        && (lo.allow_sandboxed_html ==> hi.allow_sandboxed_html)
 }
 
 // =========================================================================
 // Section 3: Verified Executable Implementation (1:1 with Production Code)
 // =========================================================================
 
+pub fn strict_html_sandbox() -> (profile: HtmlSandboxProfile)
+    ensures
+        profile == spec_strict_html_sandbox(),
+        spec_sandbox_profile_is_strict(profile),
+{
+    HtmlSandboxProfile {
+        opaque_origin: true,
+        allow_scripts: false,
+        allow_same_origin: false,
+        allow_forms: false,
+        allow_popups: false,
+        allow_top_navigation: false,
+        block_external_network: true,
+        allow_source_view_toggle: true,
+    }
+}
+
+pub fn required_sandbox_profile(kind: PreviewKind) -> (profile: Option<HtmlSandboxProfile>)
+    ensures
+        profile == spec_required_sandbox_profile(kind),
+        (kind == PreviewKind::SandboxedHtml) ==> (match profile {
+            Some(p) => spec_sandbox_profile_is_strict(p),
+            None => false,
+        }),
+{
+    match kind {
+        PreviewKind::SandboxedHtml => Some(strict_html_sandbox()),
+        PreviewKind::None
+        | PreviewKind::Image
+        | PreviewKind::Text
+        | PreviewKind::Pdf
+        | PreviewKind::Audio
+        | PreviewKind::Video => None,
+    }
+}
+
 pub fn is_active_content(mime: MimeClass) -> (active: bool)
     ensures
         active == spec_is_active_content(mime),
 {
     match mime {
-        MimeClass::ActiveHtml
+        MimeClass::ActiveMhtml
         | MimeClass::ActiveXhtml
         | MimeClass::ActiveSvg
         | MimeClass::ActiveJavaScript
@@ -581,6 +728,13 @@ pub fn classify_mime(mime: MimeClass, limits: PreviewLimits) -> (kind: PreviewKi
         }
         MimeClass::SafeAudio => PreviewKind::Audio,
         MimeClass::SafeVideo => PreviewKind::Video,
+        MimeClass::SandboxedHtml => {
+            if limits.allow_sandboxed_html {
+                PreviewKind::SandboxedHtml
+            } else {
+                PreviewKind::None
+            }
+        }
         _ => PreviewKind::None,
     }
 }
@@ -602,6 +756,13 @@ pub fn max_bytes_for_kind(kind: PreviewKind, limits: PreviewLimits) -> (max_byte
         }
         PreviewKind::Audio => limits.max_audio_bytes,
         PreviewKind::Video => limits.max_video_bytes,
+        PreviewKind::SandboxedHtml => {
+            if limits.allow_sandboxed_html {
+                limits.max_html_bytes
+            } else {
+                0
+            }
+        }
     }
 }
 
@@ -882,6 +1043,9 @@ pub fn execute_recipient_preview(
                     limits,
                 )
                     && receipt.kind != PreviewKind::None
+                    && receipt.kind == spec_classify_mime(asset.mime_class, limits)
+                    && receipt.max_bytes == spec_max_bytes_for_kind(receipt.kind, limits)
+                    && receipt.sandbox_profile == spec_required_sandbox_profile(receipt.kind)
                     && receipt.blob_cached_for_save
                     && final(share).total_downloads == old(share).total_downloads + 1
                     && *final(recipient_downloads) == *old(recipient_downloads) + 1
@@ -905,6 +1069,7 @@ pub fn execute_recipient_preview(
                     && session.share_id == final(share).share_id
                     && session.asset_id == asset.asset_id
                     && session.preview_kind == receipt.kind
+                    && session.sandbox_profile == receipt.sandbox_profile
                     && session.fetched_from_server
                     && session.local_save_count == 0
             }
@@ -960,9 +1125,11 @@ pub fn execute_recipient_preview(
     };
     *recipient_downloads = next_rec;
 
+    let sandbox_profile = required_sandbox_profile(kind);
     let receipt = PreviewFetchReceipt {
         kind,
         max_bytes,
+        sandbox_profile,
         new_total_downloads: next_total,
         new_recipient_downloads: next_rec,
         blob_cached_for_save: true,
@@ -971,6 +1138,7 @@ pub fn execute_recipient_preview(
         share_id: share.share_id,
         asset_id: asset.asset_id,
         preview_kind: kind,
+        sandbox_profile,
         fetched_from_server: true,
         local_save_count: 0,
     };
@@ -992,6 +1160,7 @@ pub fn save_previewed_blob_locally(
                     && final(session).share_id == old(session).share_id
                     && final(session).asset_id == old(session).asset_id
                     && final(session).preview_kind == old(session).preview_kind
+                    && final(session).sandbox_profile == old(session).sandbox_profile
                     && final(session).fetched_from_server == old(session).fetched_from_server
             }
             Err(reason) => {
@@ -1027,7 +1196,7 @@ pub fn save_previewed_blob_locally(
 // Section 4: Machine-Checked Security & Safety Theorems (zero assume/admit)
 // =========================================================================
 
-/// Theorem 1: Active web content (HTML, XHTML, SVG, JS, plugins, CSS/XSLT) is NEVER
+/// Theorem 1: Active web content (MHTML, XHTML, SVG, JS, plugins, CSS/XSLT) is NEVER
 /// classified as any previewable `PreviewKind`, and NEVER allowed for owners or recipients.
 pub proof fn theorem_active_content_never_browser_rendered(
     mime: MimeClass,
@@ -1091,6 +1260,31 @@ pub proof fn theorem_pdf_disabled_fail_closed(size_bytes: u64, limits: PreviewLi
         spec_evaluate_asset_preview(MimeClass::SafePdf, size_bytes, limits)
             == (PreviewDecision::Denied { reason: PreviewDenialReason::UnsupportedMime }),
         !spec_is_asset_previewable(MimeClass::SafePdf, size_bytes, limits),
+{
+}
+
+/// Corollary 2c: When `allow_sandboxed_html` is false, `SandboxedHtml` fails closed to
+/// `PreviewKind::None` / `UnsupportedMime`.
+pub proof fn theorem_html_disabled_fail_closed(
+    size_bytes: u64,
+    limits: PreviewLimits,
+    asset: AssetMeta,
+    share: &ShareState,
+    caller: CallerContext,
+    recipient_downloads: u64,
+    now: u64,
+)
+    requires
+        !limits.allow_sandboxed_html,
+        asset.mime_class == MimeClass::SandboxedHtml,
+    ensures
+        spec_classify_mime(MimeClass::SandboxedHtml, limits) == PreviewKind::None,
+        spec_max_bytes_for_kind(PreviewKind::SandboxedHtml, limits) == 0,
+        spec_evaluate_asset_preview(MimeClass::SandboxedHtml, size_bytes, limits)
+            == (PreviewDecision::Denied { reason: PreviewDenialReason::UnsupportedMime }),
+        !spec_is_asset_previewable(MimeClass::SandboxedHtml, size_bytes, limits),
+        !spec_can_owner_preview(asset, caller, limits),
+        !spec_can_recipient_preview(share, asset, caller, recipient_downloads, now, limits),
 {
 }
 
@@ -1347,6 +1541,61 @@ pub proof fn theorem_spec_decision_predicate_equivalence(
 {
 }
 
+/// Theorem 8: Mandatory Sandboxed HTML isolation — whenever an HTML asset is allowed for
+/// preview, it MUST yield `PreviewKind::SandboxedHtml`, satisfy `0 < size_bytes <= max_html_bytes`,
+/// and require `Some(profile)` obeying `spec_sandbox_profile_is_strict(profile)`.
+pub proof fn theorem_sandboxed_html_isolation_mandatory(
+    mime: MimeClass,
+    size_bytes: u64,
+    limits: PreviewLimits,
+)
+    ensures
+        (mime == MimeClass::SandboxedHtml
+            && spec_is_asset_previewable(mime, size_bytes, limits)) ==> (
+            limits.allow_sandboxed_html
+                && spec_classify_mime(mime, limits) == PreviewKind::SandboxedHtml
+                && 0 < size_bytes
+                && size_bytes <= limits.max_html_bytes
+                && match spec_required_sandbox_profile(spec_classify_mime(mime, limits)) {
+                    Some(profile) => spec_sandbox_profile_is_strict(profile),
+                    None => false,
+                }
+        ),
+        match spec_evaluate_asset_preview(mime, size_bytes, limits) {
+            PreviewDecision::Allowed { kind: PreviewKind::SandboxedHtml, max_bytes } => {
+                mime == MimeClass::SandboxedHtml
+                    && limits.allow_sandboxed_html
+                    && max_bytes == limits.max_html_bytes
+                    && 0 < size_bytes
+                    && size_bytes <= max_bytes
+                    && match spec_required_sandbox_profile(PreviewKind::SandboxedHtml) {
+                        Some(profile) => spec_sandbox_profile_is_strict(profile),
+                        None => false,
+                    }
+            }
+            _ => true,
+        },
+{
+}
+
+/// Theorem 9: Universal no-script & no-same-origin-HTML safety across ALL `MimeClass`,
+/// `size_bytes`, and `PreviewLimits` — NO preview decision ever permits script execution
+/// or same-origin HTML rendering.
+pub proof fn theorem_no_preview_permits_scripts_or_same_origin_html(
+    mime: MimeClass,
+    size_bytes: u64,
+    limits: PreviewLimits,
+)
+    ensures
+        !spec_preview_permits_scripts(
+            spec_decision_kind(spec_evaluate_asset_preview(mime, size_bytes, limits)),
+        ),
+        !spec_preview_permits_same_origin_html(
+            spec_decision_kind(spec_evaluate_asset_preview(mime, size_bytes, limits)),
+        ),
+{
+}
+
 // =========================================================================
 // Section 5: Verified Executable Correspondence & End-to-End Scenarios
 // =========================================================================
@@ -1354,11 +1603,13 @@ pub proof fn theorem_spec_decision_predicate_equivalence(
 pub fn default_preview_limits() -> (limits: PreviewLimits)
     ensures
         limits.max_text_bytes == PREVIEW_MAX_TEXT_BYTES,
+        limits.max_html_bytes == PREVIEW_MAX_HTML_BYTES,
         limits.max_image_bytes == PREVIEW_MAX_IMAGE_BYTES,
         limits.max_audio_bytes == PREVIEW_MAX_AUDIO_BYTES,
         limits.max_video_bytes == PREVIEW_MAX_VIDEO_BYTES,
         limits.max_pdf_bytes == PREVIEW_MAX_PDF_BYTES,
         limits.allow_pdf,
+        limits.allow_sandboxed_html,
 {
     PreviewLimits {
         max_image_bytes: PREVIEW_MAX_IMAGE_BYTES,
@@ -1366,7 +1617,9 @@ pub fn default_preview_limits() -> (limits: PreviewLimits)
         max_pdf_bytes: PREVIEW_MAX_PDF_BYTES,
         max_audio_bytes: PREVIEW_MAX_AUDIO_BYTES,
         max_video_bytes: PREVIEW_MAX_VIDEO_BYTES,
+        max_html_bytes: PREVIEW_MAX_HTML_BYTES,
         allow_pdf: true,
+        allow_sandboxed_html: true,
     }
 }
 
@@ -1388,6 +1641,9 @@ pub fn verified_exec_matches_spec(
 
     let kind = classify_mime(asset.mime_class, limits);
     assert(kind == spec_classify_mime(asset.mime_class, limits));
+
+    let profile = required_sandbox_profile(kind);
+    assert(profile == spec_required_sandbox_profile(kind));
 
     let cap = max_bytes_for_kind(kind, limits);
     assert(cap == spec_max_bytes_for_kind(kind, limits));
@@ -1606,6 +1862,127 @@ pub fn verified_active_content_and_owner_isolation_flow() {
         kind: PreviewKind::Image,
         max_bytes: PREVIEW_MAX_IMAGE_BYTES,
     }));
+}
+
+/// End-to-end verified Sandboxed HTML isolation & Burn-After-Read flow:
+/// 1. `SandboxedHtml` requires `HtmlSandboxProfile::strict()` (opaque origin, no scripts, no network).
+/// 2. When `allow_sandboxed_html == false`, `SandboxedHtml` fails closed with `UnsupportedMime`.
+/// 3. `ActiveMhtml` and `ActiveXhtml` remain unconditionally `ActiveContentBlocked`.
+/// 4. Recipient Burn-After-Read preview of `SandboxedHtml` attaches strict profile, consumes 1 slot,
+///    supports local cached-Blob save with 0 extra slots, and rejects a second preview with `ShareExhausted`.
+pub fn verified_sandboxed_html_preview_and_isolation_flow() {
+    let limits = default_preview_limits();
+    let disabled_html_limits = PreviewLimits {
+        max_image_bytes: PREVIEW_MAX_IMAGE_BYTES,
+        max_text_bytes: PREVIEW_MAX_TEXT_BYTES,
+        max_pdf_bytes: PREVIEW_MAX_PDF_BYTES,
+        max_audio_bytes: PREVIEW_MAX_AUDIO_BYTES,
+        max_video_bytes: PREVIEW_MAX_VIDEO_BYTES,
+        max_html_bytes: PREVIEW_MAX_HTML_BYTES,
+        allow_pdf: true,
+        allow_sandboxed_html: false,
+    };
+
+    let html_asset = AssetMeta {
+        asset_id: 401,
+        owner_id: 42,
+        mime_class: MimeClass::SandboxedHtml,
+        size_bytes: 2048,
+        is_deleted: false,
+    };
+    let mhtml_asset = AssetMeta {
+        asset_id: 402,
+        owner_id: 42,
+        mime_class: MimeClass::ActiveMhtml,
+        size_bytes: 2048,
+        is_deleted: false,
+    };
+    let xhtml_asset = AssetMeta {
+        asset_id: 403,
+        owner_id: 42,
+        mime_class: MimeClass::ActiveXhtml,
+        size_bytes: 2048,
+        is_deleted: false,
+    };
+
+    // Policy checks: disabled HTML fails closed; MHTML/XHTML remain active-content blocked
+    let d_disabled = evaluate_asset_preview(MimeClass::SandboxedHtml, 2048, disabled_html_limits);
+    assert(d_disabled == (PreviewDecision::Denied { reason: PreviewDenialReason::UnsupportedMime }));
+
+    let d_mhtml = evaluate_asset_preview(mhtml_asset.mime_class, mhtml_asset.size_bytes, limits);
+    assert(d_mhtml == (PreviewDecision::Denied { reason: PreviewDenialReason::ActiveContentBlocked }));
+
+    let d_xhtml = evaluate_asset_preview(xhtml_asset.mime_class, xhtml_asset.size_bytes, limits);
+    assert(d_xhtml == (PreviewDecision::Denied { reason: PreviewDenialReason::ActiveContentBlocked }));
+
+    // Recipient Burn-After-Read preview of SandboxedHtml
+    let mut target_ids: Vec<u64> = Vec::new();
+    target_ids.push(401);
+    let mut share = ShareState {
+        share_id: 88,
+        created_at: 1000,
+        available_from: None,
+        expires_at: Some(5000),
+        max_downloads: Some(1),
+        max_downloads_per_recipient: Some(1),
+        inactivity_timeout_secs: None,
+        total_downloads: 0,
+        last_download_at: None,
+        is_revoked: false,
+        requires_passphrase: false,
+        access_policy: AccessPolicy::PublicLink,
+        target_asset_ids: target_ids,
+    };
+    let caller = CallerContext {
+        is_authenticated: false,
+        user_id: 0,
+        email_id: 0,
+        domain_id: 0,
+        passphrase_verified: false,
+        otp_grant: None,
+    };
+    let mut rec_dl: u64 = 0;
+
+    assert(share.target_asset_ids@[0] == 401);
+    let res = execute_recipient_preview(&mut share, html_asset, caller, &mut rec_dl, 1500, limits);
+    match res {
+        Ok((receipt, mut session)) => {
+            assert(receipt.kind == PreviewKind::SandboxedHtml);
+            assert(receipt.max_bytes == PREVIEW_MAX_HTML_BYTES);
+            match receipt.sandbox_profile {
+                Some(profile) => {
+                    assert(profile.opaque_origin);
+                    assert(!profile.allow_scripts);
+                    assert(!profile.allow_same_origin);
+                    assert(!profile.allow_forms);
+                    assert(!profile.allow_popups);
+                    assert(!profile.allow_top_navigation);
+                    assert(profile.block_external_network);
+                    assert(profile.allow_source_view_toggle);
+                }
+                None => assert(false),
+            }
+            assert(session.sandbox_profile == receipt.sandbox_profile);
+            let saved = save_previewed_blob_locally(&mut session);
+            match saved {
+                Ok(cnt) => {
+                    assert(cnt == 1);
+                    assert(share.total_downloads == 1);
+                }
+                Err(_) => assert(false),
+            }
+        }
+        Err(_) => assert(false),
+    }
+
+    let second = execute_recipient_preview(&mut share, html_asset, caller, &mut rec_dl, 1600, limits);
+    match second {
+        Ok(_) => assert(false),
+        Err(reason) => {
+            assert(reason == PreviewDenialReason::ShareExhausted);
+            assert(share.total_downloads == 1);
+        }
+    }
 }
 
 } // verus!

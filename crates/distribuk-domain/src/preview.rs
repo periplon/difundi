@@ -1,8 +1,11 @@
 //! Pure domain policy for safe in-browser asset preview.
 //!
 //! Mirrors `formal/asset_preview.rs` 1:1 (verified with Verus `--no-cheating`):
-//! - Active web content (`text/html`, `application/xhtml+xml`, `image/svg+xml`, JavaScript,
+//! - Active web content (`application/xhtml+xml`, `image/svg+xml`, JavaScript,
 //!   CSS/XSLT, plugins, MHTML) is unconditionally blocked (`ActiveContentBlocked`).
+//! - HTML (`text/html`, `text/htm`, `application/html`) is permitted ONLY under
+//!   `PreviewKind::SandboxedHtml` with mandatory [`HtmlSandboxProfile::STRICT`] isolation
+//!   (`<iframe sandbox="" srcdoc="...">` + zero-network inner CSP + View Source toggle).
 //! - Unknown, empty, or opaque binary MIME types fail closed (`UnsupportedMimeType`).
 //! - Per-kind byte ceilings prevent browser memory exhaustion.
 //! - Dual magic-byte verification (`verify_magic_bytes`) detects MIME spoofing and HTML-prepended
@@ -12,6 +15,8 @@ use serde::{Deserialize, Serialize};
 
 /// Maximum byte size allowed for in-browser plain/structured text preview (2 MiB).
 pub const PREVIEW_MAX_TEXT_BYTES: u64 = 2 * 1024 * 1024;
+/// Maximum byte size allowed for in-browser sandboxed HTML preview (2 MiB).
+pub const PREVIEW_MAX_HTML_BYTES: u64 = 2 * 1024 * 1024;
 /// Maximum byte size allowed for in-browser raster image preview (20 MiB).
 pub const PREVIEW_MAX_IMAGE_BYTES: u64 = 20 * 1024 * 1024;
 /// Maximum byte size allowed for in-browser audio preview (25 MiB).
@@ -37,8 +42,11 @@ pub enum MimeClass {
     SafeAudio,
     /// Safe browser video formats (MP4, WebM, OGG).
     SafeVideo,
-    /// Active HTML / MHTML (`text/html`, `text/htm`, `application/html`, `message/rfc822`, `multipart/related`).
-    ActiveHtml,
+    /// Sandboxed HTML (`text/html`, `text/htm`, `application/html`), permitted ONLY under strict
+    /// opaque-origin `<iframe sandbox="" srcdoc="...">` isolation with zero-network inner CSP.
+    SandboxedHtml,
+    /// Active MHTML / email archives (`message/rfc822`, `multipart/related`) — ALWAYS blocked.
+    ActiveMhtml,
     /// Active XHTML (`application/xhtml+xml`).
     ActiveXhtml,
     /// Active SVG (`image/svg+xml`, `image/svg`).
@@ -66,7 +74,7 @@ impl MimeClass {
     pub const fn is_active_content(self) -> bool {
         matches!(
             self,
-            Self::ActiveHtml
+            Self::ActiveMhtml
                 | Self::ActiveXhtml
                 | Self::ActiveSvg
                 | Self::ActiveJavaScript
@@ -95,6 +103,34 @@ pub enum PreviewKind {
     Audio,
     Video,
     Pdf,
+    SandboxedHtml,
+}
+
+/// Mandatory browser sandbox isolation profile required for [`PreviewKind::SandboxedHtml`].
+/// Mirrors `HtmlSandboxProfile` in `formal/asset_preview.rs` 1:1.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HtmlSandboxProfile {
+    pub opaque_origin: bool,
+    pub allow_scripts: bool,
+    pub allow_same_origin: bool,
+    pub allow_forms: bool,
+    pub allow_popups: bool,
+    pub allow_top_navigation: bool,
+    pub block_external_network: bool,
+    pub allow_source_view_toggle: bool,
+}
+
+impl HtmlSandboxProfile {
+    pub const STRICT: Self = Self {
+        opaque_origin: true,
+        allow_scripts: false,
+        allow_same_origin: false,
+        allow_forms: false,
+        allow_popups: false,
+        allow_top_navigation: false,
+        block_external_network: true,
+        allow_source_view_toggle: true,
+    };
 }
 
 /// Deterministic denial reason when an asset cannot be previewed in the browser.
@@ -126,7 +162,9 @@ pub struct PreviewLimits {
     pub max_pdf_bytes: u64,
     pub max_audio_bytes: u64,
     pub max_video_bytes: u64,
+    pub max_html_bytes: u64,
     pub allow_pdf: bool,
+    pub allow_sandboxed_html: bool,
 }
 
 impl Default for PreviewLimits {
@@ -142,7 +180,9 @@ impl PreviewLimits {
         max_pdf_bytes: PREVIEW_MAX_PDF_BYTES,
         max_audio_bytes: PREVIEW_MAX_AUDIO_BYTES,
         max_video_bytes: PREVIEW_MAX_VIDEO_BYTES,
+        max_html_bytes: PREVIEW_MAX_HTML_BYTES,
         allow_pdf: true,
+        allow_sandboxed_html: true,
     };
 
     #[must_use]
@@ -160,6 +200,13 @@ impl PreviewLimits {
             }
             PreviewKind::Audio => self.max_audio_bytes,
             PreviewKind::Video => self.max_video_bytes,
+            PreviewKind::SandboxedHtml => {
+                if self.allow_sandboxed_html {
+                    self.max_html_bytes
+                } else {
+                    0
+                }
+            }
         }
     }
 }
@@ -209,12 +256,11 @@ impl PreviewPolicy {
         }
         let canonical = Self::canonicalize_mime(raw);
         match canonical.as_str() {
+            // Sandboxed HTML (strictly isolated via opaque <iframe sandbox="" srcdoc="..."> + View Source)
+            "text/html" | "text/htm" | "application/html" => MimeClass::SandboxedHtml,
+
             // Active / executable web content (ALWAYS blocked)
-            "text/html"
-            | "text/htm"
-            | "application/html"
-            | "message/rfc822"
-            | "multipart/related" => MimeClass::ActiveHtml,
+            "message/rfc822" | "multipart/related" => MimeClass::ActiveMhtml,
             "application/xhtml+xml" => MimeClass::ActiveXhtml,
             "image/svg+xml" | "image/svg" => MimeClass::ActiveSvg,
             "text/javascript"
@@ -296,7 +342,14 @@ impl PreviewPolicy {
             }
             MimeClass::SafeAudio => PreviewKind::Audio,
             MimeClass::SafeVideo => PreviewKind::Video,
-            MimeClass::ActiveHtml
+            MimeClass::SandboxedHtml => {
+                if limits.allow_sandboxed_html {
+                    PreviewKind::SandboxedHtml
+                } else {
+                    PreviewKind::None
+                }
+            }
+            MimeClass::ActiveMhtml
             | MimeClass::ActiveXhtml
             | MimeClass::ActiveSvg
             | MimeClass::ActiveJavaScript
@@ -306,6 +359,20 @@ impl PreviewPolicy {
             | MimeClass::OctetStream
             | MimeClass::ArchiveOrBinary
             | MimeClass::Unknown => PreviewKind::None,
+        }
+    }
+
+    /// Returns the mandatory browser isolation profile for [`PreviewKind::SandboxedHtml`].
+    #[must_use]
+    pub const fn required_sandbox_profile(kind: PreviewKind) -> Option<HtmlSandboxProfile> {
+        match kind {
+            PreviewKind::SandboxedHtml => Some(HtmlSandboxProfile::STRICT),
+            PreviewKind::None
+            | PreviewKind::Text
+            | PreviewKind::Image
+            | PreviewKind::Audio
+            | PreviewKind::Video
+            | PreviewKind::Pdf => None,
         }
     }
 
@@ -438,8 +505,8 @@ impl PreviewPolicy {
                     || (bytes.len() >= 2 && bytes[0] == 0xFF && (bytes[1] & 0xF6) == 0xF0)
             }
 
-            // Text & structured text: must be valid UTF-8 with no NUL bytes
-            _ if cap.kind == PreviewKind::Text => {
+            // Text, structured text & sandboxed HTML: must be valid UTF-8 with no NUL bytes
+            _ if matches!(cap.kind, PreviewKind::Text | PreviewKind::SandboxedHtml) => {
                 !bytes.contains(&0x00) && std::str::from_utf8(bytes).is_ok()
             }
 

@@ -1,0 +1,167 @@
+{
+  "generatedAt": "2026-12-11T17:06:41.272Z",
+  "localesChecked": [
+    "en",
+    "es",
+    "fr",
+    "de",
+    "ja",
+    "ar"
+  ],
+  "totalMissingI18nKeys": 0,
+  "viewsAudited": 4,
+  "totalAxeViolations": 0,
+  "overflowViews": [],
+  "topbarCollisions": [],
+  "modalOverflowIssues": [],
+  "typographyFailures": [],
+  "totalSmallTapTargets": 0,
+  "playwrightSandboxBootstrapBlocks": 18,
+  "consoleErrors": [],
+  "pageErrors": [],
+  "serverErrors": [],
+  "securityProof": {
+    "cspUnchangedVerified": true,
+    "spyServerPositiveControlVerified": true,
+    "hostileVectorsTested": [
+      "inline_script_top_parent_xss_and_fetch",
+      "external_script_src",
+      "img_onload_and_onerror_handlers",
+      "external_img_tracking_pixel",
+      "external_stylesheet_and_css_background_url",
+      "meta_http_equiv_refresh_redirect",
+      "base_tag_hijack_and_same_origin_api_probe",
+      "top_navigation_link_form_post_and_nested_iframe",
+      "link_preconnect_and_dns_prefetch_tcp_side_channel"
+    ],
+    "spyServerHitsDuringHostileRender": 0,
+    "spyTcpConnectionsDuringHostileRender": 0,
+    "expectedChromiumSandboxCspBlocks": 58,
+    "unexpectedConsoleErrors": [],
+    "sandboxAttrEmptyVerified": true,
+    "opaqueOriginContentDocumentNullVerified": true,
+    "zeroHtmlBlobUrlsMinted": true,
+    "safeHeadingAndDataUriPngRendered": true,
+    "viewSourceTextContentAndFocusPreserved": true,
+    "activeMimesStillBlocked": [
+      "application/xhtml+xml",
+      "image/svg+xml",
+      "text/javascript",
+      "message/rfc822"
+    ],
+    "burnAfterReadHtmlGuardrailVerified": true,
+    "zeroExtraNetworkDownloadVerified": true,
+    "xssCanaryUntouched": true,
+    "auditChainAndDiskEncryptionVerified": true
+  },
+  "audits": [
+    {
+      "label": "sandboxed-html-rendered-1440",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "axeViolations": [],
+      "overflow": {
+        "scrollWidth": 1440,
+        "clientWidth": 1440,
+        "hasHorizontalOverflow": false
+      },
+      "typography": {
+        "bodyPx": 15,
+        "h1Count": 1,
+        "maxH1Px": 32,
+        "maxH2Px": 20,
+        "bodyAtLeast14": true,
+        "hierarchyValid": true
+      },
+      "modalIssues": [],
+      "checkedTargets": 6,
+      "smallTargets": [],
+      "topbarCollisions": [],
+      "missingI18nKeys": [],
+      "screenshot": "49-sandboxed-html-rendered-1440.png"
+    },
+    {
+      "label": "sandboxed-html-view-source-1440",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "axeViolations": [],
+      "overflow": {
+        "scrollWidth": 1440,
+        "clientWidth": 1440,
+        "hasHorizontalOverflow": false
+      },
+      "typography": {
+        "bodyPx": 15,
+        "h1Count": 1,
+        "maxH1Px": 32,
+        "maxH2Px": 20,
+        "bodyAtLeast14": true,
+        "hierarchyValid": true
+      },
+      "modalIssues": [],
+      "checkedTargets": 8,
+      "smallTargets": [],
+      "topbarCollisions": [],
+      "missingI18nKeys": [],
+      "screenshot": "50-sandboxed-html-view-source-1440.png"
+    },
+    {
+      "label": "sandboxed-html-mobile-390",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "axeViolations": [],
+      "overflow": {
+        "scrollWidth": 390,
+        "clientWidth": 390,
+        "hasHorizontalOverflow": false
+      },
+      "typography": {
+        "bodyPx": 15,
+        "h1Count": 1,
+        "maxH1Px": 26,
+        "maxH2Px": 20,
+        "bodyAtLeast14": true,
+        "hierarchyValid": true
+      },
+      "modalIssues": [],
+      "checkedTargets": 6,
+      "smallTargets": [],
+      "topbarCollisions": [],
+      "missingI18nKeys": [],
+      "screenshot": "51-sandboxed-html-mobile-390.png"
+    },
+    {
+      "label": "sandboxed-html-arabic-rtl-aaa-125",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "axeViolations": [],
+      "overflow": {
+        "scrollWidth": 1440,
+        "clientWidth": 1440,
+        "hasHorizontalOverflow": false
+      },
+      "typography": {
+        "bodyPx": 18.75,
+        "h1Count": 1,
+        "maxH1Px": 36,
+        "maxH2Px": 25,
+        "bodyAtLeast14": true,
+        "hierarchyValid": true
+      },
+      "modalIssues": [],
+      "checkedTargets": 8,
+      "smallTargets": [],
+      "topbarCollisions": [],
+      "missingI18nKeys": [],
+      "screenshot": "52-sandboxed-html-arabic-rtl-aaa-125.png"
+    }
+  ]
+}
