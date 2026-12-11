@@ -18,6 +18,11 @@ import {
   renderPrivacyRightsView,
 } from './compliance.js';
 import {
+  isPreviewSupported,
+  iconNameForMime,
+  openAssetPreview,
+} from './preview.js';
+import {
   el,
   clear,
   icon,
@@ -150,6 +155,7 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
 
   function cleanup() {
     unmounted = true;
+    closeModal();
     clearShareCountdowns();
     clearLiveAnnounceTimers();
     clearAllCountdowns();
@@ -3187,7 +3193,7 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
                   el(
                     'div',
                     { className: 'cell-primary' },
-                    el('span', { className: 'row-icon' }, icon('file', { size: 17 })),
+                    el('span', { className: 'row-icon' }, icon(iconNameForMime(asset.content_type, asset.preview?.kind), { size: 17 })),
                     el(
                       'div',
                       { className: 'cell-stack' },
@@ -3226,6 +3232,29 @@ export async function renderDashboard(root, { user, publicConfig, health, onSign
                   el(
                     'div',
                     { className: 'row-actions' },
+                    isPreviewSupported(asset)
+                      ? el(
+                          'button',
+                          {
+                            id: `dash-preview-btn-${asset.id}`,
+                            type: 'button',
+                            className: 'icon-btn preview-trigger-btn',
+                            title: t('preview.btnTitle'),
+                            'aria-label': t('preview.btnAria', { name: asset.filename }),
+                            onClick: () =>
+                              openAssetPreview({
+                                asset,
+                                fetchBlob: (signal) =>
+                                  api.fetchOwnerAssetPreviewBlob(asset.id, {
+                                    signal,
+                                    fallbackFilename: asset.filename,
+                                  }),
+                                returnFocusId: `dash-preview-btn-${asset.id}`,
+                              }),
+                          },
+                          icon('eye', { size: 17 }),
+                        )
+                      : null,
                     el(
                       'button',
                       {

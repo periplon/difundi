@@ -302,6 +302,48 @@ const ICON_PATHS = {
     ['path', { d: 'M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2' }],
     ['rect', { x: '6', y: '14', width: '12', height: '8' }],
   ],
+  image: [
+    ['rect', { x: '3', y: '3', width: '18', height: '18', rx: '2', ry: '2' }],
+    ['circle', { cx: '8.5', cy: '8.5', r: '1.5' }],
+    ['polyline', { points: '21 15 16 10 5 21' }],
+  ],
+  music: [
+    ['path', { d: 'M9 18V5l12-2v13' }],
+    ['circle', { cx: '6', cy: '18', r: '3' }],
+    ['circle', { cx: '18', cy: '16', r: '3' }],
+  ],
+  film: [
+    ['rect', { x: '2', y: '2', width: '20', height: '20', rx: '2.18', ry: '2.18' }],
+    ['line', { x1: '7', y1: '2', x2: '7', y2: '22' }],
+    ['line', { x1: '17', y1: '2', x2: '17', y2: '22' }],
+    ['line', { x1: '2', y1: '12', x2: '22', y2: '12' }],
+    ['line', { x1: '2', y1: '7', x2: '7', y2: '7' }],
+    ['line', { x1: '2', y1: '17', x2: '7', y2: '17' }],
+    ['line', { x1: '17', y1: '17', x2: '22', y2: '17' }],
+    ['line', { x1: '17', y1: '7', x2: '22', y2: '7' }],
+  ],
+  code: [
+    ['polyline', { points: '16 18 22 12 16 6' }],
+    ['polyline', { points: '8 6 2 12 8 18' }],
+  ],
+  wrapText: [
+    ['line', { x1: '3', y1: '6', x2: '21', y2: '6' }],
+    ['path', { d: 'M3 12h15a3 3 0 1 1 0 6h-4' }],
+    ['polyline', { points: '16 16 14 18 16 20' }],
+    ['line', { x1: '3', y1: '18', x2: '10', y2: '18' }],
+  ],
+  maximize: [
+    ['path', { d: 'M8 3H5a2 2 0 0 0-2 2v3' }],
+    ['path', { d: 'M21 8V5a2 2 0 0 0-2-2h-3' }],
+    ['path', { d: 'M3 16v3a2 2 0 0 0 2 2h3' }],
+    ['path', { d: 'M16 21h3a2 2 0 0 0 2-2v-3' }],
+  ],
+  minimize: [
+    ['path', { d: 'M8 3v3a2 2 0 0 1-2 2H3' }],
+    ['path', { d: 'M21 8h-3a2 2 0 0 1-2-2V3' }],
+    ['path', { d: 'M3 16h3a2 2 0 0 1 2 2v3' }],
+    ['path', { d: 'M16 21v-3a2 2 0 0 1 2-2h3' }],
+  ],
 };
 
 /**
@@ -874,7 +916,7 @@ let activeModalState = null;
 export function getFocusableElements(container) {
   return Array.from(
     container.querySelectorAll(
-      'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), [tabindex]:not([tabindex="-1"])',
+      'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), audio[controls], video[controls], iframe, [tabindex]:not([tabindex="-1"])',
     ),
   ).filter((node) => node.offsetParent !== null);
 }
@@ -914,7 +956,22 @@ function handleModalKeydown(e) {
   }
 }
 
-export function openModal({ title, subtitle = '', body, footer = null, size = 'md', onClose = null }) {
+export function openModal({
+  title,
+  subtitle = '',
+  headerMeta = null,
+  body,
+  footer = null,
+  size = 'md',
+  dialogClass = '',
+  backdropClass = '',
+  bodyClass = '',
+  footerClass = '',
+  initialFocus = 'first',
+  returnFocusId = null,
+  returnFocusFallbackId = 'main-content',
+  onClose = null,
+}) {
   const root = document.getElementById('modal-root');
   if (!root) return;
 
@@ -944,17 +1001,24 @@ export function openModal({ title, subtitle = '', body, footer = null, size = 'm
       { className: 'modal-header-copy' },
       el('h2', { id: titleId, className: 'modal-title' }, title),
       subtitle ? el('p', { className: 'modal-subtitle' }, subtitle) : null,
+      headerMeta ? el('div', { className: 'modal-header-meta' }, headerMeta) : null,
     ),
     closeBtn,
   );
 
-  const bodyWrap = el('div', { className: 'modal-body', tabindex: '0' }, body);
-  const footerWrap = footer ? el('div', { className: 'modal-footer' }, footer) : null;
+  const bodyWrap = el(
+    'div',
+    { className: ['modal-body', bodyClass].filter(Boolean).join(' '), tabindex: '0' },
+    body,
+  );
+  const footerWrap = footer
+    ? el('div', { className: ['modal-footer', footerClass].filter(Boolean).join(' ') }, footer)
+    : null;
 
   const dialog = el(
     'div',
     {
-      className: `modal-dialog modal-${size}`,
+      className: [`modal-dialog`, `modal-${size}`, dialogClass].filter(Boolean).join(' '),
       role: 'dialog',
       'aria-modal': 'true',
       'aria-labelledby': titleId,
@@ -968,7 +1032,7 @@ export function openModal({ title, subtitle = '', body, footer = null, size = 'm
   const backdrop = el(
     'div',
     {
-      className: 'modal-backdrop',
+      className: ['modal-backdrop', backdropClass].filter(Boolean).join(' '),
       onClick: (e) => {
         if (e.target === backdrop) closeModal();
       },
@@ -982,10 +1046,15 @@ export function openModal({ title, subtitle = '', body, footer = null, size = 'm
   document.body.classList.add('modal-open');
   setBackgroundInert(true);
 
-  activeModalState = { dialog, triggerEl, onClose };
+  activeModalState = { dialog, triggerEl, returnFocusId, returnFocusFallbackId, onClose };
   document.addEventListener('keydown', handleModalKeydown);
 
   window.requestAnimationFrame(() => {
+    if (!activeModalState || activeModalState.dialog !== dialog) return;
+    if (initialFocus === 'close' && closeBtn.isConnected) {
+      closeBtn.focus();
+      return;
+    }
     const focusables = getFocusableElements(dialog);
     if (focusables.length > 0) {
       focusables[0].focus();
@@ -999,7 +1068,7 @@ export function closeModal() {
   const root = document.getElementById('modal-root');
   if (!root || !activeModalState) return;
 
-  const { triggerEl, onClose } = activeModalState;
+  const { triggerEl, returnFocusId, returnFocusFallbackId, onClose } = activeModalState;
   activeModalState = null;
 
   document.removeEventListener('keydown', handleModalKeydown);
@@ -1015,8 +1084,28 @@ export function closeModal() {
   if (typeof onClose === 'function') {
     onClose();
   }
-  if (triggerEl && triggerEl.isConnected) {
+  if (
+    triggerEl
+    && triggerEl !== document.body
+    && triggerEl !== document.documentElement
+    && triggerEl.isConnected
+    && !triggerEl.disabled
+  ) {
     triggerEl.focus();
+    return;
+  }
+  if (returnFocusId) {
+    const byId = document.getElementById(returnFocusId);
+    if (byId && byId.isConnected && !byId.disabled) {
+      byId.focus();
+      return;
+    }
+  }
+  if (returnFocusFallbackId) {
+    const fallback = document.getElementById(returnFocusFallbackId);
+    if (fallback && fallback.isConnected) {
+      fallback.focus();
+    }
   }
 }
 

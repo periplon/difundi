@@ -210,6 +210,7 @@ pub struct SharedAssetSummary {
     pub content_type: String,
     pub size_bytes: u64,
     pub sha256: Sha256Hex,
+    pub preview: distribuk_domain::PreviewCapability,
 }
 
 /// Sanitized share metadata returned by `GET /api/shares/{token}/info` and `verify-passphrase`.

@@ -10,6 +10,7 @@ import * as api from './api.js';
 import { t, isRtl, onLocaleChange, renderLanguageSwitcher } from './i18n/index.js';
 import { renderA11yTrigger } from './a11y.js';
 import { onComplianceChange, renderComplianceFooter } from './compliance.js';
+import { isPreviewSupported, iconNameForMime, openAssetPreview } from './preview.js';
 import {
   el,
   clear,
@@ -26,6 +27,7 @@ import {
   describeAccessPolicy,
   copyToClipboard,
   showToast,
+  confirmDialog,
   registerCountdown,
   clearAllCountdowns,
   announce,
@@ -1172,9 +1174,62 @@ export async function renderSharePortal(root, token) {
         )
       : null;
 
+    const hasDownloadLimit = info.remaining_downloads !== null && info.remaining_downloads !== undefined;
+    const remainingCount = hasDownloadLimit ? Number(info.remaining_downloads) : null;
+    const hasAnyPreviewable = assets.some((a) => isPreviewSupported(a));
+
+    async function handleAssetPreview(asset) {
+      if (downloadingId) return;
+      if (remainingCount === 1) {
+        const confirmed = await confirmDialog({
+          title: t('preview.burnConfirmTitle'),
+          message: t('preview.burnConfirmMessage', { name: asset.filename || t('portal.unnamedAsset') }),
+          confirmLabel: t('preview.burnConfirmBtn'),
+          cancelLabel: t('common.cancel'),
+          tone: 'primary',
+        });
+        if (!confirmed) return;
+      }
+      openAssetPreview({
+        asset,
+        fetchBlob: (signal) =>
+          api.fetchSharedAssetPreviewBlob(token, asset.id, {
+            passphrase: inMemoryPassphrase,
+            signal,
+            fallbackFilename: asset.filename || t('portal.unnamedAsset'),
+          }),
+        returnFocusId: `portal-preview-btn-${asset.id}`,
+        returnFocusFallbackId: 'main-content',
+        isLimitedShare: hasDownloadLimit,
+        onFetched: () => {
+          refreshShareInfo();
+        },
+      });
+    }
+
+    const previewQuotaNotice = hasDownloadLimit && hasAnyPreviewable
+      ? el(
+          'div',
+          {
+            id: 'portal-preview-quota-note',
+            className: `inline-alert ${remainingCount === 1 ? 'inline-alert-warning' : 'inline-alert-info'} portal-preview-quota-note`,
+            role: 'note',
+          },
+          icon(remainingCount === 1 ? 'flame' : 'alert', { size: 18 }),
+          el(
+            'span',
+            null,
+            remainingCount === 1
+              ? t('preview.portalBurnNotice')
+              : t('preview.portalLimitedNotice', { count: formatNumber(remainingCount) }),
+          ),
+        )
+      : null;
+
     const fileRows = assets.map((asset) => {
       const isBusy = downloadingId === asset.id;
       const hashPrefix = truncateHash(asset.sha256, 12, 8);
+      const canPreview = isPreviewSupported(asset);
 
       return el(
         'li',
@@ -1182,7 +1237,7 @@ export async function renderSharePortal(root, token) {
         el(
           'div',
           { className: 'portal-file-main' },
-          el('div', { className: 'portal-file-icon' }, icon('file', { size: 20 })),
+          el('div', { className: 'portal-file-icon' }, icon(iconNameForMime(asset.content_type, asset.preview?.kind), { size: 20 })),
           el(
             'div',
             { className: 'portal-file-info' },
@@ -1215,6 +1270,22 @@ export async function renderSharePortal(root, token) {
         el(
           'div',
           { className: 'portal-file-actions' },
+          canPreview
+            ? el(
+                'button',
+                {
+                  id: `portal-preview-btn-${asset.id}`,
+                  type: 'button',
+                  className: 'btn btn-secondary preview-trigger-btn',
+                  disabled: Boolean(downloadingId),
+                  'aria-label': t('preview.btnAria', { name: asset.filename || t('portal.unnamedAsset') }),
+                  'aria-describedby': previewQuotaNotice ? 'portal-preview-quota-note' : null,
+                  onClick: () => handleAssetPreview(asset),
+                },
+                icon('eye', { size: 16 }),
+                el('span', null, t('preview.btn')),
+              )
+            : null,
           el(
             'button',
             {
@@ -1256,6 +1327,7 @@ export async function renderSharePortal(root, token) {
         icon('shieldCheck', { size: 16 }),
         el('span', null, t('portal.securityStrip')),
       ),
+      previewQuotaNotice,
       assets.length > 0
         ? el('ul', { className: 'portal-file-list', 'aria-label': t('portal.sharedFilesAria') }, fileRows)
         : el(
