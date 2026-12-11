@@ -2469,3 +2469,309 @@ async fn email_otp_http_endpoints_scoped_cookie_2fa_and_anti_enumeration() {
     let body_bytes = axum::body::to_bytes(dl_ok.into_body(), usize::MAX).await.unwrap();
     assert_eq!(body_bytes.as_ref(), b"OTP-HTTP-SECRET-CONTENT");
 }
+
+#[tokio::test]
+async fn asset_preview_csp_dto_magic_byte_header_and_burn_after_read_guardrails() {
+    let app = build_test_app(RateLimitConfig::default(), false);
+    let (cookie, csrf) = login_with_csrf(&app, "ok-code").await;
+
+    // 1. Verify hardened CSP header includes blob: for img/media/frame + object-src 'none'
+    //    while strictly preserving script-src 'self' and frame-ancestors 'none'.
+    let home = app
+        .clone()
+        .oneshot(Request::get("/").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    let csp = home
+        .headers()
+        .get(header::CONTENT_SECURITY_POLICY)
+        .unwrap()
+        .to_str()
+        .unwrap();
+    assert!(csp.contains("script-src 'self'"), "CSP must lock script-src to 'self': {csp}");
+    assert!(!csp.contains("script-src 'self' blob:"), "script-src must never allow blob:");
+    assert!(csp.contains("img-src 'self' https: data: blob:"), "CSP img-src: {csp}");
+    assert!(csp.contains("media-src 'self' blob:"), "CSP media-src: {csp}");
+    assert!(csp.contains("frame-src blob:"), "CSP frame-src: {csp}");
+    assert!(csp.contains("object-src 'none'"), "CSP object-src: {csp}");
+    assert!(csp.contains("frame-ancestors 'none'"), "CSP frame-ancestors: {csp}");
+    assert!(csp.contains("base-uri 'self'"), "CSP base-uri: {csp}");
+    assert!(csp.contains("form-action 'self'"), "CSP form-action: {csp}");
+
+    // Helper to upload multipart bytes with explicit content type
+    let upload_file = |app: axum::Router,
+                       cookie: String,
+                       csrf: String,
+                       filename: &'static str,
+                       mime: &'static str,
+                       bytes: &'static [u8]| async move {
+        let boundary = "----DistribukPreviewTestBoundary";
+        let mut body = Vec::new();
+        body.extend_from_slice(
+            format!(
+                "--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{filename}\"\r\nContent-Type: {mime}\r\n\r\n"
+            )
+            .as_bytes(),
+        );
+        body.extend_from_slice(bytes);
+        body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
+        let resp = app
+            .oneshot(
+                Request::post("/api/assets")
+                    .header(header::COOKIE, cookie)
+                    .header("x-distribuk-csrf", "1")
+                    .header("x-csrf-token", csrf)
+                    .header(
+                        header::CONTENT_TYPE,
+                        format!("multipart/form-data; boundary={boundary}"),
+                    )
+                    .body(Body::from(body))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::CREATED);
+        body_json(resp).await
+    };
+
+    // 2. Upload valid PNG, spoofed HTML-as-PDF polyglot, active HTML XSS, active SVG XSS, and .bin
+    let png_json = upload_file(
+        app.clone(),
+        cookie.clone(),
+        csrf.clone(),
+        "valid.png",
+        "image/png",
+        b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01",
+    )
+    .await;
+    assert_eq!(png_json["preview"]["supported"], true);
+    assert_eq!(png_json["preview"]["kind"], "image");
+
+    let spoofed_pdf_json = upload_file(
+        app.clone(),
+        cookie.clone(),
+        csrf.clone(),
+        "spoofed.pdf",
+        "application/pdf",
+        b"<html><script>alert(1)</script>%PDF-1.4\n",
+    )
+    .await;
+    assert_eq!(spoofed_pdf_json["preview"]["supported"], true);
+    assert_eq!(spoofed_pdf_json["preview"]["kind"], "pdf");
+
+    let html_json = upload_file(
+        app.clone(),
+        cookie.clone(),
+        csrf.clone(),
+        "xss.html",
+        "text/html",
+        b"<script>window.__xss=1</script>",
+    )
+    .await;
+    assert_eq!(html_json["preview"]["supported"], false);
+    assert_eq!(html_json["preview"]["kind"], "none");
+    assert_eq!(html_json["preview"]["reason"], "active_content_blocked");
+
+    let svg_json = upload_file(
+        app.clone(),
+        cookie.clone(),
+        csrf.clone(),
+        "xss.svg",
+        "image/svg+xml",
+        b"<svg onload='window.__xss=1'></svg>",
+    )
+    .await;
+    assert_eq!(svg_json["preview"]["supported"], false);
+    assert_eq!(svg_json["preview"]["reason"], "active_content_blocked");
+
+    let bin_json = upload_file(
+        app.clone(),
+        cookie.clone(),
+        csrf.clone(),
+        "fw.bin",
+        "application/octet-stream",
+        &[0xDE, 0xAD, 0xBE, 0xEF],
+    )
+    .await;
+    assert_eq!(bin_json["preview"]["supported"], false);
+    assert_eq!(bin_json["preview"]["reason"], "unsupported_mime_type");
+
+    // 3. Owner download emits X-Distribuk-Preview-Verified: 1 for valid PNG and 0 for spoofed HTML-as-PDF
+    //    while keeping Content-Disposition: attachment & X-Content-Type-Options: nosniff.
+    let png_id = png_json["id"].as_str().unwrap();
+    let png_dl = app
+        .clone()
+        .oneshot(
+            Request::get(format!("/api/assets/{png_id}/download"))
+                .header(header::COOKIE, &cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(png_dl.status(), StatusCode::OK);
+    assert_eq!(png_dl.headers().get("x-distribuk-preview-verified").unwrap(), "1");
+    assert_eq!(png_dl.headers().get(header::CACHE_CONTROL).unwrap(), "no-store");
+    assert!(png_dl
+        .headers()
+        .get(header::CONTENT_DISPOSITION)
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .starts_with("attachment;"));
+    assert_eq!(png_dl.headers().get(header::X_CONTENT_TYPE_OPTIONS).unwrap(), "nosniff");
+
+    // Non-owner MUST be blocked with 403 Forbidden from downloading/previewing owner asset
+    let other_cookie = login_with_code(&app, "non-admin-code").await;
+    let foreign_dl = app
+        .clone()
+        .oneshot(
+            Request::get(format!("/api/assets/{png_id}/download"))
+                .header(header::COOKIE, &other_cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(foreign_dl.status(), StatusCode::FORBIDDEN);
+
+    // Active HTML, SVG, and opaque binary downloads MUST emit X-Distribuk-Preview-Verified: 0
+    for blocked_id in [
+        html_json["id"].as_str().unwrap(),
+        svg_json["id"].as_str().unwrap(),
+        bin_json["id"].as_str().unwrap(),
+    ] {
+        let blocked_dl = app
+            .clone()
+            .oneshot(
+                Request::get(format!("/api/assets/{blocked_id}/download"))
+                    .header(header::COOKIE, &cookie)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(blocked_dl.status(), StatusCode::OK);
+        assert_eq!(blocked_dl.headers().get("x-distribuk-preview-verified").unwrap(), "0");
+        assert_eq!(blocked_dl.headers().get(header::CACHE_CONTROL).unwrap(), "no-store");
+    }
+
+    let spoofed_id = spoofed_pdf_json["id"].as_str().unwrap();
+    let spoofed_dl = app
+        .clone()
+        .oneshot(
+            Request::get(format!("/api/assets/{spoofed_id}/download"))
+                .header(header::COOKIE, &cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(spoofed_dl.status(), StatusCode::OK);
+    assert_eq!(
+        spoofed_dl.headers().get("x-distribuk-preview-verified").unwrap(),
+        "0",
+        "HTML-prepended %PDF- polyglot must fail magic-byte verification header"
+    );
+
+    // 4. Burn-After-Read share exposes `preview` capability in PublicShareInfo and strictly exhausts after 1 fetch
+    let share_resp = app
+        .clone()
+        .oneshot(
+            Request::post("/api/shares")
+                .header(header::COOKIE, &cookie)
+                .header("x-distribuk-csrf", "1")
+                .header("x-csrf-token", &csrf)
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    serde_json::json!({
+                        "target": { "type": "single_asset", "asset_id": png_id },
+                        "title": "Burn Preview PNG",
+                        "access_policy": { "type": "public_link" },
+                        "expiration_policy": { "max_downloads": 1 }
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(share_resp.status(), StatusCode::CREATED);
+    let share_token = body_json(share_resp).await["token"].as_str().unwrap().to_owned();
+
+    let info_resp = app
+        .clone()
+        .oneshot(
+            Request::get(format!("/api/shares/{share_token}/info"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(info_resp.status(), StatusCode::OK);
+    let info_json = body_json(info_resp).await;
+    assert_eq!(info_json["assets"][0]["preview"]["supported"], true);
+    assert_eq!(info_json["assets"][0]["preview"]["kind"], "image");
+
+    let dl1 = app
+        .clone()
+        .oneshot(
+            Request::get(format!("/api/shares/{share_token}/download/{png_id}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(dl1.status(), StatusCode::OK);
+    assert_eq!(dl1.headers().get("x-distribuk-preview-verified").unwrap(), "1");
+
+    let dl2 = app
+        .clone()
+        .oneshot(
+            Request::get(format!("/api/shares/{share_token}/download/{png_id}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(dl2.status(), StatusCode::GONE);
+
+    // 5. Passphrase-locked share MUST hide assets & preview metadata until passphrase is verified
+    let locked_share_resp = app
+        .clone()
+        .oneshot(
+            Request::post("/api/shares")
+                .header(header::COOKIE, &cookie)
+                .header("x-distribuk-csrf", "1")
+                .header("x-csrf-token", &csrf)
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    serde_json::json!({
+                        "target": { "type": "single_asset", "asset_id": png_id },
+                        "title": "Locked Preview PNG",
+                        "access_policy": { "type": "public_link" },
+                        "passphrase": "PreviewLock2026!",
+                        "expiration_policy": {}
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(locked_share_resp.status(), StatusCode::CREATED);
+    let locked_token = body_json(locked_share_resp).await["token"].as_str().unwrap().to_owned();
+    let locked_info = app
+        .clone()
+        .oneshot(
+            Request::get(format!("/api/shares/{locked_token}/info"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(locked_info.status(), StatusCode::OK);
+    let locked_json = body_json(locked_info).await;
+    assert_eq!(locked_json["requires_passphrase"], true);
+    assert_eq!(locked_json["assets"].as_array().unwrap().len(), 0);
+}

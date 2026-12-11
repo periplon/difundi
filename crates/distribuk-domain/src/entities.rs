@@ -107,6 +107,20 @@ impl Asset {
     pub fn is_deleted(&self) -> bool {
         self.deleted_at.is_some()
     }
+
+    /// Computes server-authoritative in-browser preview eligibility for this asset.
+    #[must_use]
+    pub fn preview_capability(&self) -> crate::PreviewCapability {
+        if self.is_deleted() {
+            return crate::PreviewCapability {
+                supported: false,
+                kind: crate::PreviewKind::None,
+                max_bytes: 0,
+                reason: Some(crate::PreviewBlockReason::AssetDeleted),
+            };
+        }
+        crate::PreviewPolicy::evaluate(&self.content_type, self.size_bytes)
+    }
 }
 
 /// Strictly allowlisted safe text/structured MIME types for pasted-text asset creation.

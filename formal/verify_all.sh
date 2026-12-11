@@ -20,6 +20,7 @@ PROOFS=(
     "${SCRIPT_DIR}/quota_enforcement.rs"
     "${SCRIPT_DIR}/audit_chain.rs"
     "${SCRIPT_DIR}/compliance_and_consent.rs"
+    "${SCRIPT_DIR}/asset_preview.rs"
 )
 
 for proof_file in "${PROOFS[@]}"; do

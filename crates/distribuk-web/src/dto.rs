@@ -65,10 +65,12 @@ pub struct AssetDto {
     pub sha256: Sha256Hex,
     pub group_id: Option<GroupId>,
     pub created_at: DateTime<Utc>,
+    pub preview: distribuk_domain::PreviewCapability,
 }
 
 impl From<Asset> for AssetDto {
     fn from(a: Asset) -> Self {
+        let preview = a.preview_capability();
         Self {
             id: a.id,
             filename: a.filename.as_str().to_owned(),
@@ -77,6 +79,7 @@ impl From<Asset> for AssetDto {
             sha256: a.sha256,
             group_id: a.group_id,
             created_at: a.created_at,
+            preview,
         }
     }
 }

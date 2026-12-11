@@ -282,6 +282,9 @@ pub fn build_file_download_response(file: DownloadedFile) -> Response {
     let content_disposition =
         format!("attachment; filename=\"{safe_ascii}\"; filename*=UTF-8''{encoded_utf8}");
 
+    let preview_verified =
+        distribuk_domain::PreviewPolicy::verify_magic_bytes(&file.content_type, &file.bytes);
+
     let mut resp = (StatusCode::OK, file.bytes).into_response();
     let headers = resp.headers_mut();
     if let Ok(ct) = HeaderValue::from_str(&file.content_type) {
@@ -298,6 +301,10 @@ pub fn build_file_download_response(file: DownloadedFile) -> Response {
     if let Ok(sha) = HeaderValue::from_str(file.sha256.as_str()) {
         headers.insert(HeaderName::from_static("x-content-sha256"), sha);
     }
+    headers.insert(
+        HeaderName::from_static("x-distribuk-preview-verified"),
+        HeaderValue::from_static(if preview_verified { "1" } else { "0" }),
+    );
     headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     resp
 }

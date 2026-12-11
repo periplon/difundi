@@ -56,6 +56,8 @@ const KNOWN_ERROR_CODES = new Set([
   'SHARE_NOT_YET_AVAILABLE',
   'RATE_LIMITED',
   'RECIPIENT_DOWNLOAD_LIMIT_REACHED',
+  'PREVIEW_UNSUPPORTED',
+  'PREVIEW_TOO_LARGE',
   'INTERNAL_ERROR',
 ]);
 
@@ -176,7 +178,7 @@ function parseFilenameFromContentDisposition(headerValue, fallback) {
   return fallback;
 }
 
-function triggerBlobDownload(blob, filename) {
+export function triggerBlobDownload(blob, filename) {
   const objectUrl = URL.createObjectURL(blob);
   const anchor = document.createElement('a');
   anchor.href = objectUrl;
@@ -188,6 +190,43 @@ function triggerBlobDownload(blob, filename) {
     URL.revokeObjectURL(objectUrl);
     if (anchor.parentNode) anchor.parentNode.removeChild(anchor);
   }, 1500);
+}
+
+async function fetchAssetBytes(path, { headers = {}, signal = undefined, fallbackFilename = 'download' } = {}) {
+  let res;
+  try {
+    res = await fetch(path, {
+      method: 'GET',
+      credentials: 'same-origin',
+      headers,
+      signal,
+    });
+  } catch (err) {
+    if (err && err.name === 'AbortError') {
+      throw new ApiError(0, 'ABORTED', t('error.ABORTED'));
+    }
+    throw err;
+  }
+  if (!res.ok) {
+    throw await parseErrorResponse(res);
+  }
+  let buffer;
+  try {
+    buffer = await res.arrayBuffer();
+  } catch (err) {
+    if (err && err.name === 'AbortError') {
+      throw new ApiError(0, 'ABORTED', t('error.ABORTED'));
+    }
+    throw err;
+  }
+  const bytes = new Uint8Array(buffer);
+  const cd = res.headers.get('content-disposition');
+  const filename = parseFilenameFromContentDisposition(cd, fallbackFilename);
+  const contentType = res.headers.get('content-type') || 'application/octet-stream';
+  const sha256 = res.headers.get('x-content-sha256') || null;
+  const previewVerified = res.headers.get('x-distribuk-preview-verified') === '1';
+  const blob = new Blob([bytes], { type: 'application/octet-stream' });
+  return { blob, bytes, filename, contentType, sha256, previewVerified, size: bytes.byteLength };
 }
 
 async function fetchAndDownload(path, { headers = {}, fallbackFilename = 'download' } = {}) {
@@ -254,6 +293,13 @@ export function deleteAsset(assetId) {
 export function ownerDownloadAsset(assetId, filename) {
   return fetchAndDownload(`/api/assets/${encodeURIComponent(assetId)}/download`, {
     fallbackFilename: filename || 'asset.bin',
+  });
+}
+
+export function fetchOwnerAssetPreviewBlob(assetId, { signal = undefined, fallbackFilename = 'asset.bin' } = {}) {
+  return fetchAssetBytes(`/api/assets/${encodeURIComponent(assetId)}/download`, {
+    signal,
+    fallbackFilename,
   });
 }
 
@@ -427,6 +473,21 @@ export function downloadSharedAsset(token, assetId, { passphrase = null, filenam
   return fetchAndDownload(
     `/api/shares/${encodeURIComponent(token)}/download/${encodeURIComponent(assetId)}`,
     { headers, fallbackFilename: filename },
+  );
+}
+
+export function fetchSharedAssetPreviewBlob(
+  token,
+  assetId,
+  { passphrase = null, signal = undefined, fallbackFilename = 'download' } = {},
+) {
+  const headers = {};
+  if (passphrase) {
+    headers['X-Share-Passphrase'] = passphrase;
+  }
+  return fetchAssetBytes(
+    `/api/shares/${encodeURIComponent(token)}/download/${encodeURIComponent(assetId)}`,
+    { headers, signal, fallbackFilename },
   );
 }
 

@@ -12,6 +12,7 @@ pub mod error;
 pub mod i18n;
 pub mod otp;
 pub mod policy;
+pub mod preview;
 pub mod quota;
 pub mod value_objects;
 
@@ -44,6 +45,11 @@ pub use otp::{
     OTP_SHARE_SEND_WINDOW_SECS, OTP_TTL_SECS, OtpChallenge, OtpShareGrant, validate_otp_code,
 };
 pub use policy::{AccessPolicy, ExpirationPolicy, ShareLifecycleState};
+pub use preview::{
+    MimeClass, PREVIEW_MAX_AUDIO_BYTES, PREVIEW_MAX_IMAGE_BYTES, PREVIEW_MAX_PDF_BYTES,
+    PREVIEW_MAX_TEXT_BYTES, PREVIEW_MAX_VIDEO_BYTES, PreviewBlockReason, PreviewCapability,
+    PreviewKind, PreviewLimits, PreviewPolicy,
+};
 pub use quota::{
     DEFAULT_MAX_GROUP_BYTES, DEFAULT_MAX_SINGLE_ASSET_BYTES, DEFAULT_USER_QUOTA_BYTES, QuotaConfig,
     QuotaOverride, QuotaPolicy, UserQuotaStatus,

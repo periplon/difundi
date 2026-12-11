@@ -1,0 +1,219 @@
+{
+  "generatedAt": "2026-12-11T14:51:23.897Z",
+  "localesChecked": [
+    "en",
+    "es",
+    "fr",
+    "de",
+    "ja",
+    "ar"
+  ],
+  "totalMissingI18nKeys": 0,
+  "viewsAudited": 6,
+  "totalAxeViolations": 0,
+  "overflowViews": [],
+  "topbarCollisions": [],
+  "tableWrapOverflows": [],
+  "modalOverflowIssues": [],
+  "typographyFailures": [],
+  "totalSmallTapTargets": 0,
+  "consoleErrors": [],
+  "pageErrors": [],
+  "serverErrors": [],
+  "previewSecurity": {
+    "mimeCategoriesVerified": [
+      "image/png",
+      "application/json",
+      "text/markdown",
+      "audio/wav",
+      "application/pdf"
+    ],
+    "activeContentBlocked": [
+      "text/html",
+      "image/svg+xml"
+    ],
+    "spoofedPdfPolyglotBlocked": true,
+    "unsupportedBinarySafe": [
+      "application/octet-stream"
+    ],
+    "xssCanaryUntouched": true,
+    "zeroExtraNetworkDownloadVerified": true,
+    "blobUrlsCreated": 4,
+    "blobUrlsRevoked": 4,
+    "danglingBlobUrls": 0,
+    "abortControllerCleanCloseVerified": true,
+    "burnAfterReadGuardrailVerified": true,
+    "cspAndSecurityHeadersVerified": true,
+    "focusRestorationVerified": true
+  },
+  "audits": [
+    {
+      "label": "preview-owner-image-modal-1440",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "axeViolations": [],
+      "overflow": {
+        "scrollWidth": 1440,
+        "clientWidth": 1440,
+        "hasHorizontalOverflow": false
+      },
+      "typography": {
+        "bodyPx": 15,
+        "h1Count": 1,
+        "maxH1Px": 32,
+        "maxH2Px": 20,
+        "bodyAtLeast14": true,
+        "hierarchyValid": true
+      },
+      "modalIssues": [],
+      "checkedTargets": 5,
+      "smallTargets": [],
+      "topbarCollisions": [],
+      "tableWrapOverflows": [],
+      "missingI18nKeys": [],
+      "screenshot": "43-preview-owner-image-modal-1440.png"
+    },
+    {
+      "label": "preview-owner-json-text-1440",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "axeViolations": [],
+      "overflow": {
+        "scrollWidth": 1440,
+        "clientWidth": 1440,
+        "hasHorizontalOverflow": false
+      },
+      "typography": {
+        "bodyPx": 15,
+        "h1Count": 1,
+        "maxH1Px": 32,
+        "maxH2Px": 20,
+        "bodyAtLeast14": true,
+        "hierarchyValid": true
+      },
+      "modalIssues": [],
+      "checkedTargets": 7,
+      "smallTargets": [],
+      "topbarCollisions": [],
+      "tableWrapOverflows": [],
+      "missingI18nKeys": [],
+      "screenshot": "44-preview-owner-json-text-1440.png"
+    },
+    {
+      "label": "preview-owner-audio-modal-1440",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "axeViolations": [],
+      "overflow": {
+        "scrollWidth": 1440,
+        "clientWidth": 1440,
+        "hasHorizontalOverflow": false
+      },
+      "typography": {
+        "bodyPx": 15,
+        "h1Count": 1,
+        "maxH1Px": 32,
+        "maxH2Px": 20,
+        "bodyAtLeast14": true,
+        "hierarchyValid": true
+      },
+      "modalIssues": [],
+      "checkedTargets": 4,
+      "smallTargets": [],
+      "topbarCollisions": [],
+      "tableWrapOverflows": [],
+      "missingI18nKeys": [],
+      "screenshot": "45-preview-owner-audio-modal-1440.png"
+    },
+    {
+      "label": "preview-portal-hybrid-modal-1440",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "axeViolations": [],
+      "overflow": {
+        "scrollWidth": 1440,
+        "clientWidth": 1440,
+        "hasHorizontalOverflow": false
+      },
+      "typography": {
+        "bodyPx": 15,
+        "h1Count": 1,
+        "maxH1Px": 32,
+        "maxH2Px": 20,
+        "bodyAtLeast14": true,
+        "hierarchyValid": true
+      },
+      "modalIssues": [],
+      "checkedTargets": 5,
+      "smallTargets": [],
+      "topbarCollisions": [],
+      "tableWrapOverflows": [],
+      "missingI18nKeys": [],
+      "screenshot": "46-preview-portal-hybrid-modal-1440.png"
+    },
+    {
+      "label": "preview-modal-mobile-390",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "axeViolations": [],
+      "overflow": {
+        "scrollWidth": 390,
+        "clientWidth": 390,
+        "hasHorizontalOverflow": false
+      },
+      "typography": {
+        "bodyPx": 15,
+        "h1Count": 1,
+        "maxH1Px": 26,
+        "maxH2Px": 20,
+        "bodyAtLeast14": true,
+        "hierarchyValid": true
+      },
+      "modalIssues": [],
+      "checkedTargets": 5,
+      "smallTargets": [],
+      "topbarCollisions": [],
+      "tableWrapOverflows": [],
+      "missingI18nKeys": [],
+      "screenshot": "47-preview-modal-mobile-390.png"
+    },
+    {
+      "label": "preview-modal-arabic-rtl-aaa-125",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "axeViolations": [],
+      "overflow": {
+        "scrollWidth": 1440,
+        "clientWidth": 1440,
+        "hasHorizontalOverflow": false
+      },
+      "typography": {
+        "bodyPx": 18.75,
+        "h1Count": 1,
+        "maxH1Px": 36,
+        "maxH2Px": 25,
+        "bodyAtLeast14": true,
+        "hierarchyValid": true
+      },
+      "modalIssues": [],
+      "checkedTargets": 7,
+      "smallTargets": [],
+      "topbarCollisions": [],
+      "tableWrapOverflows": [],
+      "missingI18nKeys": [],
+      "screenshot": "48-preview-modal-arabic-rtl-aaa-125.png"
+    }
+  ]
+}

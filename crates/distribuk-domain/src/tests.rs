@@ -1077,3 +1077,164 @@ fn text_asset_filename_resolution_defaults_auto_extends_and_sanitizes() {
         Err(DomainError::InvalidFilename(_))
     ));
 }
+
+#[test]
+fn preview_policy_canonicalization_active_content_denylist_size_bounds_and_magic_bytes() {
+    use crate::{
+        PREVIEW_MAX_AUDIO_BYTES, PREVIEW_MAX_IMAGE_BYTES, PREVIEW_MAX_PDF_BYTES,
+        PREVIEW_MAX_TEXT_BYTES, PREVIEW_MAX_VIDEO_BYTES, PreviewBlockReason, PreviewKind,
+        PreviewLimits, PreviewPolicy,
+    };
+
+    // 1. Canonicalization normalizes case, strips parameters, rejects control chars & malformed values
+    assert_eq!(PreviewPolicy::canonicalize_mime("TEXT/PLAIN; charset=utf-8"), "text/plain");
+    assert_eq!(PreviewPolicy::canonicalize_mime("  Image/PNG ; foo=bar "), "image/png");
+    assert_eq!(PreviewPolicy::canonicalize_mime("text/html\r\nX-Evil: 1"), "application/octet-stream");
+    assert_eq!(PreviewPolicy::canonicalize_mime("not-a-mime"), "application/octet-stream");
+    assert_eq!(PreviewPolicy::canonicalize_mime("a/b/c"), "application/octet-stream");
+    assert_eq!(PreviewPolicy::canonicalize_mime(""), "application/octet-stream");
+    assert_eq!(PreviewPolicy::canonicalize_mime("/png"), "application/octet-stream");
+    assert_eq!(PreviewPolicy::canonicalize_mime("image/"), "application/octet-stream");
+    assert_eq!(PreviewPolicy::canonicalize_mime("text/<script>"), "application/octet-stream");
+    assert_eq!(PreviewPolicy::canonicalize_mime("image/png?foo=bar"), "application/octet-stream");
+    let too_long_mime = format!("text/{}", "a".repeat(130));
+    assert_eq!(PreviewPolicy::canonicalize_mime(&too_long_mime), "application/octet-stream");
+
+    // 2. Active web content MUST ALWAYS be blocked with ActiveContentBlocked (never previewable!)
+    for active_mime in [
+        "text/html",
+        "TEXT/HTML; charset=utf-8",
+        "application/xhtml+xml",
+        "image/svg+xml",
+        "image/svg",
+        "text/javascript",
+        "application/javascript",
+        "application/x-javascript",
+        "text/css",
+        "application/xslt+xml",
+        "application/x-shockwave-flash",
+        "application/java-archive",
+        "message/rfc822",
+        "multipart/related",
+        "application/hta",
+    ] {
+        let cap = PreviewPolicy::evaluate(active_mime, 128);
+        assert!(!cap.supported, "active MIME {active_mime} must not be previewable");
+        assert_eq!(cap.kind, PreviewKind::None);
+        assert_eq!(cap.max_bytes, 0);
+        assert_eq!(cap.reason, Some(PreviewBlockReason::ActiveContentBlocked));
+        assert!(!PreviewPolicy::verify_magic_bytes(active_mime, b"<html><script>alert(1)</script></html>"));
+    }
+
+    // 3. Unknown / binary / empty MIME types fail closed with UnsupportedMimeType
+    for unsupported in ["", "application/octet-stream", "application/zip", "application/x-msdownload", "application/vnd.custom"] {
+        let cap = PreviewPolicy::evaluate(unsupported, 512);
+        assert!(!cap.supported, "unsupported MIME {unsupported} must fail closed");
+        assert_eq!(cap.kind, PreviewKind::None);
+        assert_eq!(cap.reason, Some(PreviewBlockReason::UnsupportedMimeType));
+    }
+
+    // 4. Safe allowlisted categories & exact boundary sizes (0, max, max + 1)
+    let kinds_and_caps = [
+        ("text/plain", PreviewKind::Text, PREVIEW_MAX_TEXT_BYTES),
+        ("application/json; charset=utf-8", PreviewKind::Text, PREVIEW_MAX_TEXT_BYTES),
+        ("text/markdown", PreviewKind::Text, PREVIEW_MAX_TEXT_BYTES),
+        ("image/png", PreviewKind::Image, PREVIEW_MAX_IMAGE_BYTES),
+        ("image/webp", PreviewKind::Image, PREVIEW_MAX_IMAGE_BYTES),
+        ("audio/wav", PreviewKind::Audio, PREVIEW_MAX_AUDIO_BYTES),
+        ("video/mp4", PreviewKind::Video, PREVIEW_MAX_VIDEO_BYTES),
+        ("application/pdf", PreviewKind::Pdf, PREVIEW_MAX_PDF_BYTES),
+    ];
+    for (mime, expected_kind, max_bytes) in kinds_and_caps {
+        let empty = PreviewPolicy::evaluate(mime, 0);
+        assert!(!empty.supported);
+        assert_eq!(empty.reason, Some(PreviewBlockReason::EmptyAsset));
+
+        let exact = PreviewPolicy::evaluate(mime, max_bytes);
+        assert!(exact.supported, "{mime} at exact max_bytes must be supported");
+        assert_eq!(exact.kind, expected_kind);
+        assert_eq!(exact.max_bytes, max_bytes);
+        assert_eq!(exact.reason, None);
+
+        let too_big = PreviewPolicy::evaluate(mime, max_bytes + 1);
+        assert!(!too_big.supported, "{mime} above max_bytes must be denied");
+        assert_eq!(too_big.kind, PreviewKind::None);
+        assert_eq!(too_big.max_bytes, max_bytes);
+        assert_eq!(too_big.reason, Some(PreviewBlockReason::TooLarge));
+    }
+
+    // 5. PDF disabled via PreviewLimits fails closed cleanly
+    let no_pdf_limits = PreviewLimits { allow_pdf: false, ..PreviewLimits::DEFAULT };
+    let no_pdf = PreviewPolicy::evaluate_with_limits("application/pdf", 1024, no_pdf_limits);
+    assert!(!no_pdf.supported);
+    assert_eq!(no_pdf.kind, PreviewKind::None);
+    assert_eq!(no_pdf.reason, Some(PreviewBlockReason::UnsupportedMimeType));
+
+    // 6. Magic-byte verification: positive cases + polyglot/spoof rejection
+    assert!(PreviewPolicy::verify_magic_bytes("image/png", b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR"));
+    assert!(!PreviewPolicy::verify_magic_bytes("image/png", b"<svg onload=alert(1)>"));
+    assert!(PreviewPolicy::verify_magic_bytes("image/jpeg", &[0xFF, 0xD8, 0xFF, 0xE0]));
+    assert!(PreviewPolicy::verify_magic_bytes("image/gif", b"GIF89a\x01\x00"));
+    assert!(PreviewPolicy::verify_magic_bytes("image/webp", b"RIFF\x24\x00\x00\x00WEBP"));
+    assert!(PreviewPolicy::verify_magic_bytes("audio/wav", b"RIFF\x24\x00\x00\x00WAVEfmt "));
+    assert!(PreviewPolicy::verify_magic_bytes("application/pdf", b"%PDF-1.4\n%..."));
+    // HTML-prepended %PDF- polyglot MUST be rejected at offset 0!
+    assert!(!PreviewPolicy::verify_magic_bytes("application/pdf", b"<html><script>alert(1)</script>%PDF-1.4\n"));
+    assert!(!PreviewPolicy::verify_magic_bytes("application/pdf", b"PDF-CONTENT-BYTES"));
+    // UTF-8 text passes; NUL bytes or invalid UTF-8 fail
+    assert!(PreviewPolicy::verify_magic_bytes("application/json", br#"{"ok":true}"#));
+    assert!(!PreviewPolicy::verify_magic_bytes("text/plain", b"hello\x00world"));
+    assert!(!PreviewPolicy::verify_magic_bytes("text/plain", &[0xFF, 0xFE, 0xFD]));
+
+    // ISO BMFF (AVIF, MP4, M4A): valid ftyp passes; HTML/SVG polyglots & AVIF-as-MP4 confusion rejected!
+    let valid_avif = b"\x00\x00\x00\x18ftypavif\x00\x00\x00\x00mif1avif";
+    let valid_mp4 = b"\x00\x00\x00\x18ftypisom\x00\x00\x02\x00isommp41";
+    let valid_m4a = b"\x00\x00\x00\x14ftypM4A \x00\x00\x00\x00M4A ";
+    assert!(PreviewPolicy::verify_magic_bytes("image/avif", valid_avif));
+    assert!(PreviewPolicy::verify_magic_bytes("video/mp4", valid_mp4));
+    assert!(PreviewPolicy::verify_magic_bytes("audio/mp4", valid_m4a));
+    // Polyglots with fake ftyp after HTML/SVG prefix MUST fail
+    assert!(!PreviewPolicy::verify_magic_bytes("video/mp4", b"<!--ftyp--><html><script>alert(1)</script>"));
+    assert!(!PreviewPolicy::verify_magic_bytes("audio/mp4", b"<svgftyp onload=alert(1)>"));
+    assert!(!PreviewPolicy::verify_magic_bytes("image/avif", b"<!--ftypavif--><html><script>alert(1)</script>"));
+    // AVIF-as-MP4 confusion MUST fail
+    assert!(!PreviewPolicy::verify_magic_bytes("video/mp4", valid_avif));
+    assert!(!PreviewPolicy::verify_magic_bytes("audio/mp4", valid_avif));
+    assert!(!PreviewPolicy::verify_magic_bytes("image/avif", valid_mp4));
+
+    // Additional hardened raster/audio/video signatures
+    let mut valid_bmp = [0u8; 20];
+    valid_bmp[0] = b'B';
+    valid_bmp[1] = b'M';
+    valid_bmp[10] = 14; // pixel offset = 14 (< len 20)
+    assert!(PreviewPolicy::verify_magic_bytes("image/bmp", &valid_bmp));
+    assert!(!PreviewPolicy::verify_magic_bytes("image/bmp", b"BM<script>alert(1)</script>"));
+    assert!(PreviewPolicy::verify_magic_bytes("image/x-icon", &[0x00, 0x00, 0x01, 0x00, 0x01, 0x00]));
+    assert!(PreviewPolicy::verify_magic_bytes("audio/mpeg", b"ID3\x03\x00\x00\x00\x00\x00\x00"));
+    assert!(PreviewPolicy::verify_magic_bytes("audio/mpeg", &[0xFF, 0xFB, 0x90, 0x00]));
+    assert!(!PreviewPolicy::verify_magic_bytes("audio/mpeg", &[0xFF, 0xFE, 0x00, 0x00])); // UTF-16LE BOM rejected
+    assert!(PreviewPolicy::verify_magic_bytes("audio/ogg", b"OggS\x00\x02"));
+    assert!(PreviewPolicy::verify_magic_bytes("audio/flac", b"fLaC\x00\x00"));
+    assert!(PreviewPolicy::verify_magic_bytes("audio/webm", &[0x1A, 0x45, 0xDF, 0xA3, 0x01]));
+    assert!(PreviewPolicy::verify_magic_bytes("video/webm", &[0x1A, 0x45, 0xDF, 0xA3, 0x01]));
+    assert!(PreviewPolicy::verify_magic_bytes("audio/aac", &[0xFF, 0xF1, 0x50, 0x80]));
+
+    // 7. Deleted Asset returns AssetDeleted (1:1 with formal/asset_preview.rs)
+    let deleted_asset = crate::Asset {
+        id: crate::AssetId::from_uuid(Uuid::from_u128(99)),
+        owner_id: crate::UserId::from_uuid(Uuid::from_u128(1)),
+        group_id: None,
+        filename: SafeFilename::parse("photo.png").unwrap(),
+        content_type: "image/png".to_owned(),
+        size_bytes: 1024,
+        encrypted_size_bytes: 2048,
+        sha256: Sha256Hex::zero(),
+        blob_key: "blobs/99.enc".to_owned(),
+        created_at: ts(2026, 12, 10, 12, 0, 0),
+        deleted_at: Some(ts(2026, 12, 10, 13, 0, 0)),
+    };
+    let del_cap = deleted_asset.preview_capability();
+    assert!(!del_cap.supported);
+    assert_eq!(del_cap.kind, PreviewKind::None);
+    assert_eq!(del_cap.reason, Some(PreviewBlockReason::AssetDeleted));
+}

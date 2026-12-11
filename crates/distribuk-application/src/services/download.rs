@@ -501,12 +501,16 @@ impl DownloadService {
             match self.resolve_target_assets(&share.target).await {
                 Ok((_, list)) => list
                     .into_iter()
-                    .map(|a| SharedAssetSummary {
-                        id: a.id,
-                        filename: a.filename,
-                        content_type: a.content_type,
-                        size_bytes: a.size_bytes,
-                        sha256: a.sha256,
+                    .map(|a| {
+                        let preview = a.preview_capability();
+                        SharedAssetSummary {
+                            id: a.id,
+                            filename: a.filename,
+                            content_type: a.content_type,
+                            size_bytes: a.size_bytes,
+                            sha256: a.sha256,
+                            preview,
+                        }
                     })
                     .collect(),
                 Err(_) => Vec::new(),

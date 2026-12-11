@@ -14,7 +14,7 @@ use crate::error::ApiError;
 use crate::extractors::{SESSION_COOKIE_NAME, extract_client_ip};
 use crate::state::AppState;
 
-const CSP_HEADER_VALUE: &str = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' https: data:; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
+const CSP_HEADER_VALUE: &str = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' https: data: blob:; media-src 'self' blob:; frame-src blob:; object-src 'none'; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
 
 /// Outer middleware: attaches `X-Request-Id` and logs request latency without leaking secrets.
 pub async fn request_id_and_tracing(req: Request, next: Next) -> Response {
